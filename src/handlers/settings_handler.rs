@@ -419,6 +419,69 @@ pub async fn update_settings(
             }
         }
 
+        // CoreSwift lead sync (kanban t_4b20c221). Every capture door reads this switch, so a
+        // document it cannot interpret must never be stored: a list id the hub cannot parse would
+        // silently put the account's leads OUTSIDE the list it chose, and "on" with no credential
+        // would put every capture straight into "skipped" without anyone noticing.
+        if entry.key == crate::delivery::coreswift_external::SYNC_SETTINGS_KEY {
+            let Some(obj) = value.as_object() else {
+                return Err(AppError::BadRequest(
+                    "coreswift_sync must be an object such as {\"enabled\": true, \"list_id\": \"<hub list id>\", \"tags\": [\"vip\"]}".into(),
+                ));
+            };
+            if obj.get("enabled").and_then(|v| v.as_bool()).is_none() {
+                return Err(AppError::BadRequest(
+                    "coreswift_sync: `enabled` must be true or false".into(),
+                ));
+            }
+            if let Some(list) = obj.get("list_id") {
+                if !list.is_null() {
+                    let text = list.as_str().map(str::trim).ok_or_else(|| {
+                        AppError::BadRequest(
+                            "coreswift_sync: `list_id` must be a CoreSwift list id (\"\" for none)"
+                                .into(),
+                        )
+                    })?;
+                    if !text.is_empty() && Uuid::parse_str(text).is_err() {
+                        return Err(AppError::BadRequest(
+                            "coreswift_sync: `list_id` is not a CoreSwift list id — pick one from \
+                             GET /api/v1/integrations/coreswift/lists"
+                                .into(),
+                        ));
+                    }
+                }
+            }
+            if let Some(tags) = obj.get("tags") {
+                if !tags.is_null() && !tags.is_array() {
+                    return Err(AppError::BadRequest(
+                        "coreswift_sync: `tags` must be a list of tag names".into(),
+                    ));
+                }
+            }
+            let settings = crate::delivery::coreswift_external::sync_settings_from_value(&value);
+            if settings.enabled
+                && crate::delivery::coreswift_external::resolve_coreswift_connection(
+                    &state,
+                    &account_id,
+                )
+                .await
+                .is_err()
+            {
+                return Err(AppError::BadRequest(
+                    "Connect CoreSwift first: store your CoreSwift API key on the Integration \
+                     Center, then switch lead sync on. Without a key there is nothing to push into \
+                     and no capture could reach your CRM."
+                        .into(),
+                ));
+            }
+            // Store the NORMALISED document — trimmed, de-duplicated tags and a validated list id.
+            value = json!({
+                "enabled": settings.enabled,
+                "list_id": settings.list_id,
+                "tags": settings.tags,
+            });
+        }
+
         sqlx::query(
             r#"INSERT INTO tenant_settings (tenant_id, key, value)
                VALUES ($1, $2, $3::jsonb)

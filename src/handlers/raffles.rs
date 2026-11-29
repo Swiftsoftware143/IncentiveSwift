@@ -83,6 +83,18 @@ pub async fn enter_raffle(
     // 3. Enter raffle
     let entry_id = raffles::enter_raffle(&state.db, &campaign.id, &contact_id).await?;
 
+    // CoreSwift lead sync (kanban t_4b20c221): the raffle entry is a customer-capture door. The
+    // interest tag is the campaign name verbatim.
+    crate::delivery::coreswift_external::spawn_contact_sync(
+        state.clone(),
+        campaign.account_id,
+        contact_id,
+        vec![campaign.name.clone()],
+        None,
+        json!({}),
+        "raffle",
+    );
+
     // 4. Campaign referral loop (kanban t_6723eb30).
     //
     // The play page has always sent `ref` on the raffle body; this handler used to ignore it, so a

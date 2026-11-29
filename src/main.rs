@@ -231,6 +231,12 @@ async fn main() -> anyhow::Result<()> {
     // pass is logged and the loop continues, because an alerter must never take the app down.
     credential_watch::spawn_credential_watch(state.db.clone());
 
+    // CoreSwift lead-sync retry worker (kanban t_4b20c221): claims due rows from
+    // coreswift_push_queue with FOR UPDATE SKIP LOCKED and re-posts them. A capture that could
+    // not reach the hub is never dropped — it is retried with exponential backoff and its outcome
+    // is corrected on the person's row once it lands.
+    crate::delivery::coreswift_external::spawn_push_retry_worker(state.clone());
+
     // Request-body read deadline (kanban t_af70c0ca). Printed here so the number an operator sees
     // at boot is the number the middleware enforces — both come from this one config field.
     tracing::info!(

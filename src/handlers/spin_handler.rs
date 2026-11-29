@@ -347,6 +347,19 @@ pub async fn spin(
         result.total_spins
     );
 
+    // CoreSwift lead sync (kanban t_4b20c221): the spin/prize-draw mechanic is a customer-capture
+    // door. The interest tag is the campaign name verbatim (the thing the customer responded to);
+    // the draw outcome rides in `fields`.
+    crate::delivery::coreswift_external::spawn_contact_sync(
+        state.clone(),
+        campaign.account_id,
+        contact_id,
+        vec![campaign.name.clone()],
+        None,
+        json!({ "outcome": if result.won { "winner" } else { "loss" } }),
+        "spin",
+    );
+
     // If won, handle delivery + redemption code + integrations
     let mut redemption_code: Option<String> = None;
     let mut redirect_url: Option<String> = None;

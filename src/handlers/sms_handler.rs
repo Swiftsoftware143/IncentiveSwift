@@ -729,6 +729,21 @@ async fn complete_chat_funnel(
         _ => Uuid::nil(),
     };
 
+    // CoreSwift lead sync (kanban t_4b20c221): the SMS chat funnel is a customer-capture door.
+    // The interest tag is the campaign name verbatim (the thing the customer responded to) plus
+    // the entry's own `chat_funnel` tag; the collected answers ride in `fields`.
+    if account_id != Uuid::nil() {
+        crate::delivery::coreswift_external::spawn_contact_sync(
+            state.clone(),
+            account_id,
+            contact_id,
+            vec![campaign_name.to_string(), "chat_funnel".to_string()],
+            None,
+            collected_data.clone(),
+            "sms",
+        );
+    }
+
     // Fire output actions
     let fn1_owned = name.to_string();
     let campaign_slug_owned = campaign_slug.to_string();

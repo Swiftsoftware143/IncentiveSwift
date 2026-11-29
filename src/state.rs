@@ -52,7 +52,7 @@ impl AppState {
             .build()?;
 
         let mcp_door = std::sync::Arc::new(
-            crate::mcp::build_door(pool.clone())
+            crate::mcp::build_door(pool.clone(), Arc::clone(config), http_client.clone())
                 .map_err(|e| anyhow::anyhow!("mcp door refused to start: {e}"))?,
         );
 

@@ -363,9 +363,18 @@ pub async fn coreswift_status(
     let account_id = Uuid::parse_str(&auth.account_id)
         .map_err(|_| AppError::BadRequest("Invalid account ID".to_string()))?;
 
+    let sync = crate::delivery::coreswift_external::load_sync_settings(&state.db, account_id).await;
     match crate::delivery::coreswift_external::get_coreswift_connection(&state, &account_id).await {
-        Some((_, base_url)) => Ok(Json(json!({ "connected": true, "base_url": base_url }))),
-        None => Ok(Json(json!({ "connected": false, "base_url": null }))),
+        Some((_, base_url)) => Ok(Json(json!({
+            "connected": true,
+            "base_url": base_url,
+            "sync": { "enabled": sync.enabled, "list_id": sync.list_id, "tags": sync.tags },
+        }))),
+        None => Ok(Json(json!({
+            "connected": false,
+            "base_url": null,
+            "sync": { "enabled": sync.enabled, "list_id": sync.list_id, "tags": sync.tags },
+        }))),
     }
 }
 

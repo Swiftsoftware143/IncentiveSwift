@@ -1071,12 +1071,24 @@ pub async fn import_csv(
         // kanban t_369cb159) — that is what makes an imported contact appear on their Contacts
         // screen, and what the sibling Export button's file has to agree with.
         match contacts::create_contact(&state.db, &account_id, &input, "import").await {
-            Ok(_) => {
+            Ok(contact) => {
                 if existed {
                     updated += 1;
                 } else {
                     created += 1;
                 }
+                // CoreSwift lead sync (kanban t_4b20c221): a CSV import is a customer-capture
+                // door. No campaign produced these rows, so there is no interest tag beyond the
+                // `incentiveswift:import` source tag the body builder adds.
+                crate::delivery::coreswift_external::spawn_contact_sync(
+                    state.clone(),
+                    account_id,
+                    contact.id,
+                    vec![],
+                    None,
+                    json!({}),
+                    "import",
+                );
             }
             Err(e) => {
                 skipped += 1;

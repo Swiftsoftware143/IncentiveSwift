@@ -241,8 +241,12 @@ fn excerpt(text: Option<&str>) -> Option<String> {
     })
 }
 
-fn registry(pool: PgPool) -> Registry {
+fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) -> Registry {
     let mut reg = Registry::new();
+    // The `move` tool closures each take `rt` by value; clone it up front so the two capture doors
+    // (create_lead, create_contact) each get their own, and the first capture does not starve the
+    // second.
+    let rt_contact = rt.clone();
 
     // 1 ── list_campaigns ─────────────────────────────────────────────────────
     {
@@ -3771,6 +3775,7 @@ fn registry(pool: PgPool) -> Registry {
             })),
             move |ctx, args| {
                 let pool = pool.clone();
+                let rt = rt.clone();
                 Box::pin(async move {
                     let account = account_id(&ctx)?;
                     let name = opt_str(&args, "name");
@@ -3789,6 +3794,17 @@ fn registry(pool: PgPool) -> Registry {
                     .execute(&pool)
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    // CoreSwift lead sync (kanban t_4b20c221): an MCP-created lead is a captured
+                    // person. Switch-gated, fire-and-forget, never fails the tool.
+                    crate::delivery::coreswift_external::spawn_lead_sync(
+                        rt,
+                        account,
+                        id,
+                        name.map(|s| s.to_string()),
+                        email.map(|s| s.to_string()),
+                        phone.map(|s| s.to_string()),
+                        "mcp",
+                    );
                     Ok(json!({ "id": id, "status": "new" }))
                 })
             },
@@ -3955,6 +3971,7 @@ fn registry(pool: PgPool) -> Registry {
             })),
             move |ctx, args| {
                 let pool = pool.clone();
+                let rt = rt_contact.clone();
                 Box::pin(async move {
                     let account = account_id(&ctx)?;
                     let first_name = opt_str(&args, "first_name").map(|s| s.trim().to_string());
@@ -4025,6 +4042,17 @@ fn registry(pool: PgPool) -> Registry {
                     .execute(&pool)
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    // CoreSwift lead sync (kanban t_4b20c221): an MCP-created contact is a captured
+                    // person. Switch-gated, fire-and-forget, never fails the tool.
+                    crate::delivery::coreswift_external::spawn_contact_sync_rt(
+                        rt,
+                        account,
+                        id,
+                        vec![],
+                        None,
+                        json!({}),
+                        "mcp",
+                    );
                     Ok(json!({ "id": id, "first_name": first_name, "last_name": last_name, "email": email, "phone": phone }))
                 })
             },
@@ -5908,11 +5936,16 @@ fn registry(pool: PgPool) -> Registry {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Build the door against a live pool. Fails closed: a bad registry or config refuses startup.
-pub fn build_door(pool: PgPool) -> Result<Door, mcp_door::transport::DoorError> {
+pub fn build_door(
+    pool: PgPool,
+    config: std::sync::Arc<crate::config::AppConfig>,
+    client: reqwest::Client,
+) -> Result<Door, mcp_door::transport::DoorError> {
+    let rt = crate::delivery::coreswift_external::SyncRuntime::new(pool.clone(), config, client);
     Door::builder(
         DOOR_NAME,
         env!("CARGO_PKG_VERSION"),
-        registry(pool.clone()),
+        registry(pool.clone(), rt),
         Arc::new(ApiKeyResolver { pool }),
     )
     .audit(AUDIT_PATH)
@@ -5948,7 +5981,27 @@ mod tests {
         let pool = PgPoolOptions::new()
             .connect_lazy("postgresql://incentiveswift@localhost/incentiveswift")
             .expect("lazy pool");
-        let reg = registry(pool);
+        let rt = crate::delivery::coreswift_external::SyncRuntime::new(
+            pool.clone(),
+            std::sync::Arc::new(crate::config::AppConfig {
+                database_url: String::new(),
+                redis_url: String::new(),
+                host: String::new(),
+                port: 0,
+                aes_encryption_key: String::new(),
+                db_min_connections: 1,
+                jwt_secret: String::new(),
+                db_max_connections: 1,
+                internal_sync_key: String::new(),
+                coreswift_url: String::new(),
+                funnelswift_url: String::new(),
+                allowed_origins: vec![],
+                body_read_deadline_secs: 30,
+                stripe_webhook_tolerance_secs: 300,
+            }),
+            reqwest::Client::new(),
+        );
+        let reg = registry(pool, rt);
 
         let (tools, next) = reg.page(None, TOOLS_PAGE_SIZE).expect("page");
         assert!(
