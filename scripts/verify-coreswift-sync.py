@@ -165,6 +165,7 @@ psql(PROBE, "DELETE FROM admin_settings WHERE key = 'email';")
 ACCOUNT = psql_val(PROBE, "SELECT id FROM accounts ORDER BY created_at LIMIT 1;")
 if not ACCOUNT or ACCOUNT == "":
     die("no account row in the probe DB")
+ACCOUNT_EMAIL = psql_val(PROBE, f"SELECT email FROM accounts WHERE id = '{ACCOUNT}';")
 
 SLUG = f"probe-giveaway-{os.getpid()}"
 psql(
@@ -356,6 +357,48 @@ ok_retry = (
 )
 results.append(("5xx-retry", ok_retry, f"{got2} queue={swept}", f"delivered={delivered_new}"))
 print(f"[5xx-retry] {'PASS' if ok_retry else 'FAIL'} row={got2} queue={swept} delivered_new={delivered_new}")
+
+# ---------------------------------------------------------------------------
+# SCENARIO 4: the settings WRITER refuses enabled:true with no credential
+# ---------------------------------------------------------------------------
+import base64 as _b64
+import hashlib as _hl
+import hmac as _hmac
+
+
+def _b64u(data):
+    return _b64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def mint_jwt(sub, email, secret):
+    h = _b64u(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+    now = int(time.time())
+    p = _b64u(
+        json.dumps(
+            {"sub": sub, "email": email, "role": "company_admin", "iat": now, "exp": now + 3600}
+        ).encode()
+    )
+    msg = f"{h}.{p}"
+    sig = _b64u(_hmac.new(secret.encode(), msg.encode(), _hl.sha256).digest())
+    return f"{msg}.{sig}"
+
+
+psql(
+    PROBE,
+    f"UPDATE provider_keys SET is_active = false WHERE account_id = '{ACCOUNT}' AND provider = 'coreswift';",
+)
+tok = mint_jwt(ACCOUNT, ACCOUNT_EMAIL, "probe-jwt-secret")
+r = sh(
+    f"""curl -s -o /tmp/coreswift-refusal.json -w '%{{http_code}}' -X PUT http://127.0.0.1:{APP_PORT}/api/v1/settings \
+        -H 'content-type: application/json' -H 'Authorization: Bearer {tok}' \
+        -d '{{"settings":[{{"key":"coreswift_sync","value":{{"enabled":true,"list_id":"{LIST_ID}","tags":[]}}}}]}}'"""
+)
+code = r.stdout.strip()
+body = open("/tmp/coreswift-refusal.json").read().strip()
+REFUSAL = "Connect CoreSwift first"
+ok_refusal = (code == "400") and (REFUSAL in body)
+results.append(("writer-refusal", ok_refusal, f"http={code} body={body}", None))
+print(f"[writer-refusal] {'PASS' if ok_refusal else 'FAIL'} http={code} body={body}")
 
 # ---------------------------------------------------------------------------
 # teardown
