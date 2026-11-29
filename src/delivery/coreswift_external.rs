@@ -640,6 +640,34 @@ pub struct SyncSettings {
     pub mapping: Vec<FieldMapping>,
 }
 
+/// The account's own answer-field keys, the sources a `field:<key>` mapping rule can actually read.
+///
+/// In this app a capture's answers resolve to a field key one of two ways (see [`resolve_field_key`]):
+/// a campaign quiz question's `crm_field` (or its `question_text`), and an IQS funnel question's
+/// `crm_field` (or its `question_text`). The console's source picker lists the DISTINCT, non-empty
+/// `crm_field` names across the account's campaigns and IQS funnels, so the operator picks a real
+/// key instead of guessing one. Question text is deliberately not listed — it is a fallback the
+/// resolver uses only when no `crm_field` is set, and it is not a stable mapping key.
+pub async fn answer_field_sources(db: &sqlx::PgPool, account_id: Uuid) -> Vec<String> {
+    let rows = sqlx::query_scalar::<_, String>(
+        r#"SELECT DISTINCT btrim(q.crm_field)
+           FROM questions q
+           JOIN campaigns c ON c.id = q.campaign_id
+           WHERE c.account_id = $1 AND q.crm_field IS NOT NULL AND btrim(q.crm_field) <> ''
+           UNION
+           SELECT DISTINCT btrim(iq.crm_field)
+           FROM iqs_questions iq
+           JOIN iqs_funnels f ON f.id = iq.funnel_id
+           WHERE f.account_id = $1 AND iq.crm_field IS NOT NULL AND btrim(iq.crm_field) <> ''
+           ORDER BY 1"#,
+    )
+    .bind(account_id)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    rows
+}
+
 /// Read a stored `coreswift_sync` document. `enabled` accepts either the object form or a bare
 /// boolean, so a hand-written row still reads.
 pub fn sync_settings_from_value(v: &Value) -> SyncSettings {

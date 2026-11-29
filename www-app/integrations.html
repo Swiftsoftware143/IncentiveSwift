@@ -91,7 +91,72 @@ var CATALOGUE = [], KEYS = {};
 // GET /integrations/coreswift/status (absent reads as off) and written through the ONE generic
 // settings door PUT /api/v1/settings with key `coreswift_sync`. The card renders only while the
 // CoreSwift key is connected, so there is no switch with nothing behind it.
-var HUB_STATUS = null, HUB_LISTS = [], SYNC = {enabled:false, list_id:'', tags:''}, syncBusy = false, syncMsg = null;
+var HUB_STATUS = null, HUB_LISTS = [], SYNC = {enabled:false, list_id:'', tags:'', mapping:[]}, SOURCES = [], syncBusy = false, syncMsg = null;
+
+// ── Zapier-style field mapping (kanban t_274e14af) ─────────────────────────────────────────────
+// One row = one rule: take THIS value from the person we captured, put it on THAT CoreSwift field.
+// Sources are the capture's own columns plus the workspace's answer fields (a quiz/IQS question's
+// crm_field — what `field:<key>` actually reads); destinations are CoreSwift contact columns or any
+// name (CoreSwift creates the field on first push). A rule fills a gap; it never overwrites a value
+// the capture already sent.
+var MAP_SOURCES = [
+  {v:'name', label:'Name (full)'}, {v:'full_name', label:'Full name'},
+  {v:'email', label:'Email'}, {v:'phone', label:'Phone'}, {v:'company', label:'Company'}
+];
+function mapRows(){ return SYNC.mapping || []; }
+function mapFieldSources(){
+  // Contact columns + the app's own answer fields, de-duplicated, sorted.
+  var names = (SOURCES || []).filter(function(n){ return n; });
+  return names;
+}
+function mapEditorHtml(){
+  var rows = mapRows();
+  var h = '<label style="margin-top:14px">Field mapping (Zapier-style)</label>';
+  h += '<p class="muted" style="margin-top:2px">Send a captured value to a CoreSwift field. Pick a value on the left and type the CoreSwift field on the right — a field CoreSwift does not have yet is created there on the first push. A rule fills a gap; it never overwrites something the capture already sent.</p>';
+  if (rows.length === 0) {
+    h += '<p class="muted" id="cs-map-empty">No rules yet — captures go to CoreSwift with the standard fields only.</p>';
+  }
+  rows.forEach(function(m, i){
+    h += '<div class="map-row" data-map-index="'+i+'" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">';
+    h += '<select class="map-from" style="flex:1;min-width:200px;max-width:260px" aria-label="Rule '+(i+1)+' value">';
+    h += '<option value="">Choose a value…</option>';
+    MAP_SOURCES.forEach(function(o){ h += '<option value="'+esc(o.v)+'"'+(m.from===o.v?' selected':'')+'>'+esc(o.label)+'</option>'; });
+    mapFieldSources().forEach(function(n){
+      var v = 'field:' + n;
+      h += '<option value="'+esc(v)+'"'+(m.from===v?' selected':'')+'>Answer field: '+esc(n)+'</option>';
+    });
+    // A source that no longer resolves (or a free-typed one) is preserved and shown.
+    var isKnown = MAP_SOURCES.some(function(o){return o.v===m.from;}) || (m.from||'').indexOf('field:')===0;
+    if (m.from && !isKnown) h += '<option value="'+esc(m.from)+'" selected>'+esc(m.from)+'</option>';
+    h += '</select>';
+    h += '<span class="muted">→</span>';
+    h += '<input class="input map-to" list="cs-map-dests" placeholder="CoreSwift field, e.g. Employee Count" value="'+esc(m.to)+'" style="flex:1;min-width:180px;max-width:260px" aria-label="Rule '+(i+1)+' CoreSwift field">';
+    h += '<button class="btn gray sm map-del" type="button" aria-label="Remove rule '+(i+1)+'">Remove</button>';
+    h += '</div>';
+  });
+  h += '<datalist id="cs-map-dests">';
+  ['first_name','last_name','email','phone','company'].forEach(function(d){ h += '<option value="'+d+'"></option>'; });
+  mapFieldSources().forEach(function(n){ h += '<option value="'+esc(n)+'"></option>'; });
+  h += '</datalist>';
+  h += '<div style="margin-top:8px">';
+  h += '<button class="btn gray sm" id="cs-map-add" type="button"'+(rows.length>=30?' disabled':'')+'>+ Add field rule</button>';
+  if (rows.length>=30) h += '<span class="muted" style="margin-left:8px">30 rules is the maximum.</span>';
+  h += '</div>';
+  return h;
+}
+function wireMapping(){
+  var add = document.getElementById('cs-map-add');
+  if (add) add.onclick = function(){ SYNC.mapping.push({from:'', to:''}); render(); };
+  document.querySelectorAll('.map-row').forEach(function(row){
+    var i = parseInt(row.getAttribute('data-map-index'), 10);
+    var from = row.querySelector('.map-from');
+    var to = row.querySelector('.map-to');
+    var del = row.querySelector('.map-del');
+    if (from) from.onchange = function(){ SYNC.mapping[i].from = from.value; render(); };
+    if (to) to.oninput = function(){ SYNC.mapping[i].to = to.value; };
+    if (del) del.onclick = function(){ SYNC.mapping.splice(i, 1); render(); };
+  });
+}
 
 function keyFor(p){ return KEYS[String(p).toLowerCase()] || null; }
 
@@ -168,6 +233,7 @@ function render(){
   box.querySelectorAll('.card[data-provider]').forEach(wire);
   var s = box.querySelector('#cs-sync-save');
   if (s) s.onclick = saveSync;
+  wireMapping();
 }
 
 function out(card, text, isErr){
@@ -290,6 +356,10 @@ async function loadSyncState(){
     SYNC.enabled = !!(st && st.sync && st.sync.enabled);
     SYNC.list_id = (st && st.sync && st.sync.list_id) || '';
     SYNC.tags = ((st && st.sync && st.sync.tags) || []).join(', ');
+    SYNC.mapping = (((st && st.sync && st.sync.mapping) || []) || []).map(function(m){
+      return { from: (m && m.from) || '', to: (m && m.to) || '' };
+    });
+    SOURCES = (st && st.sources) || [];
     HUB_LISTS = [];
     if (st && st.connected) {
       try { var d = await api('/integrations/coreswift/lists'); HUB_LISTS = Array.isArray(d) ? d : ((d && d.lists) || []); }
@@ -318,6 +388,7 @@ function syncCardHtml(){
     + '<label>Extra tags for every synced person (comma separated)</label>'
     + '<input class="input" id="cs-sync-tags" placeholder="e.g. ADA Prospect" value="'+esc(SYNC.tags)+'">'
     + '<p class="muted" style="margin-top:4px">Each capture also carries its own tag — the one for what the person responded to — and that tag is never renamed.</p>'
+    + mapEditorHtml()
     + '<div style="margin-top:16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">'
     + '<button class="btn sm" id="cs-sync-save"'+(syncBusy?' disabled':'')+'>'+(syncBusy?'Saving…':'Save lead sync')+'</button>'
     + msg
@@ -331,9 +402,13 @@ async function saveSync(){
   var enabled = document.getElementById('cs-sync-enabled').checked;
   var list_id = (document.getElementById('cs-sync-list').value || '').trim();
   var tags = (document.getElementById('cs-sync-tags').value || '').split(',').map(function(t){return t.trim();}).filter(Boolean);
+  // Only complete rules travel; a half-filled row is not a rule. Sending an array always REPLACES
+  // the stored rules (the server refuses a non-array and preserves on absent — see the PUT door).
+  var mapping = (SYNC.mapping || []).filter(function(m){ return m && m.from && m.to; })
+    .map(function(m){ return { from: m.from.trim(), to: m.to.trim() }; });
   syncBusy = true; syncMsg = null; render();
   try {
-    await api('/settings', 'PUT', { settings: [ { key: 'coreswift_sync', value: { enabled: enabled, list_id: list_id, tags: tags } } ] });
+    await api('/settings', 'PUT', { settings: [ { key: 'coreswift_sync', value: { enabled: enabled, list_id: list_id, tags: tags, mapping: mapping } } ] });
     syncMsg = { ok: true, text: enabled ? 'Lead sync is ON — new captures go to CoreSwift.' : 'Lead sync is OFF — captures stay in this app.' };
     await loadSyncState();
   } catch(e){ syncMsg = { ok: false, text: e.message }; }

@@ -369,15 +369,21 @@ pub async fn coreswift_status(
         .iter()
         .map(|m| json!({"from": m.from, "to": m.to}))
         .collect::<Vec<_>>();
+    // The console's source picker lists the app's OWN answer fields (a quiz/IQS question's
+    // crm_field) so a `field:<key>` rule names a real producer, not a guess (kanban t_274e14af).
+    let sources =
+        crate::delivery::coreswift_external::answer_field_sources(&state.db, account_id).await;
     match crate::delivery::coreswift_external::get_coreswift_connection(&state, &account_id).await {
         Some((_, base_url)) => Ok(Json(json!({
             "connected": true,
             "base_url": base_url,
+            "sources": sources,
             "sync": { "enabled": sync.enabled, "list_id": sync.list_id, "tags": sync.tags, "mapping": mapping },
         }))),
         None => Ok(Json(json!({
             "connected": false,
             "base_url": null,
+            "sources": sources,
             "sync": { "enabled": sync.enabled, "list_id": sync.list_id, "tags": sync.tags, "mapping": mapping },
         }))),
     }
