@@ -87,6 +87,11 @@ async function api(path, method, body){
 }
 
 var CATALOGUE = [], KEYS = {};
+// Lead sync into CoreSwift (kanban t_4b20c221): the workspace's OWN switch, read back from
+// GET /integrations/coreswift/status (absent reads as off) and written through the ONE generic
+// settings door PUT /api/v1/settings with key `coreswift_sync`. The card renders only while the
+// CoreSwift key is connected, so there is no switch with nothing behind it.
+var HUB_STATUS = null, HUB_LISTS = [], SYNC = {enabled:false, list_id:'', tags:''}, syncBusy = false, syncMsg = null;
 
 function keyFor(p){ return KEYS[String(p).toLowerCase()] || null; }
 
@@ -159,8 +164,10 @@ function render(){
   if (!CATALOGUE.length) { box.innerHTML = '<div class="card"><span class="muted">No integrations available yet.</span></div>'; return; }
   var pinned = CATALOGUE.filter(function(p){return p.key===PINNED_KEY;});
   var rest = CATALOGUE.filter(function(p){return p.key!==PINNED_KEY;});
-  box.innerHTML = pinned.concat(rest).map(cardHtml).join('');
+  box.innerHTML = pinned.concat(rest).map(cardHtml).join('') + syncCardHtml();
   box.querySelectorAll('.card[data-provider]').forEach(wire);
+  var s = box.querySelector('#cs-sync-save');
+  if (s) s.onclick = saveSync;
 }
 
 function out(card, text, isErr){
@@ -268,8 +275,69 @@ async function load(){
     var ks = await api('/provider-keys');
     KEYS = {};
     ((ks && (ks.items || ks.data)) || []).forEach(function(k){ KEYS[String(k.provider).toLowerCase()] = k; });
+    await loadSyncState();
     render();
   } catch(e){ msg(e.message, 'err'); }
+}
+
+// Read the workspace's own lead-sync switch back from the ONE read door. `connected` comes from
+// the same status call, so the switch card renders only when there is a live CoreSwift key behind
+// it — a switch with no credential behind it is not a working switch.
+async function loadSyncState(){
+  try {
+    var st = await api('/integrations/coreswift/status');
+    HUB_STATUS = st || null;
+    SYNC.enabled = !!(st && st.sync && st.sync.enabled);
+    SYNC.list_id = (st && st.sync && st.sync.list_id) || '';
+    SYNC.tags = ((st && st.sync && st.sync.tags) || []).join(', ');
+    HUB_LISTS = [];
+    if (st && st.connected) {
+      try { var d = await api('/integrations/coreswift/lists'); HUB_LISTS = Array.isArray(d) ? d : ((d && d.lists) || []); }
+      catch(e){ HUB_LISTS = []; }
+    }
+  } catch(e){ HUB_STATUS = null; HUB_LISTS = []; }
+}
+
+// The lead-sync card, shown only while CoreSwift is connected. Off is the default: the checkbox is
+// unchecked until the owner switches it on, and an absent `coreswift_sync` document reads as off.
+function syncCardHtml(){
+  if (!HUB_STATUS || !HUB_STATUS.connected) return '';
+  var opts = '<option value="">No list — just the contact</option>';
+  HUB_LISTS.forEach(function(l){ opts += '<option value="'+esc(l.id)+'"'+(String(l.id)===String(SYNC.list_id)?' selected':'')+'>'+esc(l.name||l.id)+'</option>'; });
+  if (SYNC.list_id && !HUB_LISTS.some(function(l){return String(l.id)===String(SYNC.list_id);})) {
+    opts += '<option value="'+esc(SYNC.list_id)+'" selected>'+esc(SYNC.list_id)+' (current)</option>';
+  }
+  var msg = syncMsg ? '<p class="muted" style="margin:8px 0 0;color:'+(syncMsg.ok?'#166534':'#991b1b')+'">'+esc(syncMsg.text)+'</p>' : '';
+  return '<div class="card" id="cs-sync-card" style="border-left:4px solid #2563eb">'
+    + '<h2 style="font-size:16px;font-weight:600;margin:0">Lead sync into CoreSwift</h2>'
+    + '<p class="muted" style="margin:8px 0 0">When on, every captured person is pushed to CoreSwift into the list you pick, carrying the tag that describes what they responded to. When off, nothing leaves this app.</p>'
+    + '<label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:14px"><input type="checkbox" id="cs-sync-enabled" '+(SYNC.enabled?'checked':'')+' style="width:auto"> Send new captures to CoreSwift automatically</label>'
+    + '<label>CoreSwift list</label>'
+    + '<select id="cs-sync-list" class="input">'+opts+'</select>'
+    + (HUB_LISTS.length===0 ? '<p class="muted" style="margin-top:4px">No lists found in your CoreSwift account yet — create one there and press Refresh, or leave this on “No list”.</p>' : '')
+    + '<label>Extra tags for every synced person (comma separated)</label>'
+    + '<input class="input" id="cs-sync-tags" placeholder="e.g. ADA Prospect" value="'+esc(SYNC.tags)+'">'
+    + '<p class="muted" style="margin-top:4px">Each capture also carries its own tag — the one for what the person responded to — and that tag is never renamed.</p>'
+    + '<div style="margin-top:16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">'
+    + '<button class="btn sm" id="cs-sync-save"'+(syncBusy?' disabled':'')+'>'+(syncBusy?'Saving…':'Save lead sync')+'</button>'
+    + msg
+    + '</div></div>';
+}
+
+// Save the switch through the ONE generic settings door (PUT /api/v1/settings, key `coreswift_sync`).
+// The server normalises and refuses `enabled:true` with no CoreSwift key in plain words, so the
+// screen never has to invent a reason — it shows the server's sentence.
+async function saveSync(){
+  var enabled = document.getElementById('cs-sync-enabled').checked;
+  var list_id = (document.getElementById('cs-sync-list').value || '').trim();
+  var tags = (document.getElementById('cs-sync-tags').value || '').split(',').map(function(t){return t.trim();}).filter(Boolean);
+  syncBusy = true; syncMsg = null; render();
+  try {
+    await api('/settings', 'PUT', { settings: [ { key: 'coreswift_sync', value: { enabled: enabled, list_id: list_id, tags: tags } } ] });
+    syncMsg = { ok: true, text: enabled ? 'Lead sync is ON — new captures go to CoreSwift.' : 'Lead sync is OFF — captures stay in this app.' };
+    await loadSyncState();
+  } catch(e){ syncMsg = { ok: false, text: e.message }; }
+  syncBusy = false; render();
 }
 
 document.getElementById('logout').onclick = function(){

@@ -343,6 +343,16 @@ POST /api/v1/portfolio-companies      — Create company</pre>
       <li><strong>How a customer pays you when no card provider is connected</strong> &mdash; the <strong>How a customer pays you</strong> box on the same screen takes your own words for the last step of the buying path: with no provider row there is nothing to charge through, so the customer presses <em>Request the plan</em> and the money has to reach you another way (a bank transfer, an invoice, any rail you use). Whatever you write there is shown to that customer on their Plan &amp; billing screen, beside the plan ladder, and printed in the receipt email they get the moment they ask &mdash; so nobody has to reply to ask where to send it. The same words also appear on this installation's public pricing page (<code>/pricing.html</code>), in a <strong>How to pay for a paid plan</strong> box, so a visitor who has not even signed up yet can see how to send the money before they commit. Leave the box empty and nothing is shown anywhere &mdash; not on Plan &amp; billing, not on the public pricing page &mdash; and the receipt is unchanged. It is plain text, it never charges anyone, and a workspace switches onto its plan only when you move it.</li>
     </ul>
   </div>
+  <div class="card">
+    <h3>Lead sync into CoreSwift</h3>
+    <p>Once a workspace's <strong>CoreSwift CRM</strong> key is connected on the Integrations screen, a <strong>Lead sync into CoreSwift</strong> card appears beside it with three settings:</p>
+    <ul>
+      <li><strong>Send new captures to CoreSwift automatically</strong> — the on/off switch. <strong>Off is the default</strong>: until the owner switches it on, a capture stays in this app and nothing is sent anywhere, and the lead shows no sync status at all. Connecting a key on its own does not start the sync.</li>
+      <li><strong>CoreSwift list</strong> — the list every captured person joins. Pick it from the list the hub returns for the key; leaving it on "No list" still delivers the contact, just not onto a list.</li>
+      <li><strong>Extra tags</strong> — tag names applied to every synced person, on top of the tags the capture itself carries. The capture's own tag is never renamed: the tag that describes what the person responded to is the tag that lands in CoreSwift.</li>
+    </ul>
+    <p>Every captured row shows the outcome of its own push: <em>pushed</em> with the time, <em>failed</em> with CoreSwift's reason, or <em>skipped</em> when there is nothing to identify the person or the address is a test address. A failure is kept, queued and retried with a growing delay — the capture is never lost, and a key CoreSwift refuses keeps retrying hourly until the owner reconnects it. Pushing the same person twice never makes a second contact: CoreSwift matches on the email address.</p>
+  </div>
 </section>
 
 <section id="security">
