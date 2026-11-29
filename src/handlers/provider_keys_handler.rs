@@ -197,6 +197,17 @@ pub async fn upsert_provider_key(
     .fetch_one(&state.db)
     .await?;
 
+    // CONNECTING IS ENOUGH (David, 2026-11-28): "once the connection is made it is supposed to push
+    // by default — that is not something you fix one by one in each account." The key IS the switch;
+    // this only writes an explicit `enabled` when the account has not expressed one, so a deliberate
+    // OFF is never reversed behind the account's back. Fires only for provider = `coreswift`.
+    crate::delivery::coreswift_external::ensure_coreswift_sync_default(
+        &state.db,
+        account_id,
+        &body.provider,
+    )
+    .await?;
+
     let raw_key: String = row.get("api_key");
     // The response masks the credential that is actually in the row: the request value when
     // one was supplied, otherwise the DECRYPTED previously-stored key. Ciphertext is never

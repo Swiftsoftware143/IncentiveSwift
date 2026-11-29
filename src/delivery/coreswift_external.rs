@@ -765,6 +765,55 @@ pub async fn load_sync_settings(db: &sqlx::PgPool, account_id: Uuid) -> SyncSett
     }
 }
 
+/// A CoreSwift connection IS the lead-sync switch (David, 2026-11-28: "the integration in general is
+/// supposed to do that… it is just how it's supposed to be by default once the connection is made").
+///
+/// Writes an explicit `enabled: true` only when the account has not expressed one. A deliberate
+/// `{"enabled": false}` is never reversed — switching off stays possible and stays the account's
+/// decision. Every other stored field (`list_id`, `tags`, `mapping`, …) is preserved, because the
+/// write only inserts the one missing key into the existing document.
+pub async fn ensure_coreswift_sync_default(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+    provider: &str,
+) -> Result<(), sqlx::Error> {
+    if !provider.eq_ignore_ascii_case("coreswift") {
+        return Ok(());
+    }
+    let existing: Option<Value> =
+        sqlx::query_scalar("SELECT value FROM tenant_settings WHERE tenant_id = $1 AND key = $2")
+            .bind(account_id)
+            .bind(SYNC_SETTINGS_KEY)
+            .fetch_optional(pool)
+            .await?;
+    let needs_default = match &existing {
+        None => true,
+        Some(v) => v.get("enabled").and_then(|e| e.as_bool()).is_none(),
+    };
+    if !needs_default {
+        return Ok(());
+    }
+    let mut doc = existing.unwrap_or_else(|| json!({}));
+    if let Some(obj) = doc.as_object_mut() {
+        obj.insert("enabled".into(), json!(true));
+    }
+    // Same INSERT shape as `settings_handler`'s writer (a String bound to a `::jsonb` cast), so the
+    // document round-trips through the column exactly as a panel save would.
+    sqlx::query(
+        r#"INSERT INTO tenant_settings (tenant_id, key, value)
+           VALUES ($1, $2, $3::jsonb)
+           ON CONFLICT (tenant_id, key)
+           DO UPDATE SET value = $3::jsonb, updated_at = NOW()"#,
+    )
+    .bind(account_id)
+    .bind(SYNC_SETTINGS_KEY)
+    .bind(doc.to_string())
+    .execute(pool)
+    .await?;
+    tracing::info!(%account_id, "coreswift connected: lead sync defaulted ON");
+    Ok(())
+}
+
 /// A credential the hub REFUSED is not a hub outage (see FunnelSwift coreswift.rs).
 const REJECTED_PLAIN: &str = "CoreSwift refused this workspace's key - reconnect CoreSwift in Settings > Integrations; this lead stays queued and syncs once the new key is accepted";
 

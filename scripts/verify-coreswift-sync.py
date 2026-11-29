@@ -401,6 +401,78 @@ results.append(("writer-refusal", ok_refusal, f"http={code} body={body}", None))
 print(f"[writer-refusal] {'PASS' if ok_refusal else 'FAIL'} http={code} body={body}")
 
 # ---------------------------------------------------------------------------
+# SCENARIO 5-8: a CoreSwift connection IS the lead-sync switch (default ON)
+# ---------------------------------------------------------------------------
+psql(
+    PROBE,
+    f"UPDATE provider_keys SET is_active = true WHERE account_id = '{ACCOUNT}' AND provider = 'coreswift';",
+)
+tok2 = mint_jwt(ACCOUNT, ACCOUNT_EMAIL, "probe-jwt-secret")
+
+
+def save_connection():
+    # Re-save the coreswift connection through the real POST route. This is the arm that must
+    # default the sync switch ON; it also flips the stored key back to active.
+    return sh(
+        f"""curl -s -o /tmp/coreswift-save.json -w '%{{http_code}}' -X POST http://127.0.0.1:{APP_PORT}/api/v1/provider-keys \
+            -H 'content-type: application/json' -H 'Authorization: Bearer {tok2}' \
+            -d '{{"provider":"coreswift","api_key":"stub-key"}}'"""
+    ).stdout.strip()
+
+
+def switch_doc():
+    v = psql_val(
+        PROBE,
+        f"SELECT value::text FROM tenant_settings WHERE tenant_id = '{ACCOUNT}' AND key = 'coreswift_sync';",
+    )
+    return json.loads(v) if v else None
+
+
+# 5: no switch row -> save the connection -> enabled true
+clear_switch()
+code5 = save_connection()
+doc = switch_doc()
+ok_def_absent = code5 == "200" and isinstance(doc, dict) and doc.get("enabled") is True
+results.append(("default-absent", ok_def_absent, f"http={code5} doc={doc}", None))
+print(f"[default-absent] {'PASS' if ok_def_absent else 'FAIL'} http={code5} doc={doc}")
+
+# 6: {"tags":[]} -> save -> {"tags":[], "enabled":true} (a stored field is preserved)
+clear_switch()
+set_switch({"tags": []})
+save_connection()
+doc = switch_doc()
+ok_def_tags = (
+    isinstance(doc, dict) and doc.get("enabled") is True and doc.get("tags") == []
+)
+results.append(("default-preserves-tags", ok_def_tags, f"doc={doc}", None))
+print(f"[default-preserves-tags] {'PASS' if ok_def_tags else 'FAIL'} doc={doc}")
+
+# 7: {"enabled":false} -> save -> stays false (a deliberate OFF is never reversed)
+clear_switch()
+set_switch({"enabled": False})
+save_connection()
+doc = switch_doc()
+ok_off_kept = isinstance(doc, dict) and doc.get("enabled") is False
+results.append(("default-off-kept", ok_off_kept, f"doc={doc}", None))
+print(f"[default-off-kept] {'PASS' if ok_off_kept else 'FAIL'} doc={doc}")
+
+# 8: one capture with the default ON -> pushed, contact carries its tag
+clear_switch()
+save_connection()  # defaults enabled=true
+before = len(stub_posts())
+entry("dana-default@acme.io", "Dana")
+got = wait_status("dana-default@acme.io", "pushed")
+posts = stub_posts()
+new = posts[before:]
+ok_default_capture = (
+    "pushed" in got
+    and len(new) == 1
+    and any("Probe Giveaway" in t for t in new[0].get("tags", []))
+)
+results.append(("default-capture", ok_default_capture, got, new[0] if new else None))
+print(f"[default-capture] {'PASS' if ok_default_capture else 'FAIL'} row={got} posts={len(new)}")
+
+# ---------------------------------------------------------------------------
 # teardown
 # ---------------------------------------------------------------------------
 proc.send_signal(signal.SIGTERM)
