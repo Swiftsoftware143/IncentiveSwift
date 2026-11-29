@@ -84,14 +84,17 @@ pub async fn enter_raffle(
     let entry_id = raffles::enter_raffle(&state.db, &campaign.id, &contact_id).await?;
 
     // CoreSwift lead sync (kanban t_4b20c221): the raffle entry is a customer-capture door. The
-    // interest tag is the campaign name verbatim.
+    // interest tag is the campaign name verbatim; the operator's own entry-form answers
+    // (answers._custom, kanban t_36f7c34f) ride in `fields` so `field:<key>` rules read them.
+    let raffle_fields =
+        crate::delivery::coreswift_external::entry_form_fields(body.answers.as_ref());
     crate::delivery::coreswift_external::spawn_contact_sync(
         state.clone(),
         campaign.account_id,
         contact_id,
         vec![campaign.name.clone()],
         None,
-        json!({}),
+        Value::Object(raffle_fields),
         "raffle",
     );
 

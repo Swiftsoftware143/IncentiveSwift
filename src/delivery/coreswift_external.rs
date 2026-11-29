@@ -416,6 +416,41 @@ fn resolve_field_key(question_text: &str, crm_field: Option<&str>) -> Option<Str
 // Path 1: regular campaign entries
 // ---------------------------------------------------------------------------
 
+/// Extract the operator's own entry-form answers from a raw `answers` JSONB document.
+///
+/// The served `/play/<slug>` page stores `campaign_custom_fields.field_key` answers under a
+/// top-level `_custom` object (`{field_key: value, ...}`) — the shape the quiz's `answers` table
+/// and IQS's `iqs_questions.crm_field` never see, because a generic entry form (calculator,
+/// personality, spin, raffle) carries its answers free-form on the entry, not in a question table.
+/// The `personality` arm of the entries door additionally wraps the whole answers document under an
+/// `answers` key, so `_custom` may sit one level down. `field:<key>` mapping rules read these keys
+/// from the push `fields`, so folding them in is what makes an entry-form answer reach CoreSwift
+/// (kanban t_36f7c34f). First-wins: a quiz/IQS answer that already claimed a key is never
+/// overwritten by the entry-form value.
+pub fn entry_form_fields(answers: Option<&Value>) -> Map<String, Value> {
+    let mut out = Map::new();
+    let Some(Value::Object(doc)) = answers else {
+        return out;
+    };
+    let mut docs: Vec<&Map<String, Value>> = vec![doc];
+    if let Some(Value::Object(inner)) = doc.get("answers") {
+        docs.push(inner);
+    }
+    for d in docs {
+        let Some(Value::Object(custom)) = d.get("_custom") else {
+            continue;
+        };
+        for (key, value) in custom {
+            let key = key.trim();
+            if key.is_empty() || out.contains_key(key) {
+                continue;
+            }
+            out.insert(key.to_string(), value.clone());
+        }
+    }
+    out
+}
+
 /// Build the mapped `fields` object from an entry's answers + the campaign's questions.
 pub async fn build_field_mapping(state: &AppState, entry_id: &Uuid) -> Value {
     let rows = sqlx::query_as::<_, (String, Option<String>, Option<String>, String)>(
@@ -442,6 +477,25 @@ pub async fn build_field_mapping(state: &AppState, entry_id: &Uuid) -> Value {
             continue;
         }
         fields.insert(key, json!(value));
+    }
+
+    // Generic entry-form answers (kanban t_36f7c34f): a non-quiz form answers the operator's own
+    // `campaign_custom_fields.field_key` questions, and those values live in the entry's JSONB under
+    // `_custom` — never in the quiz `answers` table above, so they would otherwise map to nothing.
+    let entry_answers: Option<Value> = sqlx::query_scalar::<_, Value>(
+        "SELECT answers FROM entries WHERE id = $1",
+    )
+    .bind(entry_id)
+    .fetch_optional(&state.db)
+    .await
+    .unwrap_or_else(|e| {
+        tracing::error!(error = %e, entry_id = %entry_id, "entries.answers fetch failed — omitting entry-form field mapping");
+        None
+    });
+    for (key, value) in entry_form_fields(entry_answers.as_ref()) {
+        if !fields.contains_key(&key) {
+            fields.insert(key, value);
+        }
     }
 
     Value::Object(fields)
@@ -659,6 +713,11 @@ pub async fn answer_field_sources(db: &sqlx::PgPool, account_id: Uuid) -> Vec<St
            FROM iqs_questions iq
            JOIN iqs_funnels f ON f.id = iq.funnel_id
            WHERE f.account_id = $1 AND iq.crm_field IS NOT NULL AND btrim(iq.crm_field) <> ''
+           UNION
+           SELECT DISTINCT btrim(ccf.field_key)
+           FROM campaign_custom_fields ccf
+           JOIN campaigns c ON c.id = ccf.campaign_id
+           WHERE c.account_id = $1 AND ccf.field_key IS NOT NULL AND btrim(ccf.field_key) <> ''
            ORDER BY 1"#,
     )
     .bind(account_id)

@@ -349,14 +349,21 @@ pub async fn spin(
 
     // CoreSwift lead sync (kanban t_4b20c221): the spin/prize-draw mechanic is a customer-capture
     // door. The interest tag is the campaign name verbatim (the thing the customer responded to);
-    // the draw outcome rides in `fields`.
+    // the draw outcome rides in `fields`, and the operator's own entry-form answers (answers._custom,
+    // kanban t_36f7c34f) fold in beside it so `field:<key>` rules read them exactly like quiz/IQS.
+    let mut spin_fields =
+        crate::delivery::coreswift_external::entry_form_fields(body.answers.as_ref());
+    spin_fields.insert(
+        "outcome".into(),
+        json!(if result.won { "winner" } else { "loss" }),
+    );
     crate::delivery::coreswift_external::spawn_contact_sync(
         state.clone(),
         campaign.account_id,
         contact_id,
         vec![campaign.name.clone()],
         None,
-        json!({ "outcome": if result.won { "winner" } else { "loss" } }),
+        Value::Object(spin_fields),
         "spin",
     );
 

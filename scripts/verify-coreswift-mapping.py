@@ -164,6 +164,18 @@ psql(
      VALUES ('{QID}', '{CAMPAIGN_ID}', 'company_size', 'Company size', 'text',
              1, NULL, 0, NULL, 'company_size', NULL);""",
 )
+# The operator's own entry-form fields (kanban t_36f7c34f): the NON-QUIZ answer producer.
+# `company_size` shares its key with the quiz question above so the SAME mapping rule is what the
+# generic entry form must fill; `favorite_color` has no quiz question, so it proves the new source
+# union surfaces `campaign_custom_fields.field_key` (not just quiz/IQS crm_field).
+psql(
+    PROBE,
+    f"""INSERT INTO campaign_custom_fields
+        (id, campaign_id, field_key, field_label, field_type, sort_order, required)
+     VALUES
+        ('{str(uuid.uuid4())}', '{CAMPAIGN_ID}', 'company_size', 'Company size', 'text', 1, false),
+        ('{str(uuid.uuid4())}', '{CAMPAIGN_ID}', 'favorite_color', 'Favorite color', 'text', 2, false);""",
+)
 
 # credential: encrypted at rest with the SAME master key the app boots with
 enc = psql_val(
@@ -269,9 +281,10 @@ want_rules = sorted([(r["from"], r["to"]) for r in RULES])
 ok_roundtrip = (code == "200" and scode == "200" and got_rules == want_rules)
 results.append(("roundtrip", ok_roundtrip, f"put={code} status={scode} mapping={got_rules}"))
 print(f"[roundtrip] {'PASS' if ok_roundtrip else 'FAIL'} put={code} status={scode} mapping={got_rules}")
-ok_sources = ("company_size" in (st or {}).get("sources", []))
-results.append(("sources", ok_sources, f"sources={(st or {}).get('sources')}"))
-print(f"[sources] {'PASS' if ok_sources else 'FAIL'} sources={(st or {}).get('sources')}")
+srcs = (st or {}).get("sources", [])
+ok_sources = ("company_size" in srcs and "favorite_color" in srcs)
+results.append(("sources", ok_sources, f"sources={srcs}"))
+print(f"[sources] {'PASS' if ok_sources else 'FAIL'} sources={srcs}")
 
 # ── 2. a PUT that omits `mapping` PRESERVES the stored rules ──
 code2, _ = put_settings({"enabled": True, "list_id": LIST_ID, "tags": []})
@@ -318,6 +331,42 @@ else:
     results.append(("hub-mapping", False, f"quiz={qcode} body={qbody} — no hub POST"))
     print(f"[hub-mapping] FAIL quiz={qcode} body={qbody} — no hub POST")
 
+# ── 4. a NON-QUIZ entry-form capture folds the entry's `_custom` answers into the push ──
+# The generic `/entries` door carries the operator's own `campaign_custom_fields.field_key` answers
+# under `answers._custom`; `field:<key>` must read them exactly like a quiz question's crm_field
+# (kanban t_36f7c34f). The same rule `field:company_size → Employee Count` is what this capture fills.
+before2 = len(stub_posts())
+email2 = f"entryform-probe-{os.getpid()}@acme.io"
+entry = {
+    "contact": {"first_name": "Bob", "last_name": "Probe", "email": email2},
+    "campaign_slug": SLUG,
+    "answers": {"_custom": {"company_size": "999"}},
+}
+r = sh(f"""curl -s -o /tmp/is-map-entry.json -w '%{{http_code}}' -X POST {API}/entries \
+    -H 'content-type: application/json' -d '{json.dumps(entry)}'""")
+ecode = r.stdout.strip()
+ebody = open("/tmp/is-map-entry.json").read().strip()
+
+for _ in range(40):
+    posts = stub_posts()
+    if len(posts) > before2:
+        break
+    time.sleep(0.5)
+posts = stub_posts()
+new2 = posts[before2:]
+if new2:
+    body2 = new2[-1]
+    emp2 = (body2.get("fields") or {}).get("Employee Count")
+    company_size2 = (body2.get("fields") or {}).get("company_size")
+    ok_entry = (ecode == "200" and emp2 == "999" and company_size2 == "999")
+    results.append(("entry-form-mapping", ok_entry,
+                    f"entries={ecode} EmployeeCount={emp2} company_size={company_size2}"))
+    print(f"[entry-form-mapping] {'PASS' if ok_entry else 'FAIL'} entries={ecode} "
+          f"EmployeeCount={emp2} company_size={company_size2}")
+else:
+    results.append(("entry-form-mapping", False, f"entries={ecode} body={ebody} — no hub POST"))
+    print(f"[entry-form-mapping] FAIL entries={ecode} body={ebody} — no hub POST")
+
 # ── teardown ──
 proc.terminate()
 try:
@@ -331,4 +380,4 @@ print("")
 if fails:
     print(f"RESULT: FAIL ({len(fails)}): {', '.join(fails)}")
     sys.exit(1)
-print("RESULT: PASS — the field mapping round-trips, preserves on omit, and lands on the hub")
+print("RESULT: PASS — the field mapping round-trips, preserves on omit, lands on the hub, and a non-quiz entry-form capture fills `field:<key>`")
