@@ -364,16 +364,21 @@ pub async fn coreswift_status(
         .map_err(|_| AppError::BadRequest("Invalid account ID".to_string()))?;
 
     let sync = crate::delivery::coreswift_external::load_sync_settings(&state.db, account_id).await;
+    let mapping = sync
+        .mapping
+        .iter()
+        .map(|m| json!({"from": m.from, "to": m.to}))
+        .collect::<Vec<_>>();
     match crate::delivery::coreswift_external::get_coreswift_connection(&state, &account_id).await {
         Some((_, base_url)) => Ok(Json(json!({
             "connected": true,
             "base_url": base_url,
-            "sync": { "enabled": sync.enabled, "list_id": sync.list_id, "tags": sync.tags },
+            "sync": { "enabled": sync.enabled, "list_id": sync.list_id, "tags": sync.tags, "mapping": mapping },
         }))),
         None => Ok(Json(json!({
             "connected": false,
             "base_url": null,
-            "sync": { "enabled": sync.enabled, "list_id": sync.list_id, "tags": sync.tags },
+            "sync": { "enabled": sync.enabled, "list_id": sync.list_id, "tags": sync.tags, "mapping": mapping },
         }))),
     }
 }
@@ -388,6 +393,10 @@ pub struct CoreswiftPushInput {
     pub list_id: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Extra data points the caller captured (e.g. `{"company_size": "999"}`). They ride into the
+    /// hub as `fields`, which is exactly what a `field:<key>` mapping rule reads (kanban t_25b9a7b8).
+    #[serde(default)]
+    pub fields: Option<serde_json::Map<String, Value>>,
 }
 
 /// POST /api/v1/integrations/coreswift/push
@@ -475,7 +484,7 @@ pub async fn coreswift_push(
         &contact_id,
         &body.tags,
         body.list_id.clone(),
-        json!({}),
+        body.fields.map(Value::Object).unwrap_or_else(|| json!({})),
         "manual_push",
     )
     .await;

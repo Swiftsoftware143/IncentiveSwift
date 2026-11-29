@@ -458,7 +458,40 @@ pub async fn update_settings(
                     ));
                 }
             }
-            let settings = crate::delivery::coreswift_external::sync_settings_from_value(&value);
+            // Zapier-shaped mapping: an array of {from,to}. Shape is checked HERE (the parser
+            // silently drops malformed rules, but a non-array `mapping` is a caller mistake the
+            // console should hear about, not a value to be silently emptied).
+            if let Some(mapping) = obj.get("mapping") {
+                if !mapping.is_null() && !mapping.is_array() {
+                    return Err(AppError::BadRequest(
+                        "coreswift_sync: `mapping` must be a list of {from, to} rules".into(),
+                    ));
+                }
+            }
+            // `mapping` PRESERVES when absent/null (kanban t_25b9a7b8): a caller that predates the
+            // field — or one toggling only the switch — PUTs a document with no `mapping`, and
+            // clearing the rules because it did not mention them would delete the Zapier wiring
+            // behind the workspace's back. An explicit array (including `[]`) replaces the rules.
+            let stored_mapping = match obj.get("mapping") {
+                Some(Value::Array(_)) => obj.get("mapping").cloned().unwrap_or_else(|| json!([])),
+                _ => {
+                    let existing = crate::delivery::coreswift_external::load_sync_settings(
+                        &state.db, account_id,
+                    )
+                    .await;
+                    json!(existing
+                        .mapping
+                        .iter()
+                        .map(|m| json!({"from": m.from, "to": m.to}))
+                        .collect::<Vec<_>>())
+                }
+            };
+            let settings = crate::delivery::coreswift_external::sync_settings_from_value(&json!({
+                "enabled": obj.get("enabled").cloned().unwrap_or(json!(false)),
+                "list_id": obj.get("list_id").cloned().unwrap_or(Value::Null),
+                "tags": obj.get("tags").cloned().unwrap_or_else(|| json!([])),
+                "mapping": stored_mapping,
+            }));
             if settings.enabled
                 && crate::delivery::coreswift_external::resolve_coreswift_connection(
                     &state,
@@ -474,11 +507,17 @@ pub async fn update_settings(
                         .into(),
                 ));
             }
-            // Store the NORMALISED document — trimmed, de-duplicated tags and a validated list id.
+            // Store the NORMALISED document — trimmed, de-duplicated tags and a validated list id,
+            // plus the parsed (dropped/truncated/deduped) mapping.
             value = json!({
                 "enabled": settings.enabled,
                 "list_id": settings.list_id,
                 "tags": settings.tags,
+                "mapping": settings
+                    .mapping
+                    .iter()
+                    .map(|m| json!({"from": m.from, "to": m.to}))
+                    .collect::<Vec<_>>(),
             });
         }
 
