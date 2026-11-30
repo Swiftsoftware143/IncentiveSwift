@@ -74,6 +74,8 @@ mod login_throttle;
 /// the key). Declared here as well as in `main.rs` so the lib and bin carry the same module tree.
 pub mod mcp;
 pub mod mechanics;
+/// Three selectable payment-processor slots + one active per workspace (kanban t_0ad5f2d3).
+pub mod payment_processors;
 // Attribution for a workspace a test harness mints through the public signup
 // (`X-Swift-Harness`, kanban t_4a744754). Declared here as well as in `main.rs` because the
 // integration tests build the LIB, and the module structure of the two must stay identical.

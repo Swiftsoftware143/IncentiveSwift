@@ -92,6 +92,8 @@ var CATALOGUE = [], KEYS = {};
 // settings door PUT /api/v1/settings with key `coreswift_sync`. The card renders only while the
 // CoreSwift key is connected, so there is no switch with nothing behind it.
 var HUB_STATUS = null, HUB_LISTS = [], SYNC = {enabled:false, list_id:'', tags:'', mapping:[]}, SOURCES = [], syncBusy = false, syncMsg = null;
+// The three-slot payment-processor choice (kanban t_0ad5f2d3): read from GET /payment-processors.
+var PAYMENT = null;
 
 // ── Zapier-style field mapping (kanban t_274e14af) ─────────────────────────────────────────────
 // One row = one rule: take THIS value from the person we captured, put it on THAT CoreSwift field.
@@ -208,6 +210,14 @@ function cardHtml(p){
     if (p.requires_base_url) h += '<label>Base URL (required)</label><input class="input url-field" placeholder="https://…" autocomplete="off">';
     else if (pinned) h += '<label>CoreSwift URL (optional — override only if self-hosted)</label><input class="input url-field" placeholder="https://your-instance" autocomplete="off">';
     h += meta.html;
+    // Companion CREDENTIALS for a payment-processor slot (kanban t_0ad5f2d3): a password input per
+    // field, sealed server-side and shown only as a mask on later reads. Leaving one blank keeps the
+    // value already stored.
+    (p.requires_secrets || []).forEach(function(f){
+      h += '<label>'+esc(String(f).replace(/_/g,' '))+'</label>'
+         + '<input class="input secret-field" data-field="'+esc(f)+'" type="password" '
+         + 'placeholder="'+esc(String(f).replace(/_/g,' '))+' (stored sealed — never shown back)" autocomplete="off">';
+    });
     if (pinned) h += '<p class="muted" style="margin-top:6px">Create this key inside your CoreSwift account → Integration Center → Lead-delivery keys.</p>';
     h += '<div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap">'
        + '<button class="btn conn-btn">Connect '+esc(p.name)+'</button>'
@@ -224,13 +234,66 @@ function cardHtml(p){
   return h;
 }
 
+function paymentCardHtml(){
+  var p = PAYMENT;
+  var slots = (p && (p.items || p.slots)) || [];
+  if (!slots.length) return '';
+  var activeName = 'none chosen';
+  var act = p.active ? slots.find(function(s){ return s.provider === p.active; }) : null;
+  if (act) activeName = act.name || p.active;
+  var h = '<div class="card" style="border-left:4px solid #7c3aed">';
+  h += '<h2 style="font-size:16px;font-weight:600;margin:0">💳 Payment processor</h2>';
+  h += '<p class="muted" style="margin:8px 0 0">One processor takes the money; the others stay saved and idle. <b>Active now: '+esc(activeName)+'</b>. Set each processor’s keys in its card below.</p>';
+  slots.forEach(function(s){
+    var on = !!s.active;
+    h += '<div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px;margin-top:10px'+(on?';border-color:#7c3aed':'')+'">';
+    h += '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px">'
+       + '<b>'+esc(s.name)+'</b>'
+       + '<span class="badge '+(s.configured?'ok':'no')+'">'+(s.configured?'Configured':'Not configured')+(on?' · in use':'')+'</span></div>';
+    if (s.configured) {
+      h += '<div class="muted" style="font-size:12px;margin-top:6px">Key: <b>'+esc(s.api_key_masked)+'</b></div>';
+      h += '<div class="muted" style="font-size:12px;margin-top:2px;word-break:break-all">Webhook address: <code>'+esc(s.webhook_url)+'</code></div>';
+    } else {
+      h += '<div class="muted" style="font-size:12px;margin-top:6px">No keys saved yet.</div>';
+    }
+    h += '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">';
+    if (s.configured) h += '<button class="btn gray sm pp-test" data-provider="'+esc(s.provider)+'">Test connection</button>';
+    if (s.configured && !on) h += '<button class="btn sm pp-active" data-provider="'+esc(s.provider)+'">Use for checkout</button>';
+    h += '</div></div>';
+  });
+  h += '<p class="muted" style="font-size:12px;margin-top:8px">A test connection never moves money. An unsigned webhook is refused, and an event from a processor that is not active is refused too.</p>';
+  h += '</div>';
+  return h;
+}
+
+function wirePayment(){
+  document.querySelectorAll('.pp-test').forEach(function(b){
+    b.onclick = async function(){
+      var prov = b.getAttribute('data-provider');
+      b.disabled = true; var old = b.textContent; b.textContent = 'Testing…';
+      try { var d = await api('/payment-processors/'+encodeURIComponent(prov)+'/test', 'POST', {}); msg('Test: '+((d && d.message) || 'no answer')+(d && d.ok ? '' : ' (refused)'), d && d.ok ? 'ok' : 'err'); }
+      catch(e){ msg('Test failed: '+e.message, 'err'); }
+      b.disabled = false; b.textContent = old;
+    };
+  });
+  document.querySelectorAll('.pp-active').forEach(function(b){
+    b.onclick = async function(){
+      var prov = b.getAttribute('data-provider');
+      b.disabled = true; var old = b.textContent; b.textContent = 'Switching…';
+      try { await api('/payment-processors', 'PUT', {provider: prov}); msg(prov + ' is now used for checkout', 'ok'); await load(); }
+      catch(e){ msg('Could not switch: '+e.message, 'err'); b.disabled = false; b.textContent = old; }
+    };
+  });
+}
+
 function render(){
   var box = document.getElementById('cards');
   if (!CATALOGUE.length) { box.innerHTML = '<div class="card"><span class="muted">No integrations available yet.</span></div>'; return; }
   var pinned = CATALOGUE.filter(function(p){return p.key===PINNED_KEY;});
   var rest = CATALOGUE.filter(function(p){return p.key!==PINNED_KEY;});
-  box.innerHTML = pinned.concat(rest).map(cardHtml).join('') + syncCardHtml();
+  box.innerHTML = paymentCardHtml() + pinned.concat(rest).map(cardHtml).join('') + syncCardHtml();
   box.querySelectorAll('.card[data-provider]').forEach(wire);
+  wirePayment();
   var s = box.querySelector('#cs-sync-save');
   if (s) s.onclick = saveSync;
   wireMapping();
@@ -262,6 +325,7 @@ function wire(card){
   var keyEl = card.querySelector('.key-field');
   var urlEl = card.querySelector('.url-field');
   var metaFields = card.querySelectorAll('.meta-field');
+  var secretFields = card.querySelectorAll('.secret-field');
 
   var t = card.querySelector('.test-btn');
   if (t) t.onclick = async function(){
@@ -281,6 +345,8 @@ function wire(card){
     if (urlEl && urlEl.value.trim()) body.base_url = urlEl.value.trim();
     var m = {}; metaFields.forEach(function(f){ if (f.value.trim()) m[f.getAttribute('data-field')] = f.value.trim(); });
     if (Object.keys(m).length) body.metadata = m;
+    var s = {}; secretFields.forEach(function(f){ if (f.value.trim()) s[f.getAttribute('data-field')] = f.value.trim(); });
+    if (Object.keys(s).length) body.secrets = s;
     if (!body.api_key) { out(card, 'Paste a key first', true); return; }
     c.disabled = true; c.innerHTML = '<span class="spinner"></span> Connecting…';
     try {
@@ -341,6 +407,7 @@ async function load(){
     var ks = await api('/provider-keys');
     KEYS = {};
     ((ks && (ks.items || ks.data)) || []).forEach(function(k){ KEYS[String(k.provider).toLowerCase()] = k; });
+    try { PAYMENT = await api('/payment-processors'); } catch(e){ PAYMENT = null; }
     await loadSyncState();
     render();
   } catch(e){ msg(e.message, 'err'); }

@@ -206,6 +206,13 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // beyond the receiver itself; the sibling `/api/v1/checkout/create` stays private below.
     "/api/v1/webhooks/stripe",
     "/api/v1/webhooks/paypal",
+    // The THREE payment-processor receivers (kanban t_0ad5f2d3). A provider posts here with no
+    // session; the credential is the workspace's own webhook signing secret, and the handler
+    // verifies the provider's HMAC over the raw body BEFORE parsing — then records the event and
+    // changes no money. Only POST is mounted on these paths.
+    "/api/v1/payment-webhooks/stripe",
+    "/api/v1/payment-webhooks/nmi",
+    "/api/v1/payment-webhooks/epi",
     // The mail provider's delivery receiver (kanban t_101cd6ca). Mailgun posts a delivery here
     // with no session; the credential is the per-domain signing key the handler verifies against
     // the raw body (`timestamp`+`token`+`signature`). A domain with no key configured accepts
@@ -460,6 +467,17 @@ mod tests {
         (
             "src/private_email/webhook_handler.rs",
             include_str!("../private_email/webhook_handler.rs"),
+        ),
+        // The three-slot payment processors (kanban t_0ad5f2d3). Mounted by `.nest(prefix, router)`;
+        // `mod.rs` carries the admin surface and `webhooks.rs` the public receivers, so both must be
+        // visible to the census.
+        (
+            "src/payment_processors/mod.rs",
+            include_str!("../payment_processors/mod.rs"),
+        ),
+        (
+            "src/payment_processors/webhooks.rs",
+            include_str!("../payment_processors/webhooks.rs"),
         ),
     ];
 

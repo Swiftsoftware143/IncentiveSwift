@@ -79,6 +79,8 @@ pub mod mechanics;
 /// Plan resolution for the ported private-inbox module — IncentiveSwift sells through
 /// `plan_tiers`/`tier_features`, not CoreSwift's module registry.
 mod module_registry;
+/// Three selectable payment-processor slots + one active per workspace (kanban t_0ad5f2d3).
+pub mod payment_processors;
 /// No account is ever left without a named plan tier (measured 2026-11-14: one real customer and
 /// two canaries carried `plan_tier_id = NULL`, so their console showed no plan at all).
 mod plan_seating;
@@ -1530,7 +1532,8 @@ async fn main() -> anyhow::Result<()> {
         )
         .route(
             "/api/v1/provider-keys/:provider",
-            delete(handlers::provider_keys_handler::delete_provider_key),
+            get(handlers::provider_keys_handler::get_provider_key)
+                .delete(handlers::provider_keys_handler::delete_provider_key),
         )
         .route(
             "/api/v1/available-providers",
@@ -1554,6 +1557,19 @@ async fn main() -> anyhow::Result<()> {
         )
         // Payment provider, checkout & webhook routes (via billing module)
         .merge(billing::router(state.clone()))
+        // THE PROCESSOR CHOICE (kanban t_0ad5f2d3): the three slots, one active per workspace, and a
+        // test connection per slot that cannot move money. The credential seat is `provider_keys`.
+        .nest(
+            "/api/v1/payment-processors",
+            crate::payment_processors::router(state.clone()),
+        )
+        // THE SIGNED RECEIVERS. Public by necessity (a provider holds no session); each verifies the
+        // provider's own signature BEFORE parsing and records the event without changing money.
+        // Named in `security::route_policy::PUBLIC_ROUTES`.
+        .nest(
+            "/api/v1/payment-webhooks",
+            crate::payment_processors::webhooks::router(state.clone()),
+        )
         // THE OPT-OUT ARMS, MOUNTED HERE RATHER THAN MERGED (2026-11-20). This app's route census
         // reads `.route(..)` literals out of the named sources, so a route that arrives through a merged
         // router is invisible to it — and an anonymous route the census cannot see is one nobody

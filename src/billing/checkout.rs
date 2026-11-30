@@ -378,6 +378,15 @@ pub async fn create_checkout_session(
             .await);
         }
 
+        // ── THE PROCESSOR IS A SETTING (kanban t_0ad5f2d3) ─────────────────────────────────────
+        // No legacy provider and no hosted page. The three-slot choice is the new model's answer: a
+        // workspace that has chosen no processor — or whose chosen processor has no key — is refused
+        // IN WORDS and records NOTHING (this card adds no checkout history for the new model). A
+        // workspace whose three-slot model IS configured falls through to the legacy refusal below,
+        // because charging itself is out of scope for this card.
+        let _ =
+            crate::payment_processors::slots::resolve_for_checkout(&state.db, account_id).await?;
+
         tracing::error!(
             %account_id,
             "checkout/create REFUSED: no active payment provider for the account and none owned by \

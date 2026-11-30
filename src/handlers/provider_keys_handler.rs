@@ -21,6 +21,36 @@ use uuid::Uuid;
 use crate::delivery::coreswift_external::ConnError;
 use crate::security::provider_key_crypto::mask;
 
+/// Mask the companion credentials stored in `provider_keys.secrets` (one `enc:v1:` value per field,
+/// kanban t_0ad5f2d3). The ciphertext never leaves the process; each value is decrypted and masked
+/// exactly like `api_key`.
+async fn mask_secrets(
+    state: &AppState,
+    stored: Option<serde_json::Value>,
+) -> Result<serde_json::Value, AppError> {
+    let mut out = serde_json::Map::new();
+    if let Some(serde_json::Value::Object(map)) = stored {
+        for (field, value) in map {
+            let Some(sealed) = value.as_str() else {
+                continue;
+            };
+            if sealed.trim().is_empty() {
+                continue;
+            }
+            let plain = crate::security::provider_key_crypto::decrypt_from_storage(
+                &state.db,
+                sealed.trim(),
+            )
+            .await
+            .unwrap_or_default();
+            if !plain.trim().is_empty() {
+                out.insert(field, json!(mask(&plain)));
+            }
+        }
+    }
+    Ok(serde_json::Value::Object(out))
+}
+
 /// GET /api/v1/provider-keys
 pub async fn list_provider_keys(
     State(state): State<AppState>,
@@ -32,7 +62,7 @@ pub async fn list_provider_keys(
     let rows = sqlx::query(
         r#"
         SELECT pk.id, pk.account_id, pk.provider, pk.api_key, pk.base_url,
-               pk.metadata, pk.is_active, pk.scope, pk.created_at, pk.updated_at,
+               pk.metadata, pk.is_active, pk.scope, pk.secrets, pk.created_at, pk.updated_at,
                ap.name AS provider_name, ap.description AS provider_description
         FROM provider_keys pk
         LEFT JOIN available_providers ap ON ap.key = pk.provider
@@ -59,6 +89,7 @@ pub async fn list_provider_keys(
             "account_id": row.get::<Uuid, _>("account_id"),
             "provider": row.get::<String, _>("provider"),
             "api_key_masked": mask(&plain),
+            "secrets_masked": mask_secrets(&state, row.get::<Option<serde_json::Value>, _>("secrets")).await?,
             "base_url": row.get::<Option<String>, _>("base_url"),
             "metadata": row.get::<Option<serde_json::Value>, _>("metadata"),
             "is_active": row.get::<bool, _>("is_active"),
@@ -71,6 +102,61 @@ pub async fn list_provider_keys(
     }
 
     Ok(Json(json!({ "items": items, "count": items.len() })))
+}
+
+/// GET /api/v1/provider-keys/:provider — one key, masked (the single-slot read the console uses,
+/// kanban t_0ad5f2d3). Mirrors `list_provider_keys` for exactly one provider.
+pub async fn get_provider_key(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Path(provider): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    let account_id = Uuid::parse_str(&auth.account_id)
+        .map_err(|_| AppError::BadRequest("Invalid account ID".to_string()))?;
+    let provider = provider.trim().to_ascii_lowercase();
+
+    let row = sqlx::query(
+        r#"
+        SELECT pk.id, pk.account_id, pk.provider, pk.api_key, pk.base_url,
+               pk.metadata, pk.is_active, pk.scope, pk.secrets, pk.created_at, pk.updated_at,
+               ap.name AS provider_name, ap.description AS provider_description
+        FROM provider_keys pk
+        LEFT JOIN available_providers ap ON ap.key = pk.provider
+        WHERE pk.account_id = $1 AND pk.provider = $2
+        "#,
+    )
+    .bind(account_id)
+    .bind(&provider)
+    .fetch_optional(&state.db)
+    .await?;
+
+    let Some(row) = row else {
+        return Err(AppError::NotFound(format!(
+            "No credential stored for '{}' on this workspace.",
+            provider
+        )));
+    };
+
+    let raw_key: String = row.get("api_key");
+    let plain =
+        crate::security::provider_key_crypto::decrypt_from_storage(&state.db, raw_key.trim())
+            .await?;
+
+    Ok(Json(json!({
+        "id": row.get::<Uuid, _>("id"),
+        "account_id": row.get::<Uuid, _>("account_id"),
+        "provider": row.get::<String, _>("provider"),
+        "api_key_masked": mask(&plain),
+        "secrets_masked": mask_secrets(&state, row.get::<Option<serde_json::Value>, _>("secrets")).await?,
+        "base_url": row.get::<Option<String>, _>("base_url"),
+        "metadata": row.get::<Option<serde_json::Value>, _>("metadata"),
+        "is_active": row.get::<bool, _>("is_active"),
+        "scope": row.get::<String, _>("scope"),
+        "provider_name": row.get::<Option<String>, _>("provider_name"),
+        "provider_description": row.get::<Option<String>, _>("provider_description"),
+        "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        "updated_at": row.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+    })))
 }
 
 /// POST /api/v1/provider-keys
@@ -143,6 +229,43 @@ pub async fn upsert_provider_key(
     let stored_api_key =
         crate::security::provider_key_crypto::encrypt_for_storage(&state.db, &plaintext).await?;
 
+    // COMPANION CREDENTIALS (kanban t_0ad5f2d3) — sealed one value at a time into
+    // `provider_keys.secrets`, like api_key. A value that is really the masked preview of a stored
+    // companion keeps the stored ciphertext (the same round-trip api_key handles above); a fresh
+    // value is sealed; a field omitted entirely is left untouched by the empty-map CASE below.
+    let mut sealed_secrets = serde_json::Map::new();
+    if let Some(secrets) = &body.secrets {
+        for (field, value) in secrets {
+            let Some(plain_val) = value.as_str() else {
+                continue;
+            };
+            let plain_val = plain_val.trim();
+            if plain_val.is_empty() {
+                continue;
+            }
+            if crate::security::provider_key_crypto::is_mask_like(plain_val) {
+                let stored: Option<String> = sqlx::query_scalar(
+                    "SELECT COALESCE(secrets->>$2, '') FROM provider_keys \
+                     WHERE account_id = $1 AND provider = $3",
+                )
+                .bind(account_id)
+                .bind(field)
+                .bind(&body.provider)
+                .fetch_optional(&state.db)
+                .await?;
+                if let Some(s) = stored.filter(|s| !s.trim().is_empty()) {
+                    sealed_secrets.insert(field.clone(), json!(s));
+                }
+                continue;
+            }
+            let sealed =
+                crate::security::provider_key_crypto::encrypt_for_storage(&state.db, plain_val)
+                    .await?;
+            sealed_secrets.insert(field.clone(), json!(sealed));
+        }
+    }
+    let secrets_json = serde_json::Value::Object(sealed_secrets);
+
     // The destination is TENANT-SETTABLE, so it is gated at the source as well as at every use:
     // refuse an internal endpoint here (the platform's own preset for the provider is admitted),
     // instead of storing a destination that would only be refused later. Kanban t_f3c75b2a.
@@ -166,8 +289,8 @@ pub async fn upsert_provider_key(
     // Upsert using EXCLUDED pattern
     let row = sqlx::query(
         r#"
-        INSERT INTO provider_keys (account_id, provider, api_key, base_url, metadata, is_active, scope)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        INSERT INTO provider_keys (account_id, provider, api_key, base_url, metadata, is_active, scope, secrets)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         ON CONFLICT (account_id, provider)
         DO UPDATE SET
             api_key = CASE
@@ -183,8 +306,13 @@ pub async fn upsert_provider_key(
             END,
             is_active = EXCLUDED.is_active,
             scope = EXCLUDED.scope,
+            secrets = CASE
+                WHEN EXCLUDED.secrets IS NOT NULL AND EXCLUDED.secrets != '{}'::jsonb
+                THEN EXCLUDED.secrets
+                ELSE provider_keys.secrets
+            END,
             updated_at = now()
-        RETURNING id, account_id, provider, api_key, base_url, metadata, is_active, scope, created_at, updated_at
+        RETURNING id, account_id, provider, api_key, base_url, metadata, is_active, scope, secrets, created_at, updated_at
         "#
     )
     .bind(account_id)
@@ -194,6 +322,7 @@ pub async fn upsert_provider_key(
     .bind(&body.metadata)
     .bind(body.is_active.unwrap_or(true))
     .bind(body.scope.as_deref().unwrap_or("account"))
+    .bind(&secrets_json)
     .fetch_one(&state.db)
     .await?;
 
@@ -223,6 +352,7 @@ pub async fn upsert_provider_key(
         "account_id": row.get::<Uuid, _>("account_id"),
         "provider": row.get::<String, _>("provider"),
         "api_key_masked": mask(&mask_source),
+        "secrets_masked": mask_secrets(&state, row.get::<Option<serde_json::Value>, _>("secrets")).await?,
         "base_url": row.get::<Option<String>, _>("base_url"),
         "metadata": row.get::<Option<serde_json::Value>, _>("metadata"),
         "is_active": row.get::<bool, _>("is_active"),
@@ -264,7 +394,7 @@ pub async fn list_available_providers(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, AppError> {
     let rows = sqlx::query(
-        "SELECT key, name, description, requires_base_url, requires_metadata, icon, \
+        "SELECT key, name, description, requires_base_url, requires_metadata, requires_secrets, icon, \
                 COALESCE(coming_soon, false) AS coming_soon \
            FROM available_providers ORDER BY name",
     )
@@ -280,6 +410,9 @@ pub async fn list_available_providers(
                 "description": row.get::<Option<String>, _>("description"),
                 "requires_base_url": row.get::<bool, _>("requires_base_url"),
                 "requires_metadata": row.get::<serde_json::Value, _>("requires_metadata"),
+                // The companion credentials a payment-processor slot needs beside its primary key
+                // (kanban t_0ad5f2d3): the console renders a password input per field.
+                "requires_secrets": row.get::<serde_json::Value, _>("requires_secrets"),
                 "icon": row.get::<Option<String>, _>("icon"),
                 // A catalogue row that no code path in this app can spend (kanban t_289bc8b0):
                 // the console renders it as a non-interactive Coming Soon card and
@@ -307,6 +440,11 @@ pub struct UpsertInput {
     pub is_active: Option<bool>,
     #[serde(default)]
     pub scope: Option<String>,
+    /// Companion credentials for a payment-processor slot (kanban t_0ad5f2d3): Stripe's publishable
+    /// key and webhook signing secret, NMI's tokenization key and signing key, EPI's signing secret.
+    /// Each value is sealed into `provider_keys.secrets`, one at a time, like `api_key`.
+    #[serde(default)]
+    pub secrets: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 // ---- CoreSwift integration proxy (server-side, key stays server-side) ----
