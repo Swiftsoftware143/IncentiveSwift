@@ -23,17 +23,26 @@
 //!   * LIVE (a route reaches it): money in (`record_funding`), the rule + the position for DISPLAY
 //!     (`get_state`, the business rules page, `set_rule`), and the human-resolve arm of a hold
 //!     (`list_holds` / `resolve_hold`, which the console renders only when a hold exists).
-//!   * NOT WIRED (routed nothing, called by nothing): `check_float` — the enforcement. Its ONLY caller
-//!     was the anonymous clearinghouse redemption in `loyalty_badges.rs`, and that whole surface was
-//!     RETIRED on purpose (f3d212e4, kanban t_5e244255: anonymous + unscoped, 0 callers fleet-wide,
-//!     0 nginx hits, 0 rows at stake). That retire also removed the only writer of
-//!     `point_redemption_log` and the only redemption-side writer of the `point_treasury` counters, so
-//!     nothing in the crate now reaches the guard or can insert a `treasury_hold`.
-//! So today the guard is STAGED ENFORCEMENT, not display-only decoration and not dead code: do NOT
-//! delete it and do NOT dismantle the hold arms. Wire `check_float` into a payout path (an event that
-//! pays a business money and therefore has a dollar amount) when that path exists again; the blocker is
-//! a product decision, not code — what a redemption is worth in dollars, and who carries the shortfall.
-//! Until then the console's float verdict is a REPORT of the position, not a rule the app acts on.
+//!   * NOT WIRED (routed nothing, called by nothing): the anonymous clearinghouse redemption in
+//!     `loyalty_badges.rs` that used to CALL the guard. That surface was RETIRED on purpose
+//!     (f3d212e4, kanban t_5e244255: anonymous + unscoped), and that retire also removed the only
+//!     writer of `point_redemption_log`, so nothing raises a NEW hold today.
+//!
+//! ── THE PAYOUT RULE, SET BY DAVID 2026-12-01 (kanban t_d3715c95) — HOLD UNTIL CLEARED ────────────
+//! David, asked to review the float rule before it mattered: *"HOLD payouts until a balance clears
+//! (safest). Implement hold-until-cleared as the rule, and say so where a payout is shown."*
+//!
+//! So the ONE live way money leaves the treasury — `resolve_hold`'s approve decision — calls
+//! `check_float` BEFORE it writes anything. While the float is short the payout is refused with a 409
+//! naming the short condition and the top-up it needs, and the hold stays PENDING: nothing is paid
+//! against a balance that has not cleared, and no record claims a payment that did not happen.
+//! `list_holds` marks each pending hold `payable` / `blocked_because`, so a console cannot offer a
+//! payment the app will refuse, and `get_state` / `get_business_rules` publish the same rule under the
+//! key `hold_until_cleared` — what an operator and a business read is what the app does.
+//!
+//! The guard is therefore ENFORCED on the payout arm and STAGED on the redemption arm; when that arm
+//! returns it calls `check_float` too — one gate, every payer. Do NOT delete it to satisfy a dead-code
+//! census, and do not dismantle the hold arms.
 
 use axum::{
     extract::{Path, State},
@@ -83,6 +92,31 @@ pub fn effective_rule(stored: &str) -> &str {
         stored
     } else {
         IMPLEMENTED_ON_FLOAT_BREACH[0]
+    }
+}
+
+/// THE PAYOUT RULE IN FORCE — David, 2026-12-01 (kanban t_d3715c95): *"HOLD payouts until a balance
+/// clears (safest). Implement hold-until-cleared as the rule, and say so where a payout is shown."*
+///
+/// ONE name for ONE behaviour, so the gate, the API payloads, the console and the page a business
+/// reads cannot describe different rules. It governs the PAYOUT — money leaving the treasury to
+/// reimburse a redemption — never the customer's reward: the customer was already given it at the
+/// counter and nothing is taken back.
+pub const PAYOUT_RULE: &str = "hold_until_cleared";
+
+/// The rule in one plain sentence, carrying the numbers that decided it. `verdict` is the position
+/// judged by [`float_rule::evaluate`], so this sentence cannot disagree with the gate.
+pub fn payout_rule_sentence(verdict: &float_rule::FloatVerdict) -> String {
+    match verdict.failures().first() {
+        None => format!(
+            "Payouts are released as they are claimed: the float holds {} and clears all three conditions.",
+            float_rule::money(verdict.available)
+        ),
+        Some(first) => format!(
+            "Payouts are held until the balance clears. {} The float needs {} more before the next payout is released.",
+            first.sentence,
+            float_rule::money(verdict.shortfall())
+        ),
     }
 }
 
@@ -265,13 +299,12 @@ pub async fn get_state(State(s): State<AppState>) -> Result<Json<Value>, AppErro
 
     // The three-condition rule in force, judged against the LIVE position by the SAME function the
     // guard uses (`float_rule::evaluate`) — so the verdict on screen is computed from the same rule with
-    // the same numbers the guard would judge if it were called.
+    // the same numbers the payout gate judges.
     //
-    // It is NOT acted on: `check_float` has no caller since the redemption payout path was retired
-    // (kanban t_5e244255), so a "short" verdict here is a REPORT of the position, and no hold can be
-    // raised from it today. Stated plainly rather than left implied — the comment that previously stood
-    // here claimed the console "can never show a verdict the guard does not act on", which stopped being
-    // true the day the guard lost its caller (kanban t_0107d46b).
+    // It IS acted on (2026-12-01, kanban t_d3715c95): `resolve_hold`'s approve arm refuses while a
+    // payout would leave any condition short, so `payouts_released: false` below is a promise the app
+    // keeps, not a report. (Only the redemption arm that used to raise NEW holds is still retired —
+    // kanban t_5e244255.)
     let rule = float_rule::rule_from_columns(t.float_coverage_pct, t.float_burn_months, minimum);
     let burn = monthly_burn(&s).await?;
     let verdict = float_rule::evaluate(available, t.outstanding_liability, Some(burn), &rule);
@@ -318,6 +351,12 @@ pub async fn get_state(State(s): State<AppState>) -> Result<Json<Value>, AppErro
         // Headroom against the BINDING condition (the largest requirement), not just the floor.
         "headroom": available - binding_required,
         "is_safe": verdict.safe,
+        // THE PAYOUT RULE (David, 2026-12-01, kanban t_d3715c95): hold until the balance clears. The
+        // same sentence the holds list and the refusal carry, so no surface can promise a payout the
+        // gate would hold.
+        "payout_rule": PAYOUT_RULE,
+        "payouts_released": verdict.safe,
+        "payout_rule_plain_english": payout_rule_sentence(&verdict),
         "on_float_breach": behaviour,
         // What the row stores. Equals `on_float_breach` unless the column was written outside this API
         // (which refuses an unimplemented value) — kept so a divergence is visible, not silent.
@@ -538,7 +577,11 @@ pub async fn set_rule(
     Ok(Json(json!({"updated": true})))
 }
 
-/// GET /api/v1/admin/treasury/holds — redemptions parked by the guard.
+/// GET /api/v1/admin/treasury/holds — rewards parked by the guard, and whether each one may be PAID
+/// today. This is where a payout is shown, so it carries the rule: `payout_rule` at the top and
+/// `payable` / `blocked_because` per row, computed by the SAME `judge_payout` the approve arm
+/// enforces (David, 2026-12-01, kanban t_d3715c95). It is a read: one position load for the whole
+/// page, and the breach counter is never touched.
 pub async fn list_holds(State(s): State<AppState>) -> Result<Json<Value>, AppError> {
     let rows: Vec<(
         Uuid,
@@ -554,21 +597,64 @@ pub async fn list_holds(State(s): State<AppState>) -> Result<Json<Value>, AppErr
     )
     .fetch_all(&s.db)
     .await?;
+
+    let position = load_position(&s).await?;
+    let position_verdict = position.as_ref().map(|p| {
+        float_rule::evaluate(
+            p.available,
+            Some(p.outstanding_liability),
+            Some(p.monthly_burn),
+            &p.rule,
+        )
+    });
+    let rule_sentence = match &position_verdict {
+        Some(v) => payout_rule_sentence(v),
+        None => "Payouts are held: there is no treasury row, so nothing is funding redemptions."
+            .to_string(),
+    };
+
     let items: Vec<Value> = rows
         .into_iter()
         .map(
             |(id, business, points, amount, shortfall, status, reason)| {
+                // Only a PENDING hold can be paid, and only while the float clears with that payment
+                // leaving it. A resolved hold keeps `payable: false` so no caller can re-pay it.
+                let (payable, blocked_because) = if status == "pending" {
+                    match judge_payout(position.as_ref(), amount) {
+                        FloatCheck::Allowed { .. } => (true, None),
+                        FloatCheck::Breached {
+                            shortfall: need,
+                            failed_label,
+                            ..
+                        } => (
+                            false,
+                            Some(format!(
+                                "Held until the balance clears: {failed_label} short by {}",
+                                float_rule::money(need)
+                            )),
+                        ),
+                    }
+                } else {
+                    (false, None)
+                };
                 json!({"id": id, "business_name": business, "points": points, "amount": amount,
-                   "shortfall": shortfall, "status": status, "reason": reason})
+                   "shortfall": shortfall, "status": status, "reason": reason,
+                   "payable": payable, "blocked_because": blocked_because})
             },
         )
         .collect();
-    Ok(Json(json!({"items": items})))
+
+    Ok(Json(json!({
+        "items": items,
+        "payout_rule": PAYOUT_RULE,
+        "payout_rule_plain_english": rule_sentence,
+    })))
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ResolveBody {
-    /// 'approved' pays the redemption and books the shortfall against the business; 'declined' refuses it.
+    /// 'approved' pays the held reward — but ONLY once the float clears every condition (409 otherwise);
+    /// 'declined' refuses it. Nothing is ever paid against a balance that has not cleared.
     pub decision: String,
     pub note: Option<String>,
 }
@@ -601,6 +687,29 @@ pub async fn resolve_hold(
         )));
     }
 
+    // ── THE PAYOUT RULE: HOLD UNTIL THE BALANCE CLEARS (David, 2026-12-01, kanban t_d3715c95) ─────
+    // This is the one live arm that pays money out of the treasury, so it is the arm the rule binds.
+    // The gate runs BEFORE the write below: a refused approval must leave the hold PENDING, otherwise
+    // the row would record a payment nobody made and the next reader would believe it.
+    if body.decision == "approved" {
+        if let FloatCheck::Breached {
+            available,
+            shortfall,
+            failed_label,
+            reason,
+            ..
+        } = check_float(&s, amount).await?
+        {
+            return Err(AppError::Conflict(format!(
+                "Payout held — the balance has not cleared. {reason} Nothing was paid and the hold is \
+                 still pending: record the business's top-up, then pay it once the float clears \
+                 ({failed_label} short by {}; the float holds {}).",
+                float_rule::money(shortfall),
+                float_rule::money(available)
+            )));
+        }
+    }
+
     sqlx::query(
         "UPDATE treasury_holds SET status = $1, resolved_by = $2, resolved_at = now(), reason = $3 WHERE id = $4",
     )
@@ -612,8 +721,9 @@ pub async fn resolve_hold(
     .await?;
 
     if body.decision == "approved" {
-        // Approving means the platform pays it, even though the float did not cover it — which is exactly
-        // why it had to be a human decision and why it goes in the ledger.
+        // Past the gate above: every condition still holds with this payment leaving the float.
+        // Approving stays a human decision (nothing is paid automatically) and, like every other
+        // movement of money, it goes in the ledger.
         sqlx::query(
             "UPDATE point_treasury SET total_reimbursements_paid = COALESCE(total_reimbursements_paid,0) + $1,
                                        updated_at = now()",
@@ -704,11 +814,16 @@ pub async fn get_business_rules(State(s): State<AppState>) -> Result<Json<Value>
             on_breach,
             "Every payment in and every reward paid out is recorded, and businesses can see both.",
         ],
+        // THE PAYOUT RULE (David, 2026-12-01, kanban t_d3715c95), stated as the RULE and never as the
+        // live position: this page is public, and publishing the programme's balance would hand every
+        // reader the treasury. The numbers stay in the console.
+        "payout_rule": PAYOUT_RULE,
+        "payout_rule_plain_english": "A payment to a business is released only once the float clears all three conditions. Until it does, the payout is held — the customer keeps the reward they were already given, nothing is taken back, and the business is told which condition is short and by how much before it tops up.",
         // WHAT IS EXPECTED OF THE BUSINESS — the same three conditions, said as a duty.
         "what_is_expected_of_you": [
             "Fund your programme before you launch it: rewards are paid out of money you have put in.",
             "Top up BEFORE you grow. A promotion raises redemptions immediately, so the float has to be ahead of it.",
-            "If any condition is short, the payment to you for each new redemption is held — it does not vanish. You are reimbursed once the float is back above all three conditions; the customer has already been given their reward.",
+            "If any condition is short, the payment to you for each new redemption is held — it does not vanish. Payouts are held until the balance clears all three conditions; the customer has already been given their reward and nothing is taken back.",
             "You are always told which condition is short and by how much, in plain numbers.",
         ],
     })))
@@ -730,13 +845,11 @@ pub async fn get_business_rules(State(s): State<AppState>) -> Result<Json<Value>
 /// Returns whether `amount` may leave the treasury right now. It never silently refuses and never
 /// silently pays: the caller gets a verdict, and a breach is counted.
 ///
-/// STAGED — NOT WIRED (kanban t_0107d46b). Read the STAGED STATUS note at the top of this file before
-/// touching this: there is no caller today, and the only one it ever had was retired with the anonymous
-/// clearinghouse redemption it guarded. It is kept, not deleted, because the treasury engine is a staged
-/// feature (David 2026-10-02: *"I'll connect Stripe later on but that system needs to be built in"*), and
-/// `FloatCheck` is the contract a payout path will call. Wire it there — never call it from a read path,
-/// and never delete it to satisfy a dead-code census.
-#[allow(dead_code)]
+/// WIRED 2026-12-01 (kanban t_d3715c95): `resolve_hold`'s approve decision calls `check_float` before
+/// it writes anything, so this is the contract the ONE live payout arm honours — and the contract a
+/// returning redemption path must call too. Never call it from a read path (it counts a breach);
+/// `list_holds` uses the pure `judge_payout` instead. Never delete it to satisfy a dead-code census.
+#[derive(Debug)]
 pub enum FloatCheck {
     /// Every condition still holds after the payment. Pay it.
     Allowed { available: Decimal },
@@ -756,51 +869,49 @@ pub enum FloatCheck {
     },
 }
 
-pub async fn check_float(s: &AppState, amount: Decimal) -> Result<FloatCheck, AppError> {
+/// Judge a payout of `amount` against a LOADED position — the ONE verdict every payer and every
+/// display shares. Pure (no query, no counter), so a read may call it per row and a write may refuse
+/// before it touches anything.
+///
+/// The test is the position the payment would LEAVE BEHIND, not today's position: a payment that
+/// clears today's floor but not tomorrow's is the one that runs the programme dry, so "the balance has
+/// cleared" means all three conditions still hold AFTER the money leaves.
+pub(crate) fn judge_payout(position: Option<&FloatPosition>, amount: Decimal) -> FloatCheck {
     // No treasury row = nothing is funding redemptions. Treat it as breached rather than as "no limit",
     // because the safe default is to stop paying out of a pot that does not exist.
-    let Some(p) = load_position(s).await? else {
-        return Ok(FloatCheck::Breached {
+    let Some(p) = position else {
+        return FloatCheck::Breached {
             available: Decimal::ZERO,
             shortfall: amount.max(Decimal::ZERO),
             failed_rules: vec!["floor"],
             failed_label: "Floor".into(),
             reason: "There is no treasury row, so nothing is funding redemptions.".into(),
             behaviour: "hold".into(),
-        });
+        };
     };
 
     let behaviour = effective_rule(&p.stored_behaviour).to_string();
 
     if amount <= Decimal::ZERO {
-        return Ok(FloatCheck::Allowed {
+        return FloatCheck::Allowed {
             available: p.available,
-        });
+        };
     }
 
-    let available_after = p.available - amount;
     let verdict = float_rule::evaluate(
-        available_after,
+        p.available - amount,
         Some(p.outstanding_liability),
         Some(p.monthly_burn),
         &p.rule,
     );
 
     if verdict.safe {
-        return Ok(FloatCheck::Allowed {
+        return FloatCheck::Allowed {
             available: p.available,
-        });
+        };
     }
 
-    // A breach is a fact worth counting even when the configured behaviour is to pay anyway.
-    sqlx::query(
-        "UPDATE point_treasury SET float_breaches = COALESCE(float_breaches,0) + 1,
-                                   last_breach_at = now(), updated_at = now()",
-    )
-    .execute(&s.db)
-    .await?;
-
-    Ok(FloatCheck::Breached {
+    FloatCheck::Breached {
         available: p.available,
         shortfall: verdict.shortfall(),
         failed_rules: verdict.failed_keys(),
@@ -809,7 +920,123 @@ pub async fn check_float(s: &AppState, amount: Decimal) -> Result<FloatCheck, Ap
             .first()
             .map(|o| o.label.to_string())
             .unwrap_or_else(|| "Float".into()),
-        reason: verdict.sentence(),
+        reason: payout_rule_sentence(&verdict),
         behaviour,
-    })
+    }
+}
+
+/// Load the position and judge a payout against it, WITHOUT writing anything — the shape a read path
+/// (the holds list) uses.
+pub(crate) async fn evaluate_payout(s: &AppState, amount: Decimal) -> Result<FloatCheck, AppError> {
+    let position = load_position(s).await?;
+    Ok(judge_payout(position.as_ref(), amount))
+}
+
+/// THE PAYOUT GATE. Every arm that pays money out of the treasury asks this first, and a `Breached`
+/// verdict means HOLD — the payout rule at the top of this file (David, 2026-12-01).
+///
+/// The breach counter lives here rather than in `judge_payout` because a read must never move a
+/// counter: this is called only by a payer, so `float_breaches` reads as "times we were asked to pay
+/// out and could not".
+pub async fn check_float(s: &AppState, amount: Decimal) -> Result<FloatCheck, AppError> {
+    let verdict = evaluate_payout(s, amount).await?;
+    if matches!(&verdict, FloatCheck::Breached { .. }) {
+        sqlx::query(
+            "UPDATE point_treasury SET float_breaches = COALESCE(float_breaches,0) + 1,
+                                       last_breach_at = now(), updated_at = now()",
+        )
+        .execute(&s.db)
+        .await?;
+    }
+    Ok(verdict)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::str::FromStr;
+
+    fn dec(s: &str) -> Decimal {
+        Decimal::from_str(s).unwrap()
+    }
+
+    /// A programme holding `available`, with a $100 floor and nothing outstanding or burning, so the
+    /// floor is the condition that decides these cases.
+    fn position(available: &str) -> FloatPosition {
+        FloatPosition {
+            available: dec(available),
+            outstanding_liability: dec("0"),
+            monthly_burn: dec("0"),
+            rule: float_rule::rule_from_settings(Some("100"), Some("1"), dec("100")),
+            stored_behaviour: "hold".into(),
+        }
+    }
+
+    #[test]
+    fn a_cleared_float_releases_the_payout() {
+        let p = position("250");
+        match judge_payout(Some(&p), dec("20")) {
+            FloatCheck::Allowed { available } => assert_eq!(available, dec("250")),
+            other => panic!("expected Allowed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_short_float_holds_the_payout_and_names_the_condition() {
+        let p = position("40");
+        match judge_payout(Some(&p), dec("20")) {
+            FloatCheck::Breached {
+                shortfall,
+                failed_rules,
+                failed_label,
+                reason,
+                ..
+            } => {
+                assert_eq!(failed_rules, vec!["floor"]);
+                assert_eq!(failed_label, "Floor");
+                assert_eq!(shortfall, dec("60")); // needs 100, holds 40
+                assert!(reason.contains("held until the balance clears"), "{reason}");
+                assert!(reason.contains("$60"), "{reason}");
+            }
+            other => panic!("expected Breached, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_test_is_the_position_the_payment_leaves_behind() {
+        // 150 clears the $100 floor TODAY, but paying 60 would leave 90 — so the payout is held.
+        let p = position("150");
+        assert!(matches!(
+            judge_payout(Some(&p), dec("60")),
+            FloatCheck::Breached { .. }
+        ));
+        // The same payment against a float that still clears after it is released.
+        let p = position("160");
+        assert!(matches!(
+            judge_payout(Some(&p), dec("60")),
+            FloatCheck::Allowed { .. }
+        ));
+    }
+
+    #[test]
+    fn no_treasury_row_holds_every_payout() {
+        assert!(matches!(
+            judge_payout(None, dec("5")),
+            FloatCheck::Breached { .. }
+        ));
+        // Even a zero-amount request is refused: there is no pot to pay from.
+        assert!(matches!(
+            judge_payout(None, Decimal::ZERO),
+            FloatCheck::Breached { .. }
+        ));
+    }
+
+    #[test]
+    fn a_zero_amount_payout_is_allowed_against_a_cleared_float() {
+        let p = position("500");
+        assert!(matches!(
+            judge_payout(Some(&p), Decimal::ZERO),
+            FloatCheck::Allowed { .. }
+        ));
+    }
 }

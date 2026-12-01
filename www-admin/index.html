@@ -2955,6 +2955,12 @@ const ledgerTab = html`<div>
             headroom $${Number(st.tFloat.headroom||0).toFixed(2)}
           </div>
           <div class="text-xs text-gray-500 mt-1">Rule in force: <strong>${st.tFloat.on_float_breach||'hold'}</strong> · breaches counted: ${st.tFloat.float_breaches||0}</div>
+          <!-- THE PAYOUT RULE (David, 2026-12-01): HOLD UNTIL THE BALANCE CLEARS. Both the flag and the
+               sentence come from the API, so this panel, the holds list and the page a business reads
+               cannot describe different rules — and the "Pay it" button below obeys the same verdict. -->
+          <div class="text-xs mt-1" style="color:${st.tFloat.payouts_released ? '#067647' : '#b42318'}">
+            <strong>Payout rule: hold until cleared.</strong> ${st.tFloat.payout_rule_plain_english || ''}
+          </div>
           <!-- THE THREE CONDITIONS, each with the numbers that decided it. One flat comparison cannot
                adapt; the guard holds a redemption when ANY of these three fails. -->
           ${(Array.isArray(st.tFloat.rules) && st.tFloat.rules.length) ? html`
@@ -2983,8 +2989,11 @@ const ledgerTab = html`<div>
           <td>$${Number(h.shortfall||0).toFixed(2)}</td>
           <td><span class="badge ${h.status==='pending'?'badge-yellow':'badge-green'}">${h.status}</span></td>
           <td>${h.status==='pending' ? html`
-            <button class="btn btn-sm btn-primary" onClick=${() => resolveTreasuryHold(h.id, 'approved')}>Pay it</button>
-            <button class="btn btn-sm" onClick=${() => resolveTreasuryHold(h.id, 'declined')}>Refuse</button>` : html`—`}</td>
+            ${h.payable
+              ? html`<button class="btn btn-sm btn-primary" onClick=${() => resolveTreasuryHold(h.id, 'approved')}>Pay it</button>`
+              : html`<button class="btn btn-sm" disabled title=${h.blocked_because||'Held until the balance clears'}>Held — balance not cleared</button>`}
+            <button class="btn btn-sm" onClick=${() => resolveTreasuryHold(h.id, 'declined')}>Refuse</button>
+            ${h.payable ? '' : html`<div class="text-xs mt-1" style="color:#b42318">${h.blocked_because||''}</div>`}` : html`—`}</td>
         </tr>`)}</tbody></table>
     </div>` : ''}
 
