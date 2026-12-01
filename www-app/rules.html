@@ -69,6 +69,14 @@ function esc(s) {
     el.innerHTML =
       '<div class="card">' +
         '<span class="inforce">Rule in force: ' + esc(d.rule_in_force || 'hold') + '</span>' +
+        // The payout rule the operator asked about (kanban t_d3715c95): HOLD UNTIL CLEARED. The
+        // sentence is the API's, never a second copy in this page, so the rule a business reads here
+        // cannot drift from the one the money path enforces.
+        (d.payout_rule_plain_english
+          ? '<p style="margin-top:12px"><strong>Payout rule: ' +
+            esc(String(d.payout_rule || 'hold_until_cleared').replace(/_/g, ' ')) + '.</strong> ' +
+            esc(d.payout_rule_plain_english) + '</p>'
+          : '') +
         '<div class="balance" style="margin-top:16px">' +
           '<span class="n">' + esc(money(d.safety_balance)) + '</span>' +
           '<span class="l">safety balance — the programme never pays below this</span>' +
