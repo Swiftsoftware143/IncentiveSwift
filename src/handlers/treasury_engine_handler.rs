@@ -113,7 +113,7 @@ pub fn payout_rule_sentence(verdict: &float_rule::FloatVerdict) -> String {
             float_rule::money(verdict.available)
         ),
         Some(first) => format!(
-            "Payouts are held until the balance clears. {} The float needs {} more before the next payout is released.",
+            "Payouts are held until the balance clears. {} The float needs {} more before it clears all three conditions.",
             first.sentence,
             float_rule::money(verdict.shortfall())
         ),
@@ -629,7 +629,7 @@ pub async fn list_holds(State(s): State<AppState>) -> Result<Json<Value>, AppErr
                         } => (
                             false,
                             Some(format!(
-                                "Held until the balance clears: {failed_label} short by {}",
+                                "Held until the balance clears — top up {} to release this payout ({failed_label})",
                                 float_rule::money(need)
                             )),
                         ),
@@ -700,11 +700,10 @@ pub async fn resolve_hold(
             ..
         } = check_float(&s, amount).await?
         {
+            let _ = (&shortfall, &failed_label);
             return Err(AppError::Conflict(format!(
-                "Payout held — the balance has not cleared. {reason} Nothing was paid and the hold is \
-                 still pending: record the business's top-up, then pay it once the float clears \
-                 ({failed_label} short by {}; the float holds {}).",
-                float_rule::money(shortfall),
+                "Payout held — the balance has not cleared. {reason} Nothing was paid (the float holds \
+                 {}) and the hold is still pending: record the top-up, then pay it.",
                 float_rule::money(available)
             )));
         }
@@ -920,7 +919,16 @@ pub(crate) fn judge_payout(position: Option<&FloatPosition>, amount: Decimal) ->
             .first()
             .map(|o| o.label.to_string())
             .unwrap_or_else(|| "Float".into()),
-        reason: payout_rule_sentence(&verdict),
+        reason: format!(
+            "Payout held until the balance clears — paying {} would leave the float short. {} Top up {} to release this payout.",
+            float_rule::money(amount),
+            verdict
+                .failures()
+                .first()
+                .map(|o| o.sentence.clone())
+                .unwrap_or_default(),
+            float_rule::money(verdict.shortfall())
+        ),
         behaviour,
     }
 }
@@ -994,9 +1002,10 @@ mod tests {
             } => {
                 assert_eq!(failed_rules, vec!["floor"]);
                 assert_eq!(failed_label, "Floor");
-                assert_eq!(shortfall, dec("60")); // needs 100, holds 40
+                // holds 40, paying 20 leaves 20 against a 100 floor -> top up 80 to release it
+                assert_eq!(shortfall, dec("80"));
                 assert!(reason.contains("held until the balance clears"), "{reason}");
-                assert!(reason.contains("$60"), "{reason}");
+                assert!(reason.contains("$80"), "{reason}");
             }
             other => panic!("expected Breached, got {other:?}"),
         }
