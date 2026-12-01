@@ -1,0 +1,28 @@
+-- 20261201_retire_iqs_rules.sql  (kanban t_95faac11, GAP C)
+--
+-- DROP the DEAD `iqs_rules` table.
+--
+-- WHY IT IS SAFE TO DROP (measured, not inferred)
+--   * 0 READERS AT PLAY — no play/auth path ever read a rule. `grep -rn "iqs_rules" src/` held
+--     only the CRUD handlers themselves (list/create/update/delete in
+--     `handlers/iqs_handler.rs`); `get_play_funnel` and `submit_funnel` never queried the table.
+--     A rule row therefore never changed a score, a branch, a tag or an outcome.
+--   * 0 UI — the builder (`www-app/iqs.html`) fetched `GET /iqs/funnels/:id/rules` into a `rules`
+--     variable that no renderer read; no control created, edited or displayed a rule. The only
+--     screen named "rules" (`www-app/rules.html`) is the loyalty/treasury page
+--     (`/api/v1/treasury/rules`), a different feature.
+--   * 0 rows — `SELECT count(*) FROM iqs_rules` -> 0 measured 2026-12-01 11:09 UTC on the live
+--     database, and `iqs_questions` was also 0 (no funnel existed at all at that moment).
+--   * 0 inbound foreign keys — `pg_constraint WHERE confrelid='iqs_rules'::regclass` is EMPTY.
+--   * 0 views / 0 routines — `pg_views` and `pg_proc` matching `iqs_rules` are both 0.
+--   * 0 real callers — every nginx access-log hit on the rules paths carries this harness's own
+--     user agent (`PrimeOps/1.0`, HeadlessChrome) from the 2026-11-30 probe; no customer UA.
+--
+-- The four routes and four handlers are removed in the same commit (src/main.rs,
+-- src/handlers/iqs_handler.rs). The ONE branching vocabulary that actually runs is the
+-- per-question `show_if` object, honoured by `iqs-play.html::evaluateShowIf` and `submit_funnel`
+-- (proved live on funnel 1071b3a7-c4cb-4211-b23e-10409264d82d, 2026-11-30).
+--
+-- Idempotent: safe to re-run.
+
+DROP TABLE IF EXISTS iqs_rules;

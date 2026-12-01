@@ -65,19 +65,6 @@ pub struct IqsQuestion {
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
-pub struct IqsRule {
-    pub id: Uuid,
-    pub funnel_id: Uuid,
-    pub rule_type: String,
-    pub priority: i32,
-    pub conditions: Value,
-    pub actions: Value,
-    pub is_active: bool,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
-}
-
-#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct IqsSubmission {
     pub id: Uuid,
     pub funnel_id: Uuid,
@@ -159,22 +146,8 @@ pub struct ReorderInput {
     pub question_ids: Vec<Uuid>,
 }
 
-#[derive(Deserialize)]
-pub struct CreateRuleInput {
-    pub rule_type: Option<String>,
-    pub priority: Option<i32>,
-    pub conditions: Option<Value>,
-    pub actions: Option<Value>,
-}
-
-#[derive(Deserialize)]
-pub struct UpdateRuleInput {
-    pub rule_type: Option<String>,
-    pub priority: Option<i32>,
-    pub conditions: Option<Value>,
-    pub actions: Option<Value>,
-    pub is_active: Option<bool>,
-}
+// `iqs_rules` RETIRED 2026-12-01 (kanban t_95faac11, GAP C) — the input types went with the
+// handlers below. See migrations/20261201_retire_iqs_rules.sql for the census that made it safe.
 
 /// `iqs_funnels` column widths, measured from the LIVE `information_schema` 2026-10-17:
 /// `name`/`slug`/`source_tag` are `varchar(255)`, `funnel_type` `varchar(50)`, `status`
@@ -679,141 +652,12 @@ pub async fn delete_question(
 
     Ok(Json(json!({ "deleted": true })))
 }
-
-// ---------------------------------------------------------------------------
-// Rules CRUD
-// ---------------------------------------------------------------------------
-
-/// GET /api/v1/iqs/funnels/:id/rules — list rules for a funnel.
-pub async fn list_rules(
-    State(state): State<AppState>,
-    user: AuthenticatedUser,
-    Path(id): Path<Uuid>,
-) -> Result<Json<Value>, AppError> {
-    verify_funnel_ownership(&state.db, &user.account_id, id).await?;
-
-    let rules = sqlx::query_as::<_, IqsRule>(
-        r#"SELECT * FROM iqs_rules
-            WHERE funnel_id = $1
-            ORDER BY priority ASC, created_at ASC"#,
-    )
-    .bind(id)
-    .fetch_all(&state.db)
-    .await?;
-
-    Ok(Json(json!({ "data": rules })))
-}
-
-/// POST /api/v1/iqs/funnels/:id/rules — create a rule.
-pub async fn create_rule(
-    State(state): State<AppState>,
-    user: AuthenticatedUser,
-    Path(id): Path<Uuid>,
-    Json(body): Json<CreateRuleInput>,
-) -> Result<Json<Value>, AppError> {
-    verify_funnel_ownership(&state.db, &user.account_id, id).await?;
-
-    let rid = Uuid::new_v4();
-    let rule_type = body.rule_type.unwrap_or_else(|| "always".to_string());
-    let priority = body.priority.unwrap_or(0);
-    let conditions = body.conditions.unwrap_or_else(|| json!([]));
-    let actions = body.actions.unwrap_or_else(|| json!([]));
-
-    sqlx::query(
-        r#"INSERT INTO iqs_rules
-           (id, funnel_id, rule_type, priority, conditions, actions)
-           VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)"#,
-    )
-    .bind(rid)
-    .bind(id)
-    .bind(&rule_type)
-    .bind(priority)
-    .bind(&conditions)
-    .bind(&actions)
-    .execute(&state.db)
-    .await?;
-
-    let rule = sqlx::query_as::<_, IqsRule>("SELECT * FROM iqs_rules WHERE id = $1")
-        .bind(rid)
-        .fetch_one(&state.db)
-        .await?;
-
-    Ok(Json(json!({ "data": rule })))
-}
-
-/// PUT /api/v1/iqs/funnels/:id/rules/:rid — update a rule.
-pub async fn update_rule(
-    State(state): State<AppState>,
-    user: AuthenticatedUser,
-    Path((fid, rid)): Path<(Uuid, Uuid)>,
-    Json(body): Json<UpdateRuleInput>,
-) -> Result<Json<Value>, AppError> {
-    let existing = sqlx::query_as::<_, IqsRule>(
-        r#"SELECT r.* FROM iqs_rules r
-            JOIN iqs_funnels f ON f.id = r.funnel_id
-           WHERE r.id = $1 AND f.id = $2 AND f.account_id = $3::uuid"#,
-    )
-    .bind(rid)
-    .bind(fid)
-    .bind(&user.account_id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Rule not found".into()))?;
-
-    let rule_type = body.rule_type.unwrap_or(existing.rule_type);
-    let priority = body.priority.unwrap_or(existing.priority);
-    let conditions = body.conditions.unwrap_or(existing.conditions);
-    let actions = body.actions.unwrap_or(existing.actions);
-    let is_active = body.is_active.unwrap_or(existing.is_active);
-
-    sqlx::query(
-        r#"UPDATE iqs_rules
-              SET rule_type = $1, priority = $2, conditions = $3::jsonb,
-                  actions = $4::jsonb, is_active = $5, updated_at = NOW()
-            WHERE id = $6"#,
-    )
-    .bind(&rule_type)
-    .bind(priority)
-    .bind(&conditions)
-    .bind(&actions)
-    .bind(is_active)
-    .bind(rid)
-    .execute(&state.db)
-    .await?;
-
-    let updated = sqlx::query_as::<_, IqsRule>("SELECT * FROM iqs_rules WHERE id = $1")
-        .bind(rid)
-        .fetch_one(&state.db)
-        .await?;
-
-    Ok(Json(json!({ "data": updated })))
-}
-
-/// DELETE /api/v1/iqs/funnels/:id/rules/:rid — delete a rule.
-pub async fn delete_rule(
-    State(state): State<AppState>,
-    user: AuthenticatedUser,
-    Path((fid, rid)): Path<(Uuid, Uuid)>,
-) -> Result<Json<Value>, AppError> {
-    // Verify ownership through funnel join
-    let result = sqlx::query(
-        r#"DELETE FROM iqs_rules r
-            USING iqs_funnels f
-           WHERE r.id = $1 AND r.funnel_id = f.id
-             AND f.id = $2 AND f.account_id = $3::uuid"#,
-    )
-    .bind(rid)
-    .bind(fid)
-    .bind(&user.account_id)
-    .execute(&state.db)
-    .await?;
-
-    if result.rows_affected() == 0 {
-        return Err(AppError::NotFound("Rule not found".into()));
-    }
-
-    Ok(Json(json!({ "deleted": true })))
-}
+// `iqs_rules` RETIRED 2026-12-01 (kanban t_95faac11, GAP C): list_rules / create_rule /
+// update_rule / delete_rule and their input types are gone, together with the two routes in
+// `src/main.rs` and the dead fetch in `www-app/iqs.html`. No play path ever read a rule, so a
+// saved rule changed nothing; the branching that DOES run is the per-question `show_if` object
+// honoured by `iqs-play.html::evaluateShowIf` and `submit_funnel`. The empty table is dropped by
+// `migrations/20261201_retire_iqs_rules.sql`.
 
 // ---------------------------------------------------------------------------
 // Public play endpoints (no auth required)

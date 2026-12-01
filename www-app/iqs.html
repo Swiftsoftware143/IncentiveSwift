@@ -113,7 +113,6 @@ const H = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOK
 let funnels = [];
 let currentFunnel = null;
 let questions = [];
-let rules = [];
 let campaigns = [];
 // kanban t_bf1978d6: the popup widget a survey runs in is the CAMPAIGN widget
 // (widget_snippets.campaign_id; GET /api/v1/widget/<hash> overlays <origin>/play/<slug>).
@@ -201,7 +200,6 @@ async function openEditor(id) {
     document.getElementById('edMeta').textContent = (currentFunnel.slug || '') + ' · ' + (currentFunnel.status || 'draft');
     showView('editor');
     await loadQuestions();
-    await loadRules();
     await loadCampaigns();
     await loadCoreSwiftState(true);
     pickedCampaignId = null;
@@ -212,10 +210,6 @@ async function openEditor(id) {
 async function loadQuestions() {
   const d = await api('/iqs/funnels/' + currentFunnel.id + '/questions');
   questions = d.data || [];
-}
-async function loadRules() {
-  const d = await api('/iqs/funnels/' + currentFunnel.id + '/rules');
-  rules = d.data || [];
 }
 async function loadCampaigns() {
   try { const d = await api('/campaigns'); campaigns = d.campaigns || []; }

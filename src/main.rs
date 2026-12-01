@@ -1837,15 +1837,13 @@ async fn main() -> anyhow::Result<()> {
             put(handlers::iqs_handler::update_question)
                 .delete(handlers::iqs_handler::delete_question),
         )
-        // Rules (conditional branching / classification)
-        .route(
-            "/api/v1/iqs/funnels/:id/rules",
-            get(handlers::iqs_handler::list_rules).post(handlers::iqs_handler::create_rule),
-        )
-        .route(
-            "/api/v1/iqs/funnels/:fid/rules/:rid",
-            put(handlers::iqs_handler::update_rule).delete(handlers::iqs_handler::delete_rule),
-        )
+        // `iqs_rules` RETIRED 2026-12-01 (kanban t_95faac11, GAP C). The four rule routes
+        // (GET/POST /iqs/funnels/:id/rules, PUT/DELETE /iqs/funnels/:fid/rules/:rid) are gone
+        // because no play path ever read a rule: rows saved and the builder fetched them into a
+        // variable nothing rendered, so a rule never affected a submission. The one branching
+        // vocabulary that DOES run is the per-question `show_if` object honoured by
+        // `iqs-play.html::evaluateShowIf` and `submit_funnel` (proved live 2026-11-30).
+        // Table dropped by migrations/20261201_retire_iqs_rules.sql.
         // Submissions
         .route(
             "/api/v1/iqs/funnels/:id/submissions",
