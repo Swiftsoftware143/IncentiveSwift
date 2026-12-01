@@ -292,6 +292,13 @@ function renderEditor() {
   <div style="border-top:1px solid #e2e8f0;margin:16px 0"></div>
   <h3>⚙️ Funnel Settings</h3>
   <div class="row">
+    <div class="grow"><label>Funnel type</label>
+      <select class="input" id="setFunnelType">
+        ${[['survey','Survey'],['branching_quiz','Branching quiz'],['assessment','Assessment'],['lead_qualifier','Lead qualifier']].map(([v,l]) => `<option value="${v}" ${(currentFunnel.funnel_type||'survey')===v?'selected':''}>${l}</option>`).join('')}
+      </select></div>
+    <div class="grow"><label>Funnel name</label><input type="text" class="input" id="setFunnelName" value="${esc(currentFunnel.name||'')}"></div>
+  </div>
+  <div class="row">
     <div class="grow"><label>Passing Score (qualified ≥ %)</label><input type="number" step="5" min="0" max="100" class="input" id="setPassing" value="${passing}"></div>
     <div class="grow"><label>Max Attempts</label><input type="number" min="1" class="input" id="setAttempts" value="${c.max_attempts||1}"></div>
     <div class="grow"><label>Redirect URL (after completion)</label><input type="url" class="input" id="setRedirect" value="${esc(c.redirect_url||'')}" placeholder="https://..."></div>
@@ -355,7 +362,15 @@ function questionHtml(q, i) {
   const opts = Array.isArray(q.options) ? q.options : [];
   const hasOpts = ['single_choice','multiple_choice','dropdown','image_choice','matrix','rating'].includes(q.question_type);
   const qc = (q.config && typeof q.config === 'object') ? q.config : {};
-  const showIf = qc.show_if || q.config && q.config.show_if || '';
+  // show_if is an OBJECT the player and the submit handler both read:
+  //   { depends_on: <question_key>, operator: answered|equals|not_equals|contains, value: <string> }
+  // This builder used to write show_if as a bare question-key STRING, which neither reader
+  // understands — so every "conditional" question built here was shown to everyone (measured
+  // live 2026-11-30, kanban t_95faac11). Legacy string rows are migrated here: a bare key means
+  // "show once that question is answered".
+  let showIf = qc.show_if || null;
+  if (typeof showIf === 'string') { showIf = { depends_on: showIf, operator: 'answered', value: '' }; }
+  if (!showIf || typeof showIf !== 'object') { showIf = { depends_on: '', operator: 'equals', value: '' }; }
   const branches = questions.map(oq => oq.question_key).filter(k => k && k !== q.question_key);
   return `<div class="qcard" data-qid="${q.id}" data-idx="${i}">
     <div class="qhead">
@@ -372,10 +387,17 @@ function questionHtml(q, i) {
       <div class="grow"><label>Type</label><select class="input" data-q="${i}" data-k="question_type" onchange="typeChanged(${i})">${Q_TYPES.map(t => `<option value="${t}" ${q.question_type===t?'selected':''}>${t.replace(/_/g,' ')}</option>`).join('')}</select></div>
       <div><label style="margin-top:0">&nbsp;</label><label style="display:flex;align-items:center;gap:6px;margin:14px 0 0"><input type="checkbox" data-q="${i}" data-k="required" ${q.required?'checked':''}> Required</label></div>
     </div>
-    <label>Conditional Branch (ISQ4) — show only if previous answer equals</label>
-    <select class="input" data-q="${i}" data-k="show_if"> <option value="">— always show —</option>
-      ${branches.map(bk => `<option value="${esc(bk)}" ${showIf===bk?'selected':''}>if "${esc(bk)}" is answered</option>`).join('')}
-    </select>
+    <label>Conditional Branch (ISQ4) — show only when an earlier answer matches</label>
+    <div class="row" style="margin-top:0">
+      <div class="grow"><select class="input" data-q="${i}" data-k="show_if_dep">
+        <option value="">— always show —</option>
+        ${branches.map(bk => `<option value="${esc(bk)}" ${showIf.depends_on===bk?'selected':''}>when "${esc(bk)}"</option>`).join('')}
+      </select></div>
+      <div><select class="input" data-q="${i}" data-k="show_if_op">
+        ${['answered','equals','not_equals','contains'].map(op => `<option value="${op}" ${(showIf.operator||'answered')===op?'selected':''}>${op.replace('_',' ')}</option>`).join('')}
+      </select></div>
+      <div class="grow"><input class="input" data-q="${i}" data-k="show_if_val" value="${esc(showIf.value||'')}" placeholder="value (ignored for 'answered')"></div>
+    </div>
     <div class="row" style="margin-top:10px">
       <div class="grow">
         <label>Map to CoreSwift field <span class="muted">(leave blank for auto name-match)</span></label>
@@ -491,7 +513,20 @@ function syncDomToState() {
     const k = inp.dataset.k;
     if (i >= questions.length) return;
     if (k === 'required') questions[i][k] = inp.checked;
-    else if (k === 'show_if') { questions[i].config = questions[i].config || {}; questions[i].config.show_if = inp.value; }
+    else if (k === 'show_if_dep') {
+      // Write the OBJECT shape both readers use. Clearing the picker removes the branch entirely.
+      questions[i].config = questions[i].config || {};
+      if (!inp.value) { delete questions[i].config.show_if; }
+      else {
+        const cur = (questions[i].config.show_if && typeof questions[i].config.show_if === 'object') ? questions[i].config.show_if : {};
+        cur.depends_on = inp.value;
+        if (!cur.operator) cur.operator = 'answered';
+        if (cur.value == null) cur.value = '';
+        questions[i].config.show_if = cur;
+      }
+    }
+    else if (k === 'show_if_op') { if (questions[i].config && questions[i].config.show_if) questions[i].config.show_if.operator = inp.value; }
+    else if (k === 'show_if_val') { if (questions[i].config && questions[i].config.show_if) questions[i].config.show_if.value = inp.value; }
     else questions[i][k] = inp.value;
   });
   document.querySelectorAll('[data-o]').forEach(inp => {
@@ -525,15 +560,24 @@ function syncDomToState() {
   c.classification_ranges = activeRanges;
   currentFunnel.config = c;
   csListId = document.getElementById('setCsList').value;
-  return { ranges: activeRanges, campaignId: document.getElementById('setCampaign').value }; // campaign whose iqs_funnel_id we'll set
+  return {
+    ranges: activeRanges,
+    campaignId: document.getElementById('setCampaign').value, // campaign whose iqs_funnel_id we'll set
+    funnelType: (document.getElementById('setFunnelType') || {}).value || currentFunnel.funnel_type || 'survey',
+    funnelName: ((document.getElementById('setFunnelName') || {}).value || currentFunnel.name || '').trim()
+  };
 }
 
 // ---------- save ----------
 async function saveAll() {
   const state = syncDomToState();
   try {
-    // save funnel config
-    await api('/iqs/funnels/' + currentFunnel.id, 'PUT', { config: currentFunnel.config });
+    // save funnel identity (type + name) with the config — funnel_type is a COLUMN, not config
+    const funnelPatch = { config: currentFunnel.config, funnel_type: state.funnelType };
+    if (state.funnelName) { funnelPatch.name = state.funnelName; }
+    await api('/iqs/funnels/' + currentFunnel.id, 'PUT', funnelPatch);
+    currentFunnel.funnel_type = state.funnelType;
+    if (state.funnelName) { currentFunnel.name = state.funnelName; }
     // ISQ1 gate: set/clear iqs_funnel_id on the selected campaign
     let targetCampaign = campaigns.find(c => c.id === state.campaignId);
     // If a campaign is currently gated by this funnel but now deselected, clear it
