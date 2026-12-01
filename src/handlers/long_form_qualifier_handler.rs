@@ -36,12 +36,17 @@ pub struct LongFormBody {
 
 /// Resolve outcome label + tag from a total score.
 /// `config.outcomes` = [{ "min_score": 0, "label": "...", "tag": "..." }]
+///
+/// The match is the HIGHEST `min_score` that the score reaches, not the last array entry that
+/// happens to match: outcomes are authored high-to-low in the builder, so keeping the last match
+/// reported the LOWEST band (an 80-point lead came back "Cold lead"; measured live 2026-11-30,
+/// kanban t_95faac11). Ties keep the first entry, so author order still decides equal thresholds.
 fn resolve_outcome(score: i32, config: &Value) -> (String, String) {
     if let Some(outcomes) = config.get("outcomes").and_then(|o| o.as_array()) {
-        let mut best = (String::new(), String::new());
+        let mut best: Option<(i32, String, String)> = None;
         for o in outcomes {
             let min = o.get("min_score").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-            if score >= min {
+            if score >= min && best.as_ref().is_none_or(|(best_min, _, _)| min > *best_min) {
                 let label = o
                     .get("label")
                     .and_then(|v| v.as_str())
@@ -52,11 +57,13 @@ fn resolve_outcome(score: i32, config: &Value) -> (String, String) {
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string();
-                best = (label, tag);
+                best = Some((min, label, tag));
             }
         }
-        if !best.0.is_empty() {
-            return best;
+        if let Some((_, label, tag)) = best {
+            if !label.is_empty() {
+                return (label, tag);
+            }
         }
     }
     ("unqualified".to_string(), "unqualified".to_string())

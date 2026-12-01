@@ -226,7 +226,14 @@ pub async fn campaign_list(
 
         for sr in source_rows {
             let cid: Uuid = sr.get("campaign_id");
-            let src: String = sr.get("utm_source");
+            // The statement filters `utm_source IS NOT NULL`, but the column is NULLABLE, so
+            // `Row::get::<String>` is one schema change away from a panic in a panic=abort build
+            // (pre-build gate rule 5, kanban t_563a3f10 debt). Decode as Option and default.
+            let src: String = sr
+                .try_get::<Option<String>, _>("utm_source")
+                .ok()
+                .flatten()
+                .unwrap_or_default();
             source_map.insert(cid, src);
         }
     }
