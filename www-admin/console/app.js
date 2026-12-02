@@ -4,19 +4,36 @@
  * own screens), then boot. Adding a feature = one import here + one file in ./modules/.
  */
 import { boot } from './core.js';
-import './modules/dashboard.js';
-import './modules/campaigns.js';
-import './modules/rewards.js';
-import './modules/loyalty.js';
-import './modules/plans.js';
-import './modules/workspaces.js';
-import './modules/accounts.js';
-import './modules/integrations.js';
-import './modules/settings.js';
-import './modules/content.js';
-import './modules/support.js';
-import './modules/impersonation.js';
-import './modules/ops.js';
-import './modules/profile.js';
+
+/* The imports are DYNAMIC on purpose (kanban t_3d428153, acceptance 3): a module file is one
+ * feature, so deleting it must remove exactly that feature. A static `import` graph fails as a
+ * whole — one missing file and the console renders nothing — which is not a split, it is one file
+ * with extra steps. Each import is isolated: a module that fails to load loses its own nav lines
+ * and screens, logs one line, and the rest of the console still boots.
+ * Adding a feature = one file in ./modules/ + one line here. */
+const MODULES = [
+  './modules/dashboard.js',
+  './modules/campaigns.js',
+  './modules/rewards.js',
+  './modules/loyalty.js',
+  './modules/plans.js',
+  './modules/workspaces.js',
+  './modules/accounts.js',
+  './modules/integrations.js',
+  './modules/settings.js',
+  './modules/content.js',
+  './modules/support.js',
+  './modules/impersonation.js',
+  './modules/ops.js',
+  './modules/profile.js'
+];
+
+for (const m of MODULES) {
+  try {
+    await import(m);
+  } catch (e) {
+    console.error('[console] module failed to load: ' + m, e);
+  }
+}
 
 boot();

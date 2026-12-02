@@ -183,3 +183,11 @@ register({
 ],
   views: { 'workspaces': Workspaces },
 });
+
+
+/* ── inline guide for the screens this module owns ────────────────────────────────────────
+   David's rule: the guide lives where the user does the thing. Keeping it here means the
+   screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {
+  workspaces:     { title: "Workspaces", desc: "The separate businesses under this account, each with its own campaigns, contacts and loyalty ledger. One workspace is the default \u2014 the one a new session opens on. Renaming a workspace changes only its label; deleting one removes that workspace and everything in it, so the screen asks before it goes.", actions: ["Add a workspace and name it", "Rename one", "Choose which workspace a new session opens on", "Delete a workspace you no longer need"] }
+});

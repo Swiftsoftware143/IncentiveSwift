@@ -1066,3 +1066,17 @@ register({
 ],
   views: { 'viral': ViralActions, 'promo-codes': PromoCodes, 'loyalty-secret-codes': LoyaltySecretCodes, 'prizes': PrizePools, 'wins': WinsRedemptions, 'entries': EntriesAnswers, 'offers': Offers },
 });
+
+
+/* ── inline guide for the screens this module owns ────────────────────────────────────────
+   David's rule: the guide lives where the user does the thing. Keeping it here means the
+   screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {
+  prizes:         { title: "Prize Pools", desc: "The prizes your campaigns can award, and how many of each are left.", actions: ["Add a prize", "Set how many are available"] },
+  wins:           { title: "Wins & Redemptions", desc: "Everyone who has won a prize in a campaign, with the redemption code they were shown and whether you have honoured it yet.", actions: ["Pick a campaign", "Read the code the winner was shown", "Mark a win redeemed when you hand the prize over"] },
+  entries:        { title: "Entries & Answers", desc: "The raw record of play, one row per entry: when it was made, who made it, what the result was and its delivery state. This is the row to check when an entry is disputed, rather than the summary counts.", actions: ["Find an entry", "Check its result and delivery state"] },
+  offers:         { title: "Offers", desc: "The offers you can hand out \u2014 each one's name, its discount, any cap on it and whether it is active. Deactivating stops an offer being handed out without deleting its history, and reactivating brings it back.", actions: ["Add an offer", "Edit one", "Deactivate it, or reactivate it later"] },
+  viral:          { title: "Viral Actions", desc: "The share actions that earn a member extra entries \u2014 a social share, a review, a friend invited \u2014 each with its own reward and its own daily or total cap. The lifecycle messages (halfway boost, 24-hour last chance, wrap-up) are scheduled from the campaign's closing date set here.", actions: ["Add a viral action and its reward", "Cap how often it can be claimed", "Set a campaign's closing date so the lifecycle messages can be scheduled", "Queue the messages that are due"] },
+  "promo-codes":  { title: "Promo Codes", desc: "The codes a customer types to enter a campaign or claim an offer: what each one is worth, how many times it may be used and whether it is still live. A code at its limit stops being accepted without being deleted, and its history stays readable.", actions: ["Create a code", "Set its value and use limit", "Deactivate a code without deleting it"] },
+  "loyalty-secret-codes": { title: "Loyalty Secret Codes", desc: "The codes a loyalty member types on the check-in page to collect points \u2014 printed on a receipt or read out at the till. Each code carries its own points and its own use limit, and deleting one stops it being accepted while the points already paid stay in the journal.", actions: ["Create a code and set its points", "Print or hand it out", "Delete a code that should stop working"] }
+});

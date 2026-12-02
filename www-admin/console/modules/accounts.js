@@ -695,3 +695,17 @@ register({
 ],
   views: { 'tags': Tags, 'leads': LeadsView, 'contacts': ContactsView, 'reviews': Reviews, 'calendar': CalendarEvents, 'call-logs': CallLogs, 'deals': Deals },
 });
+
+
+/* ── inline guide for the screens this module owns ────────────────────────────────────────
+   David's rule: the guide lives where the user does the thing. Keeping it here means the
+   screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {
+  tags:           { title: "Tags", desc: "Labels that group your contacts. A system tag can also trigger other actions, such as creating a free account in another app.", actions: ["Create a tag", "Apply a tag to contacts"] },
+  leads:          { title: "Leads", desc: "The people your campaigns have captured, with where each one is in the process.", actions: ["Search your leads", "Open a lead's history"] },
+  contacts:       { title: "Contacts", desc: "Everyone on your list, collected in one place.", actions: ["Search your contacts", "Open a contact"] },
+  reviews:        { title: "Reviews & Ratings", desc: "Feedback customers have left, collected so you can see how you are doing.", actions: ["Read a review", "Respond"] },
+  calendar:       { title: "Calendar", desc: "Scheduled dates for your campaigns and events, in one view.", actions: ["See what is coming up", "Add a date"] },
+  "call-logs":    { title: "Call Logs", desc: "The history of calls handled on this account.", actions: ["Review recent calls", "Open a call"] },
+  deals:          { title: "Deals", desc: "Sales deals tracked as they move from first contact to won.", actions: ["Add a deal", "Move a deal along"] }
+});

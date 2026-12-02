@@ -1378,3 +1378,12 @@ register({
 ],
   views: { 'loyalty': LoyaltyPrograms, 'growth': ReferralGrowth },
 });
+
+
+/* ── inline guide for the screens this module owns ────────────────────────────────────────
+   David's rule: the guide lives where the user does the thing. Keeping it here means the
+   screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {
+  loyalty:        { title: "Loyalty Programs", desc: "Point-based loyalty for your customers \u2014 earning, tiers and check-ins.", actions: ["Set up a program", "Review earning and redemptions"] },
+  growth:         { title: "Growth (referrals, badges, VIP)", desc: "How this campaign grows itself: a member refers someone and both sides are paid in points, refused rewards stay visible and unpaid, badge rules award a badge by their own rule from then on, and VIP levels multiply every point a member earns. Points are paid into the campaign's loyalty programme, so a campaign without one says so here rather than silently paying nobody.", actions: ["Set what a referral pays the referrer and the referee", "Clear a refused reward once it has been settled", "Add a badge rule", "Edit the VIP levels and their multipliers"] }
+});

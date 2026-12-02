@@ -436,3 +436,14 @@ register({
 ],
   views: { 'provisioning': ProvisioningView, 'dashboard': Dashboard, 'analytics': AnalyticsView, 'portfolio': Portfolio },
 });
+
+
+/* ── inline guide for the screens this module owns ────────────────────────────────────────
+   David's rule: the guide lives where the user does the thing. Keeping it here means the
+   screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {
+  dashboard:      { title: "Dashboard", desc: "Your numbers at a glance \u2014 campaigns, participants and activity in one place.", actions: ["Scan recent activity", "Jump into a campaign"] },
+  provisioning:   { title: "Provisioning", desc: "Where a system tag can create a free account in another app. The switch controls whether tags auto-provision here.", actions: ["Turn automatic provisioning on or off", "Choose which free plan is given"] },
+  portfolio:      { title: "Portfolio", desc: "An operator view across the accounts you manage.", actions: ["Open an account", "Compare activity"] },
+  analytics:      { title: "Analytics", desc: "How your account is performing: campaigns, entries, wins, the win rate, redemptions, loyalty members and points issued. Below the totals, click a campaign's name to open that campaign's own numbers \u2014 its entries, redemptions and redemption rate, average score, the loyalty members it brought in, where the entries came from, which prizes were won and whether automatic loyalty enrolment is on. A campaign with no play yet says so rather than showing a zero, and a failed read names the reason.", actions: ["Read the account totals", "Click a campaign's name to open its own numbers", "Close the detail card when you are done"] }
+});
