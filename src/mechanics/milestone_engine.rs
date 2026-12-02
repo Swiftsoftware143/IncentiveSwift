@@ -198,6 +198,84 @@ async fn fire_award_coupon(
     .await
     .map_err(AppError::Database)?;
 
+    // TELL THE WINNER (David 2026-12-02: "when someone reaches a certain point they get the prize
+    // email"). Measured before this: `milestone_engine` contained ZERO email calls — a threshold
+    // wrote a `campaign_wins` row with a redemption code and the participant was never told. The
+    // email is the campaign's OWN winner template (seeded per campaign, tenant-editable), rendered
+    // here and queued as `campaign_custom`, so the words are the tenant's.
+    if let Ok(Some(row)) = sqlx::query(
+        "SELECT ct.email, ct.first_name, c.name AS campaign_name, c.account_id
+         FROM contacts ct, campaigns c
+         WHERE ct.id = $1 AND c.id = $2",
+    )
+    .bind(contact_id)
+    .bind(campaign_id)
+    .fetch_optional(pool)
+    .await
+    {
+        use sqlx::Row;
+        let email: Option<String> = row.get("email");
+        if let Some(to) = email.filter(|e| !e.trim().is_empty()) {
+            let first_name: Option<String> = row.get("first_name");
+            let campaign_name: String = row.get("campaign_name");
+            let account_id: uuid::Uuid = row.get("account_id");
+            let deadline = chrono::Utc::now() + chrono::Duration::days(14);
+            let mut vars = json!({
+                "first_name": first_name.unwrap_or_else(|| "Friend".to_string()),
+                "campaign_name": campaign_name,
+                "prize_name": milestone.name,
+                "reward_code": coupon_code,
+                "consolation_code": "",
+                "winner_claim_deadline": deadline.format("%Y-%m-%d").to_string(),
+                "brand_name": crate::email::APP_NAME,
+                "support_email": "",
+            });
+            let rendered = crate::campaign_emails::resolve(
+                pool,
+                *campaign_id,
+                crate::campaign_emails::T_WINNER,
+            )
+            .await
+            .ok()
+            .flatten();
+            let (subject, body) = match rendered {
+                Some((s, b, _)) => (
+                    crate::campaign_emails::render(&s, &vars),
+                    crate::campaign_emails::render(&b, &vars),
+                ),
+                None => (
+                    format!("You reached {} — {}", milestone.points_required, milestone.name),
+                    format!(
+                        "Hi {},\n\nYou reached {} points in {} and won {}.\nYour code: {}\nClaim it by {}.\n\n— {}",
+                        vars["first_name"].as_str().unwrap_or("Friend"),
+                        milestone.points_required,
+                        vars["campaign_name"].as_str().unwrap_or("the campaign"),
+                        milestone.name,
+                        coupon_code,
+                        vars["winner_claim_deadline"].as_str().unwrap_or(""),
+                        crate::email::APP_NAME
+                    ),
+                ),
+            };
+            if let Some(obj) = vars.as_object_mut() {
+                obj.insert("subject".into(), json!(subject));
+                obj.insert("body".into(), json!(body));
+            }
+            if let Err(e) = crate::email_queue::schedule_email(
+                pool,
+                account_id,
+                &to,
+                "campaign_custom",
+                &vars,
+                chrono::Utc::now(),
+            )
+            .await
+            {
+                tracing::warn!(%to, "milestone prize email could not be queued: {e}");
+            }
+        }
+    }
+
     Ok(Some(json!({
         "coupon_code": coupon_code,
         "value": value,

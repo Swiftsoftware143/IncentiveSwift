@@ -8350,7 +8350,7 @@ const PromoCodes = () => {
 const ViralActions = () => {
   const blankAction = () => ({ label: '', description: '', points_per_click: 25, max_clicks_per_contact: 1, redirect_url: '', verification_type: 'auto_approve_all', expected_answer: '', verification_label: '' });
   const blankCode = () => ({ code: '', points: 50, max_uses: '' });
-  const st = viewState('viral', { campaigns: [], campaignId: '', channels: [], codes: [], msg: null, af: blankAction(), cf: blankCode(), openA: false, openC: false, start: '', end: '', fired: [], emails: [], editId: null, eSubject: '', eBody: '' });
+  const st = viewState('viral', { campaigns: [], campaignId: '', channels: [], codes: [], msg: null, af: blankAction(), cf: blankCode(), openA: false, openC: false, start: '', end: '', fired: [], emails: [], editId: null, eSubject: '', eBody: '', ms: [], mPoints: 100, mPrize: '', mValue: 50 });
   if (!st.af) st.af = blankAction();
   if (!st.cf) st.cf = blankCode();
   const cur = () => (st.campaigns || []).find(c => c.id === st.campaignId) || {};
@@ -8401,6 +8401,7 @@ const ViralActions = () => {
       const sp = (s && (s.data || s)) || {};
       st.codes = sp.secret_codes || [];
       st.emails = (m && m.templates) || [];
+      try { const ms = await API.get('/campaigns/' + encodeURIComponent(c.slug) + '/milestones'); st.ms = (ms && ms.milestones) || []; } catch (e) { st.ms = []; }
       renderApp();
     } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
   };
@@ -8472,6 +8473,19 @@ const ViralActions = () => {
       await API.put('/campaigns/' + encodeURIComponent(cur().slug) + '/emails/' + st.editId, { subject: st.eSubject, body: st.eBody });
       st.msg = { kind: 'ok', text: 'Template saved — the next send uses your words.' };
       st.editId = null; await loadAll();
+    } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
+  };
+
+  const addMilestone = async () => {
+    const c = cur();
+    if (!st.mPrize.trim()) { st.msg = { kind: 'err', text: 'Name the prize this milestone delivers.' }; renderApp(); return; }
+    try {
+      await API.post('/campaigns/' + encodeURIComponent(c.slug) + '/milestones', {
+        name: st.mPrize.trim(), points_required: Number(st.mPoints) || 0,
+        action_type: 'award_coupon', action_config: { value: Number(st.mValue) || 0 }
+      });
+      st.msg = { kind: 'ok', text: 'Milestone saved — crossing ' + st.mPoints + ' points emails the winner their prize code.' };
+      st.mPrize = ''; await loadAll();
     } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
   };
 
@@ -8572,6 +8586,30 @@ const ViralActions = () => {
         </table>
         ${!(st.codes || []).length ? html`<div class="text-center text-gray-400 py-6 text-sm">No codes yet — add the first one.</div>` : null}
       </div>
+    </div>
+
+    <div class="card p-4 mt-4">
+      <div class="mb-2">
+        <h3 class="font-semibold">Prize milestones</h3>
+        <p class="text-xs text-gray-500">When a participant reaches this many points they win — the prize code is minted, recorded in Wins &amp; Redemptions, and emailed to them.</p>
+      </div>
+      <div class="flex items-end gap-2 flex-wrap mb-3">
+        <label class="text-xs text-gray-500">Points<input type="number" class="border rounded px-2 py-1.5 text-sm block w-24" value=${st.mPoints} onInput=${e => st.mPoints = e.target.value} /></label>
+        <label class="text-xs text-gray-500">Prize<input class="border rounded px-2 py-1.5 text-sm block w-56" placeholder="e.g. $50 store credit" value=${st.mPrize} onInput=${e => st.mPrize = e.target.value} /></label>
+        <label class="text-xs text-gray-500">Value<input type="number" class="border rounded px-2 py-1.5 text-sm block w-24" value=${st.mValue} onInput=${e => st.mValue = e.target.value} /></label>
+        <button class="btn btn-sm" onClick=${addMilestone}>Add milestone</button>
+      </div>
+      <table class="table w-full">
+        <thead><tr><th>Prize</th><th>Points needed</th><th>Action</th></tr></thead>
+        <tbody>
+          ${(st.ms || []).map(m => html`<tr>
+            <td class="text-sm font-medium">${m.name}</td>
+            <td class="text-sm">${m.points_required}</td>
+            <td class="text-xs text-gray-500">${m.action_type === 'award_coupon' ? 'Prize code + email' : m.action_type}</td>
+          </tr>`)}
+        </tbody>
+      </table>
+      ${!(st.ms || []).length ? html`<div class="text-center text-gray-400 py-4 text-sm">No milestones yet — add the first prize threshold.</div>` : null}
     </div>
 
     <div class="card p-4 mt-4">

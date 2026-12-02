@@ -36,7 +36,7 @@ VALUES
 ('prize','last_chance','4 · 24-hour last chance','Last chance — {{campaign_name}} closes in 24 hours',
  'Hi {{first_name}},'||chr(10)||chr(10)||'{{campaign_name}} closes in 24 hours. You are on {{total_entries}} points.'||chr(10)||'One last share: {{share_link}}'||chr(10)||chr(10)||'— {{brand_name}}'),
 ('prize','winner_notification','5 · Winner notification','You won — {{campaign_name}}',
- 'Hi {{first_name}},'||chr(10)||chr(10)||'You won {{prize_name}} in {{campaign_name}}!'||chr(10)||'Claim it by {{winner_claim_deadline}} or we redraw.'||chr(10)||chr(10)||'— {{brand_name}}'),
+ 'Hi {{first_name}},'||chr(10)||chr(10)||'You won {{prize_name}} in {{campaign_name}}!'||chr(10)||'Claim it by {{winner_claim_deadline}} or we redraw.'||chr(10)||'Your code: {{reward_code}}'||chr(10)||chr(10)||'— {{brand_name}}'),
 ('prize','wrap_up','6 · Wrap-up (non-winners)','{{campaign_name}} has a winner',
  'Hi {{first_name}},'||chr(10)||chr(10)||'{{campaign_name}} has closed and the prize has been claimed. Thank you for taking part — you finished on {{total_entries}} points.'||chr(10)||'Here is a thank-you code: {{consolation_code}}'||chr(10)||chr(10)||'— {{brand_name}}'),
 
@@ -50,7 +50,7 @@ VALUES
 ('scored','last_chance','4 · 24-hour last chance','Last chance — {{campaign_name}} closes in 24 hours',
  'Hi {{first_name}},'||chr(10)||chr(10)||'{{campaign_name}} closes in 24 hours. You are on {{total_entries}} points.'||chr(10)||'One last share: {{share_link}}'||chr(10)||chr(10)||'— {{brand_name}}'),
 ('scored','winner_notification','5 · Winner notification','You won — {{campaign_name}}',
- 'Hi {{first_name}},'||chr(10)||chr(10)||'You finished top of {{campaign_name}} — {{prize_name}} is yours.'||chr(10)||'Claim it by {{winner_claim_deadline}} or we redraw.'||chr(10)||chr(10)||'— {{brand_name}}'),
+ 'Hi {{first_name}},'||chr(10)||chr(10)||'You finished top of {{campaign_name}} — {{prize_name}} is yours.'||chr(10)||'Claim it by {{winner_claim_deadline}} or we redraw.'||chr(10)||'Your code: {{reward_code}}'||chr(10)||chr(10)||'— {{brand_name}}'),
 ('scored','wrap_up','6 · Wrap-up (non-winners)','{{campaign_name}} has a winner',
  'Hi {{first_name}},'||chr(10)||chr(10)||'{{campaign_name}} has closed and the prize has been claimed. Thank you for taking part — you finished on {{total_entries}} points.'||chr(10)||'Here is a thank-you code: {{consolation_code}}'||chr(10)||chr(10)||'— {{brand_name}}'),
 
