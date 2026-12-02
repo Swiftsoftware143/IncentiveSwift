@@ -1,0 +1,521 @@
+/* IncentiveSwift admin console — SHELL ONLY.
+ *
+ * The shell owns: the Preact/htm runtime, the session (API + stored token), the screen registry and
+ * hash router, the nav frame, the theme boot and the toasts / feedback modal. It owns NO screen.
+ *
+ * Every screen lives in ./modules/<area>.js and registers itself with register(). A feature is
+ * therefore one file plus one import line in ./app.js: deleting both removes exactly that feature.
+ *
+ * The split moved code; it changed no behaviour. Every component body below came out of the old
+ * single <script type="module"> verbatim. (They had been declared INSIDE App's body, so each render
+ * re-created and remounted every screen; hoisting them to module scope is the one intended change.)
+ */
+import { h, render } from '../vendor/preact.js';
+// Hooks are NOT exported from preact's root module — they live in /hooks. Importing useEffect from
+// the root threw "does not provide an export named 'useEffect'", which killed the whole module and
+// left the admin dashboard rendering nothing in production.
+import { useState, useEffect } from '../vendor/hooks.js';
+import htm from '../vendor/htm.js';
+
+export { h, render, useState, useEffect };
+export const html = htm.bind(h);
+
+const showUpgradePrompt = (msg) => {
+  const div = document.createElement('div');
+  div.className = 'upgrade-overlay';
+  div.innerHTML = '<div class="upgrade-box"><h2>🚀 Upgrade Required</h2><p>' + (msg || 'This feature requires a higher plan.') + '</p><button class="btn-upgrade" onclick="window._goMyPlan();this.closest(\'.upgrade-overlay\').remove()">See plans</button><button class="btn-upgrade" style="background:#64748b;margin-left:8px" onclick="this.closest(\'.upgrade-overlay\').remove()">Got it</button></div>';
+  document.body.appendChild(div);
+  div.addEventListener('click', (e) => { if (e.target === div) div.remove(); });
+};
+
+
+// ---- the support session's two storage keys, declared ONCE (kanban t_e687199c) -------------------
+// `impersonate_token` / `impersonate_company` are what "a support session is open" means to this
+// console: the picker writes them (startImpersonation), the banner and the Stop control read them
+// (impersonationSession). The list sits above the API because the console's logout has to drop them
+// too, and a second copy of the key names is exactly how those two would drift apart.
+
+const IMPERSONATION_KEYS = ['impersonate_token', 'impersonate_company'];
+
+
+const API = (() => {
+  const base = window.location.origin + '/api/v1';
+  let token = sessionStorage.getItem('is_token');
+  let user = JSON.parse(sessionStorage.getItem('is_user') || 'null');
+
+  const headers = () => ({ 'Content-Type': 'application/json', ...(token ? { 'Authorization': 'Bearer ' + token } : {}) });
+  const handle = async (r) => { const d = await r.json(); if (!r.ok) throw new Error(d.error || d.message || 'Request failed'); return d; };
+  const login = (e, p) => fetch(base + '/auth/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email:e,password:p}) }).then(handle);
+  const get = (p) => fetch(base + p, {headers:headers()}).then(handle).catch(e => { console.error(e); throw e; });
+  // kanban t_10206d81 — `b` is optional on purpose: a route whose handler takes NO body must not be
+  // sent one. A body nobody reads is not free: it puts the request inside the app's body-read
+  // deadline's scope for a body no handler ever polls, and the Arm then reads its own "not arrived"
+  // bit as a stalled sender. `API.post(p)` with no second argument sends no body at all.
+  const post = (p, b) => fetch(base + p, {method:'POST', headers:headers(), ...(b === undefined ? {} : {body:JSON.stringify(b)})}).then(handle);
+  const put = (p, b) => fetch(base + p, {method:'PUT', headers:headers(), body:JSON.stringify(b)}).then(handle);
+  const del = (p) => fetch(base + p, {method:'DELETE', headers:headers()}).then(handle);
+  // kanban B203 — renaming a workspace is `PATCH /workspaces/:id`; the helper had no patch
+  // verb, so the only manage route the backend lacked a caller for was a body edit.
+  const patch = (p, b) => fetch(base + p, {method:'PATCH', headers:headers(), body:JSON.stringify(b)}).then(handle);
+  // A `multipart/form-data` route must NOT be handed a Content-Type: the browser has to set the
+  // multipart boundary itself. Same auth header and same error handling as `post`.
+  const postForm = (p, fd) => fetch(base + p, {method:'POST', headers: token ? { 'Authorization': 'Bearer ' + token } : {}, body: fd}).then(handle);
+  return {
+    login, get, post, put, patch, del, postForm,
+    get token(){ return token; },
+    get user(){ return user; },
+    setAuth(t, u){ token = t; user = u; sessionStorage.setItem('is_token', t); sessionStorage.setItem('is_user', JSON.stringify(u)); },
+    // kanban t_8a6160c9 — when this console runs on the customer app host (app.incentiveswift.com/admin/,
+    // an nginx alias of this same file) it adopts localStorage 'ws_fs_token' — see the block at the end
+    // of this file — so signing out has to retire that key as well, or the next load silently re-adopts it.
+    //
+    // kanban t_e687199c — a logout ends EVERY session this console holds, not just the operator's own.
+    // It used to leave the SUPPORT session the impersonate picker opened in sessionStorage
+    // (IMPERSONATION_KEYS), measured live in real Chromium on admin.incentiveswift.com: after clicking
+    // the real Logout control the 349 B `impersonate_token` was still in storage, GET /api/v1/auth/me
+    // with it answered 200 as the impersonated account (role business_user, `impersonating` = the
+    // operator), and the banner with its Stop control was back on the next sign-in. The support session
+    // is a stateless JWT whose documented way out is the caller dropping the token, so dropping the key
+    // here IS ending it — no server call is owed.
+    logout(){ token = null; user = null; sessionStorage.removeItem('is_token'); sessionStorage.removeItem('is_user');
+              IMPERSONATION_KEYS.forEach(k => { try { sessionStorage.removeItem(k); } catch (e) {} });
+              try { localStorage.removeItem('ws_fs_token'); } catch (e) {} }
+  };
+})();
+
+// ── A REFUSED SESSION ENDS THE SESSION (2026-10-16) ──────────────────────────────────────────────
+// The server is the only authority on the session: a request that CARRIED a bearer and came back 401
+// means the stored session is dead (its 7 days are up, or it was revoked). Before this guard every
+// panel on this console failed with the API's own sentence while the signed-in shell stayed painted
+// and NOTHING offered a way back in (measured in real Chromium on admin.incentiveswift.com,
+// browser-run/is-session-expiry-proof.js). It is ONE funnel, so it also covers the panels that call
+// the API with their own fetch (the credential TEST button, the analytics export, the avatar pair).
+// API.logout() retires the operator token AND any open support session, and the App renders its
+// LoginView whenever there is no token. A sign-in request carries no bearer, so a wrong password
+// still reaches the user as the API's own sentence.
+
+const __rawFetch = window.fetch.bind(window);
+
+window.fetch = function (url, opts) {
+  const carried = !!(opts && opts.headers && (opts.headers.Authorization || opts.headers.authorization));
+  return __rawFetch(url, opts).then(function (r) {
+    if (r.status === 401 && carried && String(url).indexOf('/api/') >= 0) {
+      API.logout();
+      S.sessionEnded = true; S.error = null;
+      renderApp();
+    }
+    return r;
+  });
+};
+
+
+const S = { view: 'dashboard', loading: false, error: null, sessionEnded: false, views: {}, loadError: null };
+// Wrap API to catch 402 upgrade prompts
+
+const _get = API.get, _post = API.post, _put = API.put, _del = API.del;
+// The operator console's own role rule, in ONE place and the same list the server applies
+// (`security::auth::is_platform_admin` — admin|super_admin). Operator-only READS go through this
+// gate and the RAW `_get`, because the wrapped `API.get` below paints the shell's "This screen
+// could not load" banner on ANY failed read — measured 2026-11-07 in Chromium on a `company_admin`
+// session, where an operator-only badge read put that banner on a customer's own dashboard.
+
+const isOperatorSession = () => {
+  const r = String((S.me && S.me.role) || (API.user && API.user.role) || '');
+  return r === 'admin' || r === 'super_admin';
+};
+// A FAILED READ MUST NEVER READ AS AN EMPTY SCREEN (2026-10-29). Thirteen list loaders here catch a
+// failed GET with `console.error(e)` only, so an API failure left the operator reading "No plans yet."
+// — a statement about their DATA that was really a statement about the REQUEST. The shell prints the
+// failure above the view until the screen loads again.
+API.get = async (p) => _get(p)
+  .then(d => { if (S.loadError) { S.loadError = null; } return d; })
+  .catch(e => {
+    if (e.message && e.message.includes('Upgrade')) showUpgradePrompt(e.message);
+    if (e && e.message && !/session ended/i.test(e.message)) {
+      S.loadError = e.message;
+      try { renderApp(); } catch (_) { /* first paint: renderApp arrives below */ }
+    }
+    throw e;
+  });
+API.post = async (p, b) => _post(p, b).catch(e => { if (e.message && e.message.includes('Upgrade')) showUpgradePrompt(e.message); throw e; });
+API.put = async (p, b) => _put(p, b).catch(e => { if (e.message && e.message.includes('Upgrade')) showUpgradePrompt(e.message); throw e; });
+
+const _patch = API.patch;
+API.patch = async (p, b) => _patch(p, b).catch(e => { if (e.message && e.message.includes('Upgrade')) showUpgradePrompt(e.message); throw e; });
+API.del = async (p) => _del(p).catch(e => { if (e.message && e.message.includes('Upgrade')) showUpgradePrompt(e.message); throw e; });
+
+
+const viewState = (name, defaults = {}) => { if (!S.views[name]) S.views[name] = Object.assign({}, defaults); return S.views[name]; };
+// A count of 1 must not render the plural noun (the class fixed in CoreSwift's usage readout, the
+// missedcall tenant dashboard and the ADASwift operator console). A loyalty tier needing exactly one
+// point used to read "1 points required".
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// kanban t_4fcbe895 — a deep link to ONE screen (`/admin/#profile`), so the app dashboard's
+// "Profile & password" button lands on the Profile screen instead of the dashboard. Read once at
+// boot and kept in step by the sidebar; an unknown name falls back to the dashboard (see `views`).
+// kanban cron-2310 — the screens were a ONE-WAY door: nav wrote the hash with replaceState (so no
+// history entry was added) and nothing listened for a traversal, so the browser's Back left the whole
+// console instead of returning to the previous screen, and following a `#screen` link changed the URL
+// without repainting. Push one entry per screen and follow the browser's own Back/Forward; an unknown
+// name still falls back to the dashboard (`views[S.view] || Dashboard`).
+
+const viewFromHash = () => { try { return (window.location.hash || '').replace(/^#\/?/, ''); } catch (e) { return ''; } };
+
+const setViewHash = (id) => { try { history.pushState({ view: id }, '', '#' + id); } catch (e) {} };
+
+window.addEventListener('popstate', () => { const v = viewFromHash(); if (!v || v === S.view) return; S.view = v; renderApp(); });
+
+const VIEW_FROM_HASH = viewFromHash();
+if (VIEW_FROM_HASH) S.view = VIEW_FROM_HASH;
+
+// ---- LOGIN ----
+
+const LoginView = () => {
+  // kanban t_02ef49ca — the login draft lives in the SHARED view object (S.views['login_form']),
+  // never a per-render local: the Sign In handler itself calls renderApp() (S.loading / S.error),
+  // so the old `let email = '', pw = ''` blanked BOTH fields on every attempt.
+  const f = viewState('login_form', { email: '', pw: '' });
+  const submit = async (e) => { e.preventDefault(); S.loading = true; S.error = null; renderApp();
+    try { const r = await API.login(f.email, f.pw); API.setAuth(r.token, r.user); S.sessionEnded = false; f.email = ''; f.pw = ''; S.view = 'dashboard';
+      // The login payload carries only email/id/role, so the sidebar's `S.me` stayed null
+      // until the next page load and painted a bare "Account" with an em-dash plan. Read the
+      // account once HERE, the same refresh the boot block does, so the name and the REAL
+      // tier appear the moment the operator signs in (kanban t_20261026-console-identity).
+      try { const d = await API.get('/auth/me'); if (d && d.user) { S.me = d.user; API.setAuth(API.token, Object.assign({}, API.user || {}, d.user)); } } catch (e) {}
+      // A fresh sign-in never reloads the page, so the boot-time waiting-purchase read has not run
+      // yet: fire it here too, or an operator sees the badge only after a manual refresh.
+      loadBuyRequests();
+    } catch(err) { S.error = err.message; }
+    S.loading = false; renderApp();
+  };
+  return html`<div class="flex items-center justify-center min-h-screen w-full">
+    <div class="card w-full max-w-sm mx-4">
+      <div class="text-center mb-6">
+        <div class="text-3xl mb-2">🎯</div>
+        <h1 class="text-xl font-bold text-gray-800">IncentiveSwift</h1>
+        <p class="text-sm text-gray-500 mt-1">Incentive & Loyalty Platform</p>
+      </div>
+      <form onSubmit=${submit} class="space-y-4">
+        <div><label class="text-sm font-medium text-gray-600 block mb-1">Email</label><input type="email" class="input" value=${f.email} onInput=${e => f.email = e.target.value} placeholder="admin@company.com" required /></div>
+        <div><label class="text-sm font-medium text-gray-600 block mb-1">Password</label><input type="password" class="input" value=${f.pw} onInput=${e => f.pw = e.target.value} placeholder="......" required /></div>
+        ${S.sessionEnded && html`<div class="text-amber-800 text-sm bg-amber-50 p-2 rounded-lg">Your session ended, so you were signed out. Sign in again to carry on.</div>`}
+        ${S.error && html`<div class="text-red-600 text-sm bg-red-50 p-2 rounded-lg">${S.error}</div>`}
+        <button type="submit" class="btn w-full">Sign In</button>
+      </form>
+      <div class="text-center text-sm pt-4"><a href="https://app.incentiveswift.com/forgot-password.html" class="text-indigo-600 hover:underline">Forgot password?</a></div>
+    </div>
+  </div>`;
+};
+
+// ---- DASHBOARD ----
+
+/* ── registry ──────────────────────────────────────────────────────────────────────────────────
+   A module calls register({ nav, views, banner }) once at import. `order` preserves the console's
+   original nav order exactly while the nav line itself lives in the module that owns the screen. */
+const REG = { nav: [], views: {}, banner: null };
+export const register = (m) => {
+  (m.nav || []).forEach(n => REG.nav.push(n));
+  Object.assign(REG.views, m.views || {});
+  if (m.banner) REG.banner = m.banner;
+};
+const registeredNav = () => REG.nav.slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+
+
+const App = () => {
+  // The registry is filled by the modules ./app.js imports before this first render.
+  const nav = registeredNav().filter(item => !item.adminOnly || isAdmin);
+  const views = REG.views;
+  const CurrentView = views[S.view] || views['dashboard'] || (() => null);
+
+  // kanban t_4fcbe895 — the account's own face and TIER, where the FunnelSwift console shows them.
+  // `S.me` is the ONE source: the boot refresh below and the Profile screen both fill it from
+  // GET /api/v1/auth/me, so the name, the picture and the tier can never disagree with the row.
+  // The tier painted here is the REAL plan name — never the raw role word ("User"), which is the
+  // stray label this card removes — and an account with no tier reads an em dash, NEVER an
+  // invented "Free" (fleet rule, same as adaswift / incentiveswift's own app console / workflowswift):
+  // telling a paid workspace it is on Free because a tier read failed is a false statement about what
+  // they bought. `plan` is a plan OBJECT on some endpoints, so it is read by `.name`, never
+  // interpolated directly (that printed "[object Object]" in the sibling app).
+  const me = S.me || {};
+  const meName = me.name || me.email || 'Account';
+  const meInitial = (meName + '?').charAt(0).toUpperCase();
+  const mePlanRaw = me.plan_name != null ? me.plan_name
+    : (typeof me.plan === 'string' ? me.plan : (me.plan && me.plan.name));
+  const mePlan = mePlanRaw == null ? '' : String(mePlanRaw).trim();
+
+  return html`<div class="flex w-full">
+    <div class="sidebar w-56 bg-white border-r border-gray-200 min-h-screen p-3 flex flex-col" style="flex-shrink:0">
+      <div class="flex items-center gap-2 px-3 py-4 mb-2">
+        <span class="text-2xl">🎯</span>
+        <span class="nav-text font-bold text-gray-800">IncentiveSwift</span>
+      </div>
+      <div class="flex items-center gap-2 px-3 pb-3 mb-2" style="border-bottom:1px solid #f1f5f9">
+        ${me.avatar_url
+          ? html`<img class="uav" src=${me.avatar_url} alt="" />`
+          : html`<span class="uav-ph">${meInitial}</span>`}
+        <div style="min-width:0">
+          <div class="nav-text" style="font-size:13px;font-weight:600;color:#1e293b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title=${meName}>${meName}</div>
+          <div class="nav-text" style="margin-top:3px">${mePlan
+            ? html`<span class="badge badge-blue">${mePlan}</span>`
+            : html`<span class="badge" style="color:#94a3b8">\u2014</span>`}</div>
+        </div>
+      </div>
+      ${WorkspaceSwitcher()}
+      <div class="flex-1 space-y-1">
+        ${nav.map(n => html`<button type="button" class="nav-item ${S.view === n.id ? 'active' : ''}" onClick=${() => { S.view = n.id; setViewHash(n.id); renderApp(); }} aria-label=${n.label + (n.id === 'plans' && (S.buyRequestsWaiting || 0) > 0 ? ', ' + plural(S.buyRequestsWaiting, 'customer is', 'customers are') + ' waiting to be activated' : '')}>
+          <span>${n.icon}</span><span class="nav-text">${n.label}</span>
+          ${n.id === 'plans' && (S.buyRequestsWaiting || 0) > 0
+            ? html`<span class="badge badge-yellow" data-buy-requests=${S.buyRequestsWaiting} style="margin-left:auto" title=${plural(S.buyRequestsWaiting, 'customer is', 'customers are') + ' waiting for a plan to be activated'}>${S.buyRequestsWaiting}</span>`
+            : null}
+        </button>`)}
+      </div>
+      ${/* Admin Guide entry point (kanban t_15f0bf7d, fleet standard t_c504d969): the admin guide is
+            served on THIS console's own origin at /admin-guide.html and nothing linked it, so the
+            document the operator needs was reachable only by typing its URL. Offered on the same
+            condition as the admin-only nav entries above, because it is the operator reference.
+            NOTE htm/preact: this MUST be an html`` child, not a bare string - a string child renders
+            as TEXT and the anchor would show up as markup. */
+        isAdmin ? html`<a class="nav-item" id="admin-guide-link" href="/admin-guide.html" target="_blank" rel="noopener" style="text-decoration:none" title="IncentiveSwift Admin Guide - running the software: accounts, campaigns, loyalty programs, tags, leads, API keys and settings">📖 <span class="nav-text">Admin Guide</span></a>` : ''}
+      ${/* Updates + Roadmap footer links (kanban B209, t_2b4e36f9): the ONE canonical URL fleet-wide.
+            Shown to every signed-in user, not only operators — a customer sees where the product is going. */
+        html`<div style="margin-top:8px;border-top:1px solid #f1f5f9;padding-top:6px;display:flex;flex-direction:column;gap:2px">
+        <a class="nav-item" href="https://swiftsoftware.net/updates" target="_blank" rel="noopener" style="text-decoration:none" title="SwiftSoftware Updates">🆕 <span class="nav-text">Updates</span></a>
+        <a class="nav-item" href="https://swiftsoftware.net/incentiveswift-roadmap" target="_blank" rel="noopener" style="text-decoration:none" title="SwiftSoftware Roadmap">🗺 <span class="nav-text">Roadmap</span></a>
+        <a class="nav-item" href="https://swiftsoftware.net/incentiveswift-feedback" target="_blank" rel="noopener" style="text-decoration:none" title="SwiftSoftware Feedback">💬 <span class="nav-text">Feedback</span></a>
+      </div>`}
+      <button type="button" class="nav-item text-red-500 mt-auto" onClick=${() => { API.logout(); S.view = 'dashboard'; renderApp(); }} aria-label="Logout">
+        <span>🚪</span><span class="nav-text">Logout</span>
+      </button>
+    </div>
+    <div class="main flex-1 p-6 overflow-auto">
+      ${S.loadError && html`<div data-load-error="1" style="margin-bottom:12px;padding:10px 14px;border:1px solid #fecaca;background:#fef2f2;color:#991b1b;border-radius:10px;font-size:13px;display:flex;gap:10px;align-items:flex-start">
+        <span style="flex:1"><strong>This screen could not load.</strong> The panel was not told what is on it, so any empty list below may be empty because the request failed, not because you have no records. (${S.loadError})</span>
+        <button type="button" style="background:#fff;border:1px solid #fecaca;border-radius:8px;padding:2px 10px;color:#991b1b;cursor:pointer" onClick=${() => { S.loadError = null; renderApp(); }}>Dismiss</button>
+      </div>`}
+      ${REG.banner ? REG.banner() : null}
+      <${CurrentView} />
+    </div>
+  </div>`;
+};
+
+/* A customer asking to BUY must be visible BEFORE an operator opens Plans (2026-11-07).
+   `POST /api/v1/checkout/create` records every refused upgrade as
+   `checkout_sessions.status = 'provider_missing'` and tells the CUSTOMER "the platform team can
+   activate this plan for your workspace by hand". Plans reads those rows, but nothing outside that
+   screen said one existed — so the ask waited until somebody thought to open it, exactly the defect
+   the plan-request and support-request queues were badge-fixed for elsewhere in the fleet.
+   One read at boot (operator only; a tenant's 403 is swallowed, so a customer console shows no
+   badge and no false zero) and every assignment re-reads it. */
+let buyReqLoaded = false;
+async function loadBuyRequests(force) {
+  if (!API.token || (buyReqLoaded && !force)) return;
+  // A tenant has no operator queue: asking answers 403, and the wrapped getter turns that refusal
+  // into a false data-error banner on the customer's own console (measured 2026-11-07). Gate first,
+  // then read through the RAW getter, so neither a tenant's refusal nor an operator's transient
+  // failure can claim that the screen failed to load.
+  if (!isOperatorSession()) return;
+  buyReqLoaded = true;
+  try {
+    const r = await _get('/admin/checkout-requests?limit=500');
+    const rows = (r && r.requests) || [];
+    const waiting = rows.filter(q => q && q.status === 'provider_missing').length;
+    if (waiting !== S.buyRequestsWaiting) { S.buyRequestsWaiting = waiting; renderApp(); }
+  } catch (e) { /* not a platform operator, or the queue is unreadable: no badge, never a false zero */ }
+}
+
+const renderApp = () => {
+  render(html`<${App} />`, document.getElementById('app'));
+  // Keep the inline guide on the screen the operator/tenant is looking at (the widget cannot follow a
+  // preact SPA by path/hash). Only when signed in, so the sign-in form shows no screen's guide.
+  if (window.inlineGuidePage && API.token && S.view) window.inlineGuidePage(S.view);
+};
+// kanban t_c9182c26 -- the 402 upgrade overlay is built with an inline onclick, which a module
+// shell evaluates in GLOBAL scope and cannot see S/renderApp from. One window helper is the fix
+// this console already uses elsewhere (see the nav-audience note on inline module bindings).
+window._goMyPlan = () => { S.view = 'my-plan'; renderApp(); };
+// One usage figure with the allowance its plan carries: a number reads "of N", -1 (and a key the
+// tier does not configure) reads "unlimited", 0 reads "not included" \u2014 the same words the write
+// gates use, so the strip and a refusal cannot drift (kanban cron 2026-11-22).
+window._usageFig = (used, limit) => {
+  if (limit === undefined || limit === null) return used;
+  const n = Number(limit);
+  if (!isFinite(n) || n < 0) return used + ' / unlimited';
+  if (n === 0) return used + ' / not included';
+  return used + ' of ' + n;
+};
+
+/* ── kanban t_8a6160c9 — one console, two origins ───────────────────────────────────────────────
+   This file is ALSO served on the customer app host now (app.incentiveswift.com/admin/, an nginx
+   `alias` of this very file — one file on disk, so no second copy can drift), because the tenant
+   console used to live only on admin.incentiveswift.com: a different origin, whose localStorage and
+   sessionStorage the session handed over by the marketing signup cannot reach, so every customer
+   was asked to log in a second time.
+
+   On that origin the app's session lives in localStorage 'ws_fs_token' (written by app
+   /login.html and by the shell's own hand-off block, t_c7ba0473) while this console keeps ITS
+   session in sessionStorage 'is_token'/'is_user'. The auth guard at the top of this file already
+   REQUIRES 'ws_fs_token' on any non-root path, so a tenant arriving at /admin/ in a fresh tab was
+   shown this console's login form with a perfectly good token sitting unused beside it.
+
+   So: adopt that token ONCE, behind a real GET /api/v1/auth/me, and drop it when it does not
+   verify — a stale credential can never fake a session. On admin.incentiveswift.com nothing writes
+   'ws_fs_token', so this block is a no-op there. Hide the shell while it runs so the tenant does not
+   see a login form flash (same trick as the app shell's hand-off). */
+const wsStoredToken = () => { try { return localStorage.getItem('ws_fs_token'); } catch (e) { return null; } };
+const wsAdopting = !API.token && !!wsStoredToken();
+if (wsAdopting) { try { document.documentElement.style.visibility = 'hidden'; } catch (e) {} }
+
+/* The console starts here: one render, then the identity read and the cross-origin
+   session hand-off that used to run at module evaluation. Called once by app.js, after
+   every module has registered its screens. */
+export function boot() {
+renderApp();
+/* kanban t_4fcbe895 — ONE refresh behind GET /api/v1/auth/me on every boot.
+   The console used to paint the sidebar from the sessionStorage copy of the user captured at
+   sign-in, so a name, a picture or a TIER changed after that pointed at a stale row — and this app
+   had no tier to paint at all, which is how the raw role word ("User") ended up under a customer's
+   name. This re-reads the account once per load and republishes it (sidebar header + the Profile
+   screen's drafts + the stored session), so every signed-in surface shows the server's row. */
+if (API.token) {
+  API.get('/auth/me').then(function (d) {
+    var u = d && d.user ? d.user : null;
+    if (!u) return;
+    S.me = u;
+    API.setAuth(API.token, Object.assign({}, API.user || {}, u));
+    var pf = S.views['profile'];
+    if (pf) { pf.me = u; pf.nameDraft = u.name || ''; pf.companyDraft = u.company || ''; pf.usernameDraft = u.username || ''; }
+    renderApp();
+  }).catch(function () {});
+}
+// The waiting-purchase count rides the same boot as the identity read: an operator who is signed in
+// sees a customer asking to buy without opening Plans.
+if (API.token) loadBuyRequests();
+if (wsAdopting) (async () => {
+  const show = () => { try { document.documentElement.style.visibility = ''; } catch (e) {} };
+  const settle = setTimeout(show, 10000);
+  try {
+    const r = await fetch(window.location.origin + '/api/v1/auth/me', { headers: { 'Authorization': 'Bearer ' + wsStoredToken() }, cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    clearTimeout(settle); show();
+    API.setAuth(wsStoredToken(), (d && d.user) || d || {});
+    S.me = (d && d.user) || null;
+    S.view = VIEW_FROM_HASH || 'dashboard';
+    renderApp();
+    loadBuyRequests();
+  } catch (e) {
+    clearTimeout(settle);
+    try { localStorage.removeItem('ws_fs_token'); } catch (x) {}
+    show();
+  }
+})();
+}
+
+
+// ── Submit Feedback (kanban B209, t_2b4e36f9) ─────────────────────────────────────────────
+// A "Submit Feedback" button visible on every screen. It captures WHO (the signed-in session),
+// WHICH ACCOUNT (the session's account), WHICH APP (IncentiveSwift, recorded server-side) and WHICH
+// SCREEN (S.view) — so nothing arrives anonymous or untraceable. The team reads it on the
+// operator-only Feedback screen. Linked Updates + Roadmap open the one canonical URL fleet-wide.
+(function () {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'feedbackFab';
+  btn.setAttribute('aria-label', 'Submit feedback');
+  btn.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:9000;display:flex;align-items:center;gap:8px;background:#2563eb;color:#fff;border:none;border-radius:28px;padding:12px 18px;font-size:.9rem;font-weight:600;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.25);font-family:inherit';
+  btn.innerHTML = '💬 Feedback';
+  btn.onclick = openFeedbackModal;
+  document.body.appendChild(btn);
+})();
+
+function feedbackEscape(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+
+function feedbackToast(msg, isError) {
+  const el = document.createElement('div');
+  el.style.cssText = 'position:fixed;bottom:84px;right:20px;z-index:10001;background:' + (isError ? '#dc2626' : '#059669') + ';color:#fff;padding:10px 16px;border-radius:10px;font-size:.85rem;font-weight:500;box-shadow:0 4px 16px rgba(0,0,0,.25);font-family:inherit;max-width:320px';
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 3500);
+}
+
+function openFeedbackModal() {
+  if (!API.token) { feedbackToast('Sign in to send feedback', true); return; }
+  const old = document.getElementById('feedbackModal');
+  if (old) old.remove();
+  const screen = String(S.view || '');
+
+  const overlay = document.createElement('div');
+  overlay.id = 'feedbackModal';
+  overlay.className = 'modal';
+  overlay.style.zIndex = '10000';
+
+  const content = document.createElement('div');
+  content.className = 'modal-content';
+  content.style.maxWidth = '520px';
+  content.innerHTML = '<h3 style="margin:0 0 4px;font-size:1.05rem;font-weight:700">Submit Feedback</h3>'
+    + '<p style="color:#64748b;font-size:.85rem;margin:0 0 12px">Tell us what is on your mind — an idea, a bug, or a complaint. It is sent with your account and the screen you are on, so we can follow up.</p>'
+    + '<div id="feedbackKinds" style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap"></div>'
+    + '<div style="font-size:.75rem;color:#94a3b8;margin-bottom:6px">Screen: ' + feedbackEscape(screen) + '</div>'
+    + '<textarea id="feedbackMsg" rows="5" placeholder="What happened, or what should we build?" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#0f172a;font-family:inherit;font-size:14px"></textarea>'
+    + '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">'
+    + '<button type="button" class="btn btn-outline" id="feedbackCancelBtn">Cancel</button>'
+    + '<button type="button" class="btn" id="feedbackSendBtn">Send feedback</button>'
+    + '</div>';
+  overlay.appendChild(content);
+  overlay.addEventListener('click', function (e) { if (e.target === overlay) feedbackCloseModal(); });
+
+  // Kind buttons are wired programmatically: an inline onclick would evaluate in GLOBAL scope and
+  // cannot see this module's functions (the same rule as the 402 overlay's window._goMyPlan).
+  const kinds = content.querySelector('#feedbackKinds');
+  [['idea', '💡 Idea'], ['bug', '🐞 Bug'], ['complaint', '⚠️ Complaint']].forEach(function (pair) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn btn-sm';
+    b.textContent = pair[1];
+    b.setAttribute('data-kind', pair[0]);
+    b.onclick = function () { feedbackSelectKind(pair[0], b); };
+    kinds.appendChild(b);
+  });
+  content.querySelector('#feedbackCancelBtn').onclick = feedbackCloseModal;
+  content.querySelector('#feedbackSendBtn').onclick = submitFeedback;
+
+  document.body.appendChild(overlay);
+  window.__feedbackKind = 'idea';
+}
+
+function feedbackCloseModal() {
+  const m = document.getElementById('feedbackModal');
+  if (m) m.remove();
+}
+
+function feedbackSelectKind(kind, el) {
+  window.__feedbackKind = kind;
+  const modal = document.getElementById('feedbackModal');
+  if (!modal) return;
+  modal.querySelectorAll('[data-kind]').forEach(function (b) {
+    b.style.background = (b === el) ? '#1d4ed8' : '';
+    b.style.color = (b === el) ? '#fff' : '';
+  });
+}
+
+async function submitFeedback() {
+  const msg = document.getElementById('feedbackMsg');
+  const btn = document.getElementById('feedbackSendBtn');
+  if (!msg || !msg.value.trim()) { feedbackToast('Please write a message', true); return; }
+  const kind = window.__feedbackKind || 'idea';
+  if (btn) btn.disabled = true;
+  try {
+    await API.post('/feedback', { kind: kind, screen: String(S.view || ''), message: msg.value.trim() });
+    feedbackCloseModal();
+    feedbackToast('Thanks — your feedback was sent', false);
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    feedbackToast('Could not send: ' + (e.message || 'please try again'), true);
+  }
+}
