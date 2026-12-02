@@ -265,3 +265,9 @@ function inboxRecords(id) {
 // no UI is a defect. Reading and releasing are scoped to the caller's own workspace; ADDING an
 // address is an operator act (the server answers 403 in a sentence for anyone else), so the form
 // appears for a platform admin only.
+
+/* ── inline guide for the card this module owns (kanban t_d45a9d46) ─────────────────────
+   The panel's key is the card's own anchor, so /dashboard opens the page-level entry and
+   /dashboard#<card> opens that card's. Content lives here, never in the shell: deleting
+   this module removes its card, its nav and its guide together. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {"inbox-card": {"title": "Inbox", "desc": "Your own mail domain on this workspace. The card adds the domain, prints the exact DNS records to paste at your provider, checks them, creates the addresses mail arrives on, shows the newest mail and opens the mail client. Nothing here is a drawing: every figure is the server's answer.", "actions": ["Add your domain and its mail-provider key", "Paste the records it prints, then press Check again", "Create the addresses you want", "Search the newest mail"], "guideHref": "https://app.incentiveswift.com/guide.html#workspaces-inbox"}});

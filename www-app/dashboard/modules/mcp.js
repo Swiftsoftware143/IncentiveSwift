@@ -104,3 +104,9 @@ function mcpLoad() {
     box.innerHTML = '<span style="color:#b91c1c">' + esc(e.message || 'Could not read your key') + '</span>';
   });
 }
+
+/* ── inline guide for the card this module owns (kanban t_d45a9d46) ─────────────────────
+   The panel's key is the card's own anchor, so /dashboard opens the page-level entry and
+   /dashboard#<card> opens that card's. Content lives here, never in the shell: deleting
+   this module removes its card, its nav and its guide together. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {"mcp-card": {"title": "MCP — connect your AI tools", "desc": "Connect an AI client to this workspace over the Model Context Protocol. The card prints the endpoint, the token, the tools the server exposes and the config a client needs. The token acts with this workspace's access, so treat it like a password.", "actions": ["Copy the endpoint address", "Copy the token", "Copy the client config for your tool"], "guideHref": "https://app.incentiveswift.com/guide.html#mcp"}});

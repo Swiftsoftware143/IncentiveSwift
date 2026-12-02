@@ -391,3 +391,9 @@
     mount();
   }
 })();
+
+/* ── inline guide for the card this module owns (kanban t_d45a9d46) ─────────────────────
+   The panel's key is the card's own anchor, so /dashboard opens the page-level entry and
+   /dashboard#<card> opens that card's. Content lives here, never in the shell: deleting
+   this module removes its card, its nav and its guide together. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {"feedback": {"title": "Feedback", "desc": "A Feedback button sits at the bottom-right of every screen. Choose Idea, Problem or Complaint, write your note and press Send: it reaches our team with your account and the screen you were on, and their answer arrives by email. The same box links What's new and Roadmap.", "actions": ["Send an idea, a problem or a complaint", "Read What's new and the Roadmap from the same box", "Reply to the answer when it arrives by email"], "guideHref": "https://app.incentiveswift.com/guide.html#feedback"}});

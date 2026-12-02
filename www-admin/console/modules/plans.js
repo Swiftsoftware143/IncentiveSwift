@@ -482,9 +482,9 @@ register({
    David's rule: the guide lives where the user does the thing. Keeping it here means the
    screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
-  "my-plan":      { title: "Plan & Pricing", desc: "Your plan decides what is available to you. This is where you see it and upgrade.", actions: ["Compare plans", "Upgrade"] },
-  plans:          { title: "Plans", desc: "The plan catalogue customers can be on (operators only).", actions: ["Review a plan", "Edit its limits"] },
-  "plan-tiers":   { title: "Plan Tiers", desc: "The definitions behind each plan tier (operators only).", actions: ["Review a tier", "Edit it"] }
+  "my-plan": { title: "Plan & Pricing", desc: "Your plan decides what is available to you. This is where you see it and upgrade.", actions: ["Compare plans", "Upgrade"] , guideHref: '/admin-guide.html#my-plan' },
+  "plans": { title: "Plans", desc: "The plan catalogue customers can be on (operators only).", actions: ["Review a plan", "Edit its limits"] , guideHref: '/admin-guide.html#plans' },
+  "plan-tiers": { title: "Plan Tiers", desc: "The definitions behind each plan tier (operators only).", actions: ["Review a tier", "Edit it"] , guideHref: '/admin-guide.html#plan-tiers' }
 });
 
 /* Used by another module in the console (one feature per file, explicit contract). */

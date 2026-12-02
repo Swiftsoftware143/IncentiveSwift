@@ -181,3 +181,9 @@ function akLedger() {
     box.innerHTML = h;
   }).catch(function () { box.textContent = ''; });
 }
+
+/* ── inline guide for the card this module owns (kanban t_d45a9d46) ─────────────────────
+   The panel's key is the card's own anchor, so /dashboard opens the page-level entry and
+   /dashboard#<card> opens that card's. Content lives here, never in the shell: deleting
+   this module removes its card, its nav and its guide together. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {"api-keys": {"title": "API keys", "desc": "The credential your own software uses to talk to IncentiveSwift as this workspace: an AI client, a script, or another Swift app. Every new workspace gets one automatically. The card shows the key's start, when it was created, when it was last used, and the activity log of every view.", "actions": ["View or copy the key", "Regenerate it (the old value stops working at once)", "Revoke it and create a new one"], "guideHref": "https://app.incentiveswift.com/guide.html#api-keys"}});

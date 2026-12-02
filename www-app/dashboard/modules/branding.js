@@ -177,3 +177,9 @@ function ebRemove() {
 // server's reply: it redirects to the returned session URL when a provider is configured, and
 // otherwise shows the server's own refusal sentence — nothing here invents a price or a promise.
 // PB (the plan-ladder state) is declared with the page's other globals, above the boot block.
+
+/* ── inline guide for the card this module owns (kanban t_d45a9d46) ─────────────────────
+   The panel's key is the card's own anchor, so /dashboard opens the page-level entry and
+   /dashboard#<card> opens that card's. Content lives here, never in the shell: deleting
+   this module removes its card, its nav and its guide together. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {"branding": {"title": "Email branding", "desc": "Your own logo, brand name and colour on the transactional mail this workspace sends. Saving writes the name and colour; the logo is uploaded on its own and a new upload replaces the old one. The live preview shows the branded message before a customer ever sees it.", "actions": ["Upload a logo", "Set a brand name and colour", "Read the live preview (no mail is sent)"], "guideHref": "https://app.incentiveswift.com/guide.html#settings"}});

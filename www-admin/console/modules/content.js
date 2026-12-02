@@ -496,7 +496,7 @@ register({
    David's rule: the guide lives where the user does the thing. Keeping it here means the
    screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
-  "knowledge-base": { title: "Knowledge Base", desc: "Help articles you can read and, for operators, publish.", actions: ["Read an article", "Search the base"] },
-  "email-templates": { title: "Email Templates", desc: "The wording of the emails this app sends (operators only).", actions: ["Edit a template", "Preview it"] },
-  "mail-compliance": { title: "Mail Compliance", desc: "The requests that decide whether this deployment may keep mailing an address \u2014 an opt-out, a complaint or a hard bounce. A suppression recorded here is honoured by every subsequent send; an entry that this screen cannot release says so instead of offering a button that would not work.", actions: ["Read the incoming request and which address it covers", "Release an entry the screen offers to release", "Leave a suppression in place when it should stand"] }
+  "knowledge-base": { title: "Knowledge Base", desc: "Help articles you can read and, for operators, publish.", actions: ["Read an article", "Search the base"] , guideHref: '/admin-guide.html#knowledge-base' },
+  "email-templates": { title: "Email Templates", desc: "The wording of the emails this app sends (operators only).", actions: ["Edit a template", "Preview it"] , guideHref: '/admin-guide.html#email-templates' },
+  "mail-compliance": { title: "Mail Compliance", desc: "The requests that decide whether this deployment may keep mailing an address \u2014 an opt-out, a complaint or a hard bounce. A suppression recorded here is honoured by every subsequent send; an entry that this screen cannot release says so instead of offering a button that would not work.", actions: ["Read the incoming request and which address it covers", "Release an entry the screen offers to release", "Leave a suppression in place when it should stand"] , guideHref: '/admin-guide.html#mail-compliance' }
 });

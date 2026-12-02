@@ -119,6 +119,8 @@
       '#ig-actions{list-style:none;padding:0;margin:0}' +
       '#ig-actions li{font-size:13px;color:#374151;padding:5px 0 5px 20px;position:relative}' +
       '#ig-actions li::before{content:"\u2192";position:absolute;left:2px;color:#4f46e5;font-weight:700}' +
+      '#ig-guide{display:none;margin-top:10px;font-size:13px;font-weight:600;color:#4f46e5;text-decoration:none}' +
+      '#ig-guide:hover{text-decoration:underline}' +
       '#ig-dismiss{display:block;margin-top:12px;padding:8px 14px;border:1px solid #d1d5db;border-radius:8px;background:#fff;color:#6b7280;font-size:13px;cursor:pointer;text-align:center;width:100%}' +
       '#ig-dismiss:hover{background:#f9fafb}' +
       '</style>' +
@@ -129,6 +131,7 @@
           '<p id="ig-desc"></p>' +
           '<p id="ig-actions-title" style="display:none">What you can do here</p>' +
           '<ul id="ig-actions"></ul>' +
+          '<a id="ig-guide" target="_blank" rel="noopener"></a>' +
           '<button id="ig-dismiss">Don\'t show this again</button>' +
         '</div>' +
       '</div>';
@@ -195,6 +198,19 @@
     } else {
       actionsTitle.style.display = 'none';
       actionsEl.innerHTML = '';
+    }
+
+    /* The deep-link half (kanban t_d45a9d46): an entry may name the section of the full guide that
+       documents THIS screen. Absent field = nothing rendered, so older entries are unchanged. */
+    var guideEl = document.getElementById('ig-guide');
+    if (entry.guideHref) {
+      guideEl.href = entry.guideHref;
+      guideEl.textContent = 'Read the full guide \u2192';
+      guideEl.style.display = 'block';
+    } else {
+      guideEl.style.display = 'none';
+      guideEl.removeAttribute('href');
+      guideEl.textContent = '';
     }
 
     // Show the panel by default on every screen the operator has not dismissed

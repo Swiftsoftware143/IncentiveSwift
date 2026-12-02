@@ -687,7 +687,7 @@ register({
    David's rule: the guide lives where the user does the thing. Keeping it here means the
    screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
-  ops:            { title: "Operator Console", desc: "Platform-operator tools for running the service across accounts (operators only).", actions: ["Review platform status", "Open an account"] }
+  "ops": { title: "Operator Console", desc: "Platform-operator tools for running the service across accounts (operators only).", actions: ["Review platform status", "Open an account"] , guideHref: '/admin-guide.html#ops' }
 });
 
 /* Used by another module in the console (one feature per file, explicit contract). */

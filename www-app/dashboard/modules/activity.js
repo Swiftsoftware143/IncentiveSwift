@@ -214,3 +214,9 @@ function loadUsage() {
     renderUsage();
   });
 }
+
+/* ── inline guide for the card this module owns (kanban t_d45a9d46) ─────────────────────
+   The panel's key is the card's own anchor, so /dashboard opens the page-level entry and
+   /dashboard#<card> opens that card's. Content lives here, never in the shell: deleting
+   this module removes its card, its nav and its guide together. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {"dashboard": {"title": "Your dashboard", "desc": "The page's own summary: your numbers (campaigns, entries, participants, points issued, rewards given), how much of your monthly allowance you have used, the newest activity, and the first-steps checklist. Each card below this one carries its own guide, and the numbers here are the server's answer, never a drawing.", "actions": ["Read your numbers and your usage for this month", "Follow the first-steps checklist when the account is new", "Open the card a number belongs to for the detail behind it"], "guideHref": "https://app.incentiveswift.com/guide.html#dashboard"}});

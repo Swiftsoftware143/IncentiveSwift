@@ -843,3 +843,9 @@ function loyRender() {
     }
   }
 }
+
+/* ── inline guide for the card this module owns (kanban t_d45a9d46) ─────────────────────
+   The panel's key is the card's own anchor, so /dashboard opens the page-level entry and
+   /dashboard#<card> opens that card's. Content lives here, never in the shell: deleting
+   this module removes its card, its nav and its guide together. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {"loyalty-summary": {"title": "Loyalty programme", "desc": "The loyalty programme under this workspace: its status, its programmes, the rewards you offer, plan requests, the guardrails, the status ladder and your members with their points. A payout for a payment that is still pending is refused, and the refusal names the payment.", "actions": ["Create a programme and set the points a check-in earns", "Read your members and their points", "Set the status ladder and the guardrails", "Ask for the loyalty plan when this workspace's plan excludes it"], "guideHref": "https://app.incentiveswift.com/guide.html#loyalty-overview"}});

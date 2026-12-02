@@ -594,3 +594,9 @@ function downloadMyCsv(type, btn) {
     })
     .catch(function (e) { say(e.message || 'The export could not be prepared.', '#dc2626'); if (btn) btn.disabled = false; });
 }
+
+/* ── inline guide for the card this module owns (kanban t_d45a9d46) ─────────────────────
+   The panel's key is the card's own anchor, so /dashboard opens the page-level entry and
+   /dashboard#<card> opens that card's. Content lives here, never in the shell: deleting
+   this module removes its card, its nav and its guide together. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {"account": {"title": "Your account", "desc": "Your name, company, username and the password you sign in with, plus your profile picture and the exports. Saving writes the account's row and the panel re-reads it. The picture is uploaded on its own and a new upload replaces the old one.", "actions": ["Save your name, company and username", "Change the password you sign in with", "Upload or remove your profile picture", "Download your records as CSV, or the whole workspace as one JSON file"], "guideHref": "https://app.incentiveswift.com/guide.html#your-data-and-account"}});

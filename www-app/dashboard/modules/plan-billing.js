@@ -652,3 +652,9 @@ function pbUpgrade(slug, price, planId, name, term) {
     });
   }).catch(function (e) { PB.busy = false; pbMsg((e && e.message) || 'Checkout could not start.', 'e'); });
 }
+
+/* ── inline guide for the card this module owns (kanban t_d45a9d46) ─────────────────────
+   The panel's key is the card's own anchor, so /dashboard opens the page-level entry and
+   /dashboard#<card> opens that card's. Content lives here, never in the shell: deleting
+   this module removes its card, its nav and its guide together. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {"plan-billing": {"title": "Plan & billing", "desc": "What your plan includes and what it costs, a billing-term switch (Monthly, or Yearly at the annual price the plan records carry), the plan-request state, and your payment history. A payment page hands you back here, and the card says so at the top when it does — a paid plan is switched on by hand, so the plan does not change by itself.", "actions": ["Read what your plan includes", "Switch between Monthly and Yearly pricing", "Ask to move to another plan", "Read a request's state and your past payments"], "guideHref": "https://app.incentiveswift.com/guide.html#plans-billing"}});

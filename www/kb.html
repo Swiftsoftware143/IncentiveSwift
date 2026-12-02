@@ -143,5 +143,10 @@ function open_(slug){
 // The guide deep-links the two sides (kb.html#admin / kb.html#user), so honour that fragment.
 pick(location.hash === '#admin' ? 'admin' : 'user');
 </script>
+<script>/* Inline guide for this page (kanban t_d45a9d46): the entry lives with the page it
+   describes, and guideHref opens the matching section of the product guide. */
+window.appGuidePages = window.appGuidePages || {};
+Object.assign(window.appGuidePages, {"/kb.html": {"title": "Knowledge base", "desc": "The articles behind the help pages, in two sides: the Admin side walks you through running the software, the User side walks a participant through playing it. A link ending <code>#admin</code> or <code>#user</code> opens that side directly, and an article opens to its full text.", "actions": ["Pick the Admin or the User side", "Open an article to read it in full", "Use kb.html#admin or kb.html#user to land on one side"], "guideHref": "https://app.incentiveswift.com/guide.html#faq"}});</script>
+<script src="/inline-guide-widget.js?v=20261202a"></script>
 </body>
 </html>

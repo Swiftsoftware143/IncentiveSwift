@@ -189,3 +189,9 @@ function dnmWebhook() {
     })
     .catch(function () { /* the list itself is the important half; leave this line empty */ });
 }
+
+/* ── inline guide for the card this module owns (kanban t_d45a9d46) ─────────────────────
+   The panel's key is the card's own anchor, so /dashboard opens the page-level entry and
+   /dashboard#<card> opens that card's. Content lives here, never in the shell: deleting
+   this module removes its card, its nav and its guide together. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {"dnm-card": {"title": "Do not mail", "desc": "The addresses this workspace must not mail: opt-outs, complaints and hard bounces. An address on the list is skipped by every later send. You can add one by hand when someone asks you directly, and export the list as CSV.", "actions": ["Read the do-not-mail list", "Add an address by hand", "Download the list as CSV"], "guideHref": "https://app.incentiveswift.com/guide.html#do-not-mail"}});

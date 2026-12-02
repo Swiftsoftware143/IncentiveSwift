@@ -250,3 +250,9 @@ async function wsDeleteIdx(idx) {
     alert((e && e.message) ? e.message : 'Could not delete workspace');
   } finally { WS.busy = false; }
 }
+
+/* ── inline guide for the card this module owns (kanban t_d45a9d46) ─────────────────────
+   The panel's key is the card's own anchor, so /dashboard opens the page-level entry and
+   /dashboard#<card> opens that card's. Content lives here, never in the shell: deleting
+   this module removes its card, its nav and its guide together. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {"workspaces-card": {"title": "Workspaces", "desc": "The separate businesses under this account, each with its own campaigns, contacts and loyalty ledger. One is the default — the one a new sign-in opens on. The top-bar menu switches between them and adds, renames, deletes or makes one the default; the server refuses to delete the last one, or the one you are signed into.", "actions": ["Switch the workspace you are working in", "Add a workspace and name it", "Rename one, or make one the default", "Delete a workspace you no longer need"], "guideHref": "https://app.incentiveswift.com/guide.html#workspaces-inbox"}});

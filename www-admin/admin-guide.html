@@ -755,8 +755,8 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
   <code>POST /api/v1/auth/logout-all</code>; it answers a fresh token for the pressing device.</p>
 </section>
 
-<section id="campaign-analytics">
-  <h2 class="sec-title"><span class="sec-num">15</span> 📊 Campaign analytics</h2>
+<section id="analytics">
+  <h2 class="sec-title" id="campaign-analytics"><span class="sec-num">15</span> 📊 Campaign analytics</h2>
   <div class="card">
     <h3>What the Analytics panel shows</h3>
     <p>Open <strong>Analytics</strong> in the console to see the account's own totals: active and
@@ -1078,6 +1078,432 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <p>A platform role (<code>admin</code> / <code>super_admin</code>) reads and works the whole
     install's queue. A customer stays scoped to their own workspace's tickets, and another workspace's
     request answers 404 rather than 403, so a refusal never confirms that the row exists.</p>
+  </div>
+</section>
+
+<!-- ── SCREEN REFERENCE (kanban t_d45a9d46) ─────────────────────────────────────────────────────
+     One anchored section per console screen. The anchor is the screen id the console's hash router
+     uses, so the inline guide panel's "Read the full guide →" lands on the screen the operator is
+     looking at. Section ids #plans, #portfolio, #integration, #loyalty, #email-provider and
+     #analytics already exist above and are reused rather than duplicated. -->
+<div class="hero" id="screen-reference">
+  <h2>Screen reference</h2>
+  <p>One entry per screen in the console. Every screen below carries the same id the console uses for
+  it, so a link <code>#screen-id</code> opens the section that describes that screen.</p>
+  <p style="font-size:.9rem;line-height:1.9">
+    <a href="#tags">Tags</a> · <a href="#leads">Leads</a> · <a href="#contacts">Contacts</a> ·
+    <a href="#reviews">Reviews</a> · <a href="#calendar">Calendar</a> · <a href="#call-logs">Call Logs</a> ·
+    <a href="#deals">Deals</a> · <a href="#campaigns">Campaigns</a> · <a href="#email-templates">Email Templates</a> ·
+    <a href="#mail-compliance">Mail Compliance</a> · <a href="#knowledge-base">Knowledge Base</a> ·
+    <a href="#provisioning">Provisioning</a> · <a href="#dashboard">Dashboard</a> · <a href="#analytics">Analytics</a> ·
+    <a href="#portfolio">Portfolio</a> · <a href="#integration">Integration Hub</a> ·
+    <a href="#payment-providers">Payment Providers</a> · <a href="#email-provider">Email Provider</a> ·
+    <a href="#mcp">MCP</a> · <a href="#loyalty">Loyalty</a> · <a href="#growth">Growth</a> · <a href="#ops">Ops</a> ·
+    <a href="#my-plan">My Plan</a> · <a href="#plans">Plans</a> · <a href="#plan-tiers">Plan Tiers</a> ·
+    <a href="#profile">Profile</a> · <a href="#viral">Viral</a> · <a href="#promo-codes">Promo Codes</a> ·
+    <a href="#loyalty-secret-codes">Loyalty Secret Codes</a> · <a href="#prizes">Prizes</a> ·
+    <a href="#wins">Wins</a> · <a href="#entries">Entries</a> · <a href="#offers">Offers</a> ·
+    <a href="#api-keys">API Keys</a> · <a href="#site-config">Site Config</a> · <a href="#settings">Settings</a> ·
+    <a href="#feedback">Feedback</a> · <a href="#support-tickets">Support Tickets</a> ·
+    <a href="#workspaces">Workspaces</a>
+  </p>
+</div>
+
+<section id="tags">
+  <h2 class="sec-title"><span class="sec-num">S1</span> 🏷️ Tags</h2>
+  <div class="card">
+    <p>Coloured labels you attach to contacts, so a group of people can be found and mailed as one. Each tag carries its own colour and shows on the contact it is applied to; the search box filters the list as you type.</p>
+    <ul>
+      <li><strong>New tag</strong> creates one with a name and a colour.</li>
+      <li><strong>Edit</strong> renames or recolours it; <strong>Delete</strong> removes it from every contact that carried it.</li>
+      <li>Contact screens use the same list when you apply a tag, so a tag made here is immediately available there.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="leads">
+  <h2 class="sec-title"><span class="sec-num">S2</span> 📋 Leads</h2>
+  <div class="card">
+    <p>Every person who entered one of your campaigns, newest first: their name, email, phone, the campaign they came from, their score, the tags on them, whether they have reached your CRM, and the date. The campaign menu limits the table to one campaign and the search box filters by name, email or phone.</p>
+    <ul>
+      <li>Read a lead's row to see which campaign produced it and what it scored.</li>
+      <li>Use the campaign filter when one launch's results are all you want to review.</li>
+      <li>Apply tags to leads from the Contacts screen — the tag list is the same one.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="contacts">
+  <h2 class="sec-title"><span class="sec-num">S3</span> 👥 Contacts</h2>
+  <div class="card">
+    <p>The people on this workspace, with the answers they gave. An answer is stored as JSON text, and this screen decodes it before showing it, so you read the answer the person typed rather than its encoding. Failures keep the server's own sentence instead of a bare status code, which is what tells you what to fix.</p>
+    <ul>
+      <li>Search the list and open a contact to read their answers.</li>
+      <li><strong>Apply a tag to contacts</strong> labels a group in one step.</li>
+      <li>When a request fails the panel quotes the server's reason, not just <code>HTTP 4xx</code>.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="reviews">
+  <h2 class="sec-title"><span class="sec-num">S4</span> ⭐ Reviews &amp; Ratings</h2>
+  <div class="card">
+    <p>Customer reviews collected for this account, with the rating summary at the top and a table of rating, reviewer, title, status and date underneath. A review arrives <strong>pending</strong> and is not published until you approve it.</p>
+    <ul>
+      <li><strong>Approve</strong> publishes a pending review; <strong>Reject</strong> keeps it off the page.</li>
+      <li><strong>Delete</strong> removes a review entirely.</li>
+      <li>The three figures above the table are the live counts for this account.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="calendar">
+  <h2 class="sec-title"><span class="sec-num">S5</span> 📅 Calendar</h2>
+  <div class="card">
+    <p>Scheduled events with their type, start time and status, soonest first. Each row moves through its own states as it is handled.</p>
+    <ul>
+      <li><strong>Confirm</strong> a scheduled event once it is agreed.</li>
+      <li><strong>Complete</strong> marks it done; <strong>Cancel</strong> closes it as not happening.</li>
+      <li>The icons in the first column identify the event type at a glance.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="call-logs">
+  <h2 class="sec-title"><span class="sec-num">S6</span> 📞 Call Logs</h2>
+  <div class="card">
+    <p>Every call your team logs, newest first. Each entry records which way the call went (in or out), how it ended and who it was with. Dates are rendered in the reader's own clock; a value the platform cannot parse is shown verbatim rather than as a wrong date.</p>
+    <ul>
+      <li><strong>+ Log a call</strong> opens a form: direction, how it ended, and who it was with.</li>
+      <li>The list is the record of what was said and when, so it is written once and read back in order.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="deals">
+  <h2 class="sec-title"><span class="sec-num">S7</span> 🤝 Deals</h2>
+  <div class="card">
+    <p>Deals you have with the businesses on your loyalty programs: what they offer, what it costs the customer, and how many times it can be redeemed. A deal belongs to one loyalty program, so the program list must hold one before a deal can be saved — the form says so and points at <strong>Loyalty Programs</strong>.</p>
+    <ul>
+      <li><strong>+ New deal</strong> records the business, the program it sits under, the offer and its redemption limit.</li>
+      <li>Read a deal back to see what the customer is promised before you promise it again.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="campaigns">
+  <h2 class="sec-title"><span class="sec-num">S8</span> 🎯 Campaigns</h2>
+  <div class="card">
+    <p>The campaigns customers play: quizzes, spin wheels, scratch cards and the rest. The list is the whole set, and opening one shows everything that belongs to it.</p>
+    <ul>
+      <li><strong>Create a campaign</strong>, then edit it before anyone sees it; a draft stays a draft until you publish it.</li>
+      <li><strong>Pause</strong> a live campaign to stop taking entries, and resume it when you are ready — the public page says which state it is in.</li>
+      <li><strong>Embed</strong> gives you the direct link, the iframe snippet or the widget script for the campaign's own page.</li>
+      <li>The campaign's theme, its delivery legs and its marketing boost are configured from the same screen.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="email-templates">
+  <h2 class="sec-title"><span class="sec-num">S9</span> ✉️ Email Templates</h2>
+  <div class="card">
+    <p>The wording the app sends for each message type. A template saved here replaces the platform default for that type; a type with no row falls back to the app's own plain text, so a customer never receives an empty email. Rows marked <strong>Platform default</strong> are the inherited ones.</p>
+    <ul>
+      <li><strong>Edit</strong> a type's subject and body; placeholders are filled with the real values at send time.</li>
+      <li><strong>Campaign email defaults</strong> is the copy a <em>new</em> campaign starts from, one row per family and trigger. Editing a default changes what future campaigns are seeded with; campaigns that already exist keep their own copy.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="mail-compliance">
+  <h2 class="sec-title"><span class="sec-num">S10</span> 🚫 Mail Compliance</h2>
+  <div class="card">
+    <p>The requests that decide whether this deployment may keep mailing an address — an opt-out, a complaint or a hard bounce. A suppression recorded here is honoured by every subsequent send. An entry this screen cannot release says so, instead of offering a button that would not work.</p>
+    <ul>
+      <li>Read the incoming request and which address and mail class it covers.</li>
+      <li><strong>Release</strong> an entry the screen offers to release; leave a suppression in place when it should stand.</li>
+      <li><strong>Add an address by hand</strong> when someone asks you directly — by phone, in a reply, or in person. Pick the mail class the block applies to.</li>
+      <li>Download the list as CSV, or refresh it after a new request arrives.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="knowledge-base">
+  <h2 class="sec-title"><span class="sec-num">S11</span> 📚 Knowledge Base</h2>
+  <div class="card">
+    <p>The articles behind the help pages. Both sides read the same articles: <strong>Admin guide</strong> walks operators through running the software, <strong>User guide</strong> walks your customers through playing it. Pick a side, then write.</p>
+    <ul>
+      <li><strong>+ New article</strong> adds one to the side you have open.</li>
+      <li><strong>Edit</strong> changes an existing article's title and body.</li>
+      <li>Deleting an article removes it from the guide readers see — check the published page first.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="provisioning">
+  <h2 class="sec-title"><span class="sec-num">S12</span> 🏷️ Provisioning</h2>
+  <div class="card">
+    <p>Free accounts minted here when a FunnelSwift tag names this app. The switch reports its own state plainly: <strong>ON</strong> means a tagged lead gets an account, <strong>OFF</strong> means the account door refuses with 403. The screen renders what the server answers — never a local guess — so the badge cannot show a state the door would not honour.</p>
+    <ul>
+      <li>Turn <strong>Mint a free account from a tag</strong> on or off; the save goes straight to the store and the screen re-reads it.</li>
+      <li>Check which free plan the minted accounts land on.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="dashboard">
+  <h2 class="sec-title"><span class="sec-num">S13</span> 📊 Dashboard (operator)</h2>
+  <div class="card">
+    <p>The operator's own view of the installation: how many workspaces there are, the revenue at list prices for monthly and yearly terms, and the money-readiness card that answers whether a press of <strong>Upgrade</strong> would actually reach a payment provider. The get-set-up list leads to the screen that fixes a gap, so an empty number is never confused with a broken one.</p>
+    <ul>
+      <li>Read the readiness card first: <em>refused</em> means nothing can be charged yet, and the card names the step that fixes it.</li>
+      <li>Follow the get-set-up steps to create the first campaign and connect a provider.</li>
+      <li>A screen that could not load says so, rather than painting a wall of zeros.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="payment-providers">
+  <h2 class="sec-title"><span class="sec-num">S14</span> 💳 Payment Providers</h2>
+  <div class="card">
+    <p>Stripe and PayPal credentials, and the answer to one question: can a buyer actually pay? The status line reads the store, not the form — <em>Buyers can pay</em> when a connected provider is live, <em>Buyers cannot pay yet</em> with the reason when none is. A stored value is never blanked by a screen refresh.</p>
+    <ul>
+      <li>Save a provider's credentials; they are written per provider type for this account.</li>
+      <li>Read the readiness line to see whether an upgrade reaches your connected provider or a hosted payment page on one of your plans.</li>
+      <li>Removing a provider is a deliberate delete, not an empty save.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="mcp">
+  <h2 class="sec-title"><span class="sec-num">S15</span> 🔌 MCP</h2>
+  <div class="card">
+    <p>Connect an AI client to this installation over the Model Context Protocol. The screen prints the endpoint address, the token to use, the tools the server exposes and the config a client needs, each with a Copy button.</p>
+    <ul>
+      <li>Copy the <strong>address</strong> exactly — the whole address with nothing appended; a client that adds a path is refused by the edge before it reaches the server.</li>
+      <li>Copy a ready-made prompt from the list to try a tool without writing one.</li>
+      <li>Treat the token like a password: it acts with this account's access.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="growth">
+  <h2 class="sec-title"><span class="sec-num">S16</span> 🌱 Growth (referral ladder)</h2>
+  <div class="card">
+    <p>What a referral pays, set per campaign. A ladder belongs to one campaign, so pick the campaign first — with none chosen the screen says a referral ladder needs a campaign and points at <strong>Campaigns</strong>. The ladder's own guide text is shown above the fields so you can read what the members are promised.</p>
+    <ul>
+      <li>Set what the referrer earns and what the referred person earns.</li>
+      <li>Choose whether the reward lands on a win, on a redemption, or both.</li>
+      <li>Save and re-read; the numbers shown afterwards are the server's.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="ops">
+  <h2 class="sec-title"><span class="sec-num">S17</span> 🛠️ Ops</h2>
+  <div class="card">
+    <p>Platform-operator tools for running the service across accounts. The screen is <strong>operator-only</strong>: it is gated on the session's own role, and every call it makes carries the operator's own session token — an operator's permission is never borrowed by a request that does not hold it.</p>
+    <ul>
+      <li>Review platform status across accounts.</li>
+      <li>Open an account to work inside it.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="my-plan">
+  <h2 class="sec-title"><span class="sec-num">S18</span> 🧾 My Plan</h2>
+  <div class="card">
+    <p>This workspace's own plan: what it includes, what it costs on the term you are on, and the way up or down. The billing-term switch offers <strong>Monthly</strong>, or <strong>Yearly</strong> at the annual price the plan's own row carries — the yearly figure is the one that can actually be bought, not a month multiplied by twelve.</p>
+    <ul>
+      <li>Read the current plan and its limits before asking for a change.</li>
+      <li><strong>Request the plan</strong> sends the ask to the platform team, who switch it on by hand; the screen says so rather than pretending the change happened.</li>
+      <li>Switch the term to see the yearly price the plan records carry.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="plan-tiers">
+  <h2 class="sec-title"><span class="sec-num">S19</span> 🗂️ Plan Tiers</h2>
+  <div class="card">
+    <p>Add or subtract features per tier. Each tier shows its name, whether it is <strong>Active</strong> or <strong>Off</strong>, its slug, its monthly price, and — when selected — the feature limits that tier actually enforces: campaigns, entries per month and the annual price.</p>
+    <ul>
+      <li>Select a tier to read its limits, then <strong>Edit tier</strong> to change them.</li>
+      <li>Changes hit the live runtime gate immediately, so a limit you lower is enforced on the next request.</li>
+      <li>The top tier gets everything; the screen is the definition, the runtime is the enforcer.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="profile">
+  <h2 class="sec-title"><span class="sec-num">S20</span> 👤 Profile</h2>
+  <div class="card">
+    <p>Your own account: name and company, the password you sign in with, your profile picture, and the devices your account is signed in on. A password change requires your current password to verify first, and it moves the account's session line — so the tab you pressed from is handed a fresh token and stays signed in, while other devices are not.</p>
+    <ul>
+      <li><strong>Update your name and company</strong>, then save.</li>
+      <li><strong>Change your password</strong>; your current one must verify first.</li>
+      <li><strong>Upload or remove a picture</strong> — PNG, JPEG, GIF or WebP up to 2&nbsp;MB, and the type is read from the file's own bytes rather than its name.</li>
+      <li><strong>Sign out every other device</strong> ends an old session without changing your password.</li>
+      <li>Your sign-in address can be changed here; a request to the reserved test address sends no mail, and the screen says that rather than telling you to check an inbox.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="viral">
+  <h2 class="sec-title"><span class="sec-num">S21</span> 📣 Viral</h2>
+  <div class="card">
+    <p>Viral actions — the extra things a participant can do to earn or unlock more, configured per campaign. Each action has a name and its own settings, and the screen shows the server's answer after every save rather than assuming it worked.</p>
+    <ul>
+      <li>Pick the campaign the actions belong to.</li>
+      <li>Add an action, name it, and set its parameters and timing.</li>
+      <li>Read the confirmation or the refusal: the panel quotes which one came back.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="promo-codes">
+  <h2 class="sec-title"><span class="sec-num">S22</span> 🎟️ Promo Codes</h2>
+  <div class="card">
+    <p>Codes a participant can type to receive points. Each code carries its points, an optional maximum number of uses and an optional expiry — blank means unlimited uses, and blank means it never expires.</p>
+    <ul>
+      <li><strong>Create code</strong> with a code, points, max uses and expiry.</li>
+      <li>Leave max uses blank for a code anyone can use once each, for as long as it lives.</li>
+      <li>The list below the form is what the server holds, not a local draft.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="loyalty-secret-codes">
+  <h2 class="sec-title"><span class="sec-num">S23</span> 🤫 Loyalty Secret Codes</h2>
+  <div class="card">
+    <p>Secret codes handed to members — at a counter, in a group, on a receipt — that credit points when entered. Each carries its points, an optional use limit, an optional expiry, and a <strong>description shown to the member</strong> so the person redeeming it knows what it is for.</p>
+    <ul>
+      <li>Create a code with its points, limits and the description the member will read.</li>
+      <li>Use the expiry to close a code when an event ends.</li>
+      <li>The list is the server's, so a code that has been used up shows as such.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="prizes">
+  <h2 class="sec-title"><span class="sec-num">S24</span> 🎁 Prizes</h2>
+  <div class="card">
+    <p>What a spin can win, set per campaign with a prize pool. The <strong>chance</strong> column is the server's own calculation from the weights it stored, so what you read on this screen is what the wheel actually does — not a local guess.</p>
+    <ul>
+      <li>Pick the campaign; with none chosen the screen says which screen creates one.</li>
+      <li>Add a prize, set its weight, and read back the chance the server computed.</li>
+      <li>Remove a prize from the pool when it is no longer offered.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="wins">
+  <h2 class="sec-title"><span class="sec-num">S25</span> 🏆 Wins</h2>
+  <div class="card">
+    <p>Wins and redemptions per campaign. A winner is shown a redemption code the moment they win; this screen is where you find that code, see how many are still outstanding and mark one collected. The count line states wins on the campaign and outstanding wins on the page — two different numbers, deliberately.</p>
+    <ul>
+      <li>Switch between <strong>Outstanding</strong> and <strong>Redeemed</strong>.</li>
+      <li>Find a winner's code and mark it redeemed when they collect.</li>
+      <li>Pick the campaign to scope the list.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="entries">
+  <h2 class="sec-title"><span class="sec-num">S26</span> 📝 Entries</h2>
+  <div class="card">
+    <p>Entries and answers per campaign, question by question. A row appears the moment someone submits the public entry form. When the campaign's own form has questions, the answers are shown against the participant who gave them.</p>
+    <ul>
+      <li>Pick the campaign to read its entries; with none the table says so.</li>
+      <li>Read an entry's answers with the question they answered.</li>
+      <li>A warning banner appears when the screen cannot load — an empty table then means nothing was read, not nothing exists.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="offers">
+  <h2 class="sec-title"><span class="sec-num">S27</span> 🏷️ Offers</h2>
+  <div class="card">
+    <p>Discount offers a business can put in front of customers, each with a name, a percentage and a cap on what the discount can be worth. The list shows every offer with its own edit and remove controls.</p>
+    <ul>
+      <li>Create an offer with its name, discount percentage and cap.</li>
+      <li><strong>Save offer</strong> writes it; <strong>Cancel</strong> abandons the draft without writing.</li>
+      <li>The list is read back from the server, so a saved offer appears on the next paint.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="api-keys">
+  <h2 class="sec-title"><span class="sec-num">S28</span> 🔑 API Keys</h2>
+  <div class="card">
+    <p>Keys that let other tools call IncentiveSwift on this account's behalf. A key is shown with its start, when it was created and when it was last used; the full value is never in the list. <strong>Key activity</strong> underneath records each view, so a key that is being looked at leaves a trace.</p>
+    <ul>
+      <li><strong>Create a key</strong> — a new workspace or a new integration starts here.</li>
+      <li><strong>Reveal</strong> and <strong>Copy</strong> show or copy the value; every reveal is recorded.</li>
+      <li><strong>Regenerate</strong> retires the current key and issues a new one in the same step — anything using the old value stops working.</li>
+      <li><strong>Revoke</strong> removes access immediately. Treat a key like a password.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="site-config">
+  <h2 class="sec-title"><span class="sec-num">S29</span> 🌐 Site Config</h2>
+  <div class="card">
+    <p>Operator settings for how this deployment presents itself: SEO, analytics, the home page and legal content. It renders the stored document and saves the whole form back, so what the site shows is what this screen holds. Operators only.</p>
+    <ul>
+      <li>Edit the SEO, analytics and home-page fields, then <strong>Save Site Configuration</strong>.</li>
+      <li>Read the form back after saving to confirm the stored values.</li>
+      <li>If the configuration cannot be read, the screen says so instead of showing empty fields as if they were saved.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="settings">
+  <h2 class="sec-title"><span class="sec-num">S30</span> ⚙️ Settings</h2>
+  <div class="card">
+    <p>This account's own settings: the mail server its outgoing campaign and loyalty mail goes through — host, port, credentials and from-address — with a <strong>Test</strong> button that sends one message, and the <strong>Email Branding</strong> card that puts your own logo, brand name and colour on the transactional mail this account sends.</p>
+    <ul>
+      <li><strong>Review the saved mail server</strong>, then <strong>Send one test message</strong> to prove it works.</li>
+      <li><strong>Upload a logo</strong> and set a brand name and colour; saving writes the name and colour, the logo is uploaded on its own and a new upload replaces the old one.</li>
+      <li><strong>Send me a preview email</strong> mails a sample of your branded mail to the address you sign in with; <strong>Show the exact email</strong> renders the real body on the page straight from the server, mailing nothing.</li>
+      <li>Removing the mail server is a confirmed action — campaign and loyalty mail then goes out through the platform mail service.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="feedback">
+  <h2 class="sec-title"><span class="sec-num">S31</span> 💬 Feedback</h2>
+  <div class="card">
+    <p>What customers told us: an idea, a bug or a complaint, with the account, the person, the app and the screen it came from. Each item shows whether it is <strong>Open</strong> or <strong>Handled</strong>; the header states how many are still open out of the total.</p>
+    <ul>
+      <li>Read each item's message and the screen it was sent from — that is what makes it reproducible.</li>
+      <li>Mark an item handled once it has been dealt with.</li>
+      <li><strong>No feedback yet</strong> means the list is genuinely empty, not that loading failed — a failure says so.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="support-tickets">
+  <h2 class="sec-title"><span class="sec-num">S32</span> 🎫 Support Tickets</h2>
+  <div class="card">
+    <p>The support queue: subject, account, status, priority, category and last update. The status chips filter the table, and <strong>Plan requests</strong> narrows it to workspaces that asked to move plan — the same request the plan screens produce.</p>
+    <ul>
+      <li>Filter by status to work one kind of ticket at a time.</li>
+      <li><strong>Plan requests</strong> toggles the plan-request view; <strong>Feedback queue →</strong> opens the feedback screen.</li>
+      <li>Read a ticket's account before acting: the request belongs to that workspace, not to you.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="workspaces">
+  <h2 class="sec-title"><span class="sec-num">S33</span> 🗂️ Workspaces</h2>
+  <div class="card">
+    <p>The separate businesses under this account, each with its own campaigns, contacts and loyalty ledger. The table shows each workspace's name, which one is the default, and which one this session is active in.</p>
+    <ul>
+      <li><strong>Add</strong> a workspace and name it.</li>
+      <li><strong>Rename</strong> changes only the label.</li>
+      <li><strong>Make default</strong> decides which workspace a new session opens on.</li>
+      <li><strong>Delete</strong> removes that workspace and everything in it, so the screen asks before it goes. The server refuses to delete the last one, or the one you are signed into.</li>
+    </ul>
   </div>
 </section>
 
