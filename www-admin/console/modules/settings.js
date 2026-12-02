@@ -486,9 +486,58 @@ const SettingsView = () => {
 // ---- EMAIL TEMPLATES (Admin Only) ----
 
 const SiteConfigView = () => {
-  const st = viewState('siteConfig', { data: null, loaded: false, saving: false, status: '' });
+  const st = viewState('siteConfig', { data: null, loaded: false, saving: false, status: '',
+    // The industry registry (kanban t_a08c2926). `industries` is the platform-wide list; the table
+    // that renders it is the screen `PUT|DELETE /api/v1/admin/industries/:id` never had —
+    // before this card the only control was the Operator Console's API exerciser, where the id had
+    // to be typed in by hand.
+    industries: [], indLoaded: false, indStatus: '', renamingId: null, renameVal: '', newInd: '' });
   const load = async () => { try { st.data = await API.get('/admin/site'); } catch(e) { st.data = null; } st.loaded = true; renderApp(); };
   if (!st.loaded) { load(); }
+  // GET /api/v1/admin/industries answers `{industries:[{id,name,slug,description,icon,is_active,
+  // sort_order,...}]}` — INCLUDING inactive rows, which is what makes a deactivated industry findable
+  // (and restorable) at all. A failed read says so instead of painting an empty registry.
+  const loadIndustries = async () => {
+    try { const d = await API.get('/admin/industries'); st.industries = (d && d.industries) || []; }
+    catch (e) { st.indStatus = 'Could not load industries: ' + e.message; }
+    st.indLoaded = true; renderApp();
+  };
+  if (!st.indLoaded) { st.indLoaded = true; loadIndustries(); }
+  const startRename = (ind) => { st.renamingId = ind.id; st.renameVal = ind.name; st.indStatus = ''; renderApp(); };
+  // PUT /api/v1/admin/industries/:id — the SLUG IS SENT EXPLICITLY. The handler rebuilds the slug
+  // from the name whenever `slug` is absent, and industries auto-sync with template categories BY
+  // SLUG: a rename that did not carry the slug would silently re-key the industry and break every
+  // account dashboard assigned to the old one.
+  const saveIndustry = async (ind) => {
+    const name = (st.renameVal || '').trim();
+    if (!name) { st.indStatus = 'Could not rename: a name is required.'; renderApp(); return; }
+    try {
+      const d = await API.put('/admin/industries/' + ind.id, { name, slug: ind.slug });
+      st.indStatus = 'Renamed to ' + ((d && d.industry && d.industry.name) || name) + '.';
+      st.renamingId = null; loadIndustries();
+    } catch (e) { st.indStatus = 'Could not rename: ' + e.message; renderApp(); }
+  };
+  // DELETE is a SOFT delete: the row stays with is_active = false, so the response's 200 is not the
+  // proof — the reloaded list is. The row is painted with its state for exactly that reason.
+  const retireIndustry = async (ind) => {
+    if (!confirm('Deactivate "' + ind.name + '"? It stops being offered to new accounts. Accounts that already hold it keep it.')) return;
+    try { await API.del('/admin/industries/' + ind.id); st.indStatus = 'Deactivated ' + ind.name + '.'; loadIndustries(); }
+    catch (e) { st.indStatus = 'Could not deactivate: ' + e.message; renderApp(); }
+  };
+  // Restore goes through the SAME PUT, with the stored slug so the re-key trap above cannot fire.
+  const restoreIndustry = async (ind) => {
+    try { await API.put('/admin/industries/' + ind.id, { name: ind.name, slug: ind.slug, is_active: true });
+      st.indStatus = 'Restored ' + ind.name + '.'; loadIndustries(); }
+    catch (e) { st.indStatus = 'Could not restore: ' + e.message; renderApp(); }
+  };
+  const createIndustry = async () => {
+    const name = (st.newInd || '').trim();
+    if (!name) { st.indStatus = 'Could not add: a name is required.'; renderApp(); return; }
+    try { const d = await API.post('/admin/industries', { name });
+      st.newInd = ''; st.indStatus = 'Added ' + ((d && d.industry && d.industry.name) || name) + '.';
+      loadIndustries(); }
+    catch (e) { st.indStatus = 'Could not add: ' + e.message; renderApp(); }
+  };
   const set = (k, v) => { st.data[k] = v; renderApp(); };
   const sethp = (k, v) => { if (!st.data.homepage) st.data.homepage = {}; st.data.homepage[k] = v; renderApp(); };
   const save = async () => {
@@ -537,6 +586,42 @@ const SiteConfigView = () => {
     <div class="card"><h3 class="font-semibold mb-3">📋 Structured Data</h3>
       ${field('schema_json','Schema.org JSON',1)}
     </div>
+    <!-- Industries (kanban t_a08c2926) — the registry screen for PUT|DELETE /api/v1/admin/industries/:id.
+         Lives on this screen because the registry is PLATFORM-WIDE (admin_list_industries returns every
+         row, active or not), which is exactly what an operator screen is for. Read the state of a row
+         after every write: DELETE is a soft delete, so a green 200 with the row still listed Active
+         would be a lie the screen told itself. -->
+    <div class="card"><h3 class="font-semibold mb-3">🏭 Industries</h3>
+      <p class="text-xs text-gray-500 mb-2">The industry registry behind every account's dashboards and the template categories it syncs with (matched by slug). Deactivating an industry stops it being offered to new accounts; accounts that already hold it keep it.</p>
+      ${st.indStatus ? html`<div class="text-sm mb-2 ${st.indStatus.startsWith('Could not') ? 'text-red-600' : 'text-green-600'}">${st.indStatus}</div>` : null}
+      ${!st.indLoaded
+        ? html`<div class="text-sm text-gray-400 py-2">Loading industries…</div>`
+        : html`<div class="divide-y">
+            ${st.industries.map(ind => html`<div class="py-2 flex items-center justify-between gap-3" data-industry-id=${ind.id} data-industry-slug=${ind.slug} data-industry-active=${ind.is_active ? '1' : '0'}>
+              <div class="min-w-0">
+                ${st.renamingId === ind.id ? html`<div class="flex items-center gap-2">
+                    <input class="input" aria-label=${'New name for ' + ind.name} value=${st.renameVal} onInput=${e => { st.renameVal = e.target.value; renderApp(); }} />
+                    <button class="text-blue-600 text-sm" onClick=${() => saveIndustry(ind)}>Save</button>
+                    <button class="text-gray-500 text-sm" onClick=${() => { st.renamingId = null; renderApp(); }}>Cancel</button>
+                  </div>`
+                  : html`<div class="text-sm font-medium">${ind.name} <span class="text-xs text-gray-400 font-mono">${ind.slug}</span></div>`}
+                <div class="text-xs ${ind.is_active ? 'text-gray-400' : 'text-amber-600'}">${ind.is_active ? 'Active' : 'Deactivated'} · sort order ${ind.sort_order}</div>
+              </div>
+              <div class="flex gap-3 shrink-0">
+                ${st.renamingId === ind.id ? null : html`<button class="text-blue-600 text-sm" onClick=${() => startRename(ind)}>Rename</button>`}
+                ${ind.is_active
+                  ? html`<button class="text-red-600 text-sm" onClick=${() => retireIndustry(ind)}>Deactivate</button>`
+                  : html`<button class="text-green-600 text-sm" onClick=${() => restoreIndustry(ind)}>Restore</button>`}
+              </div>
+            </div>`)}
+            ${!st.industries.length ? html`<div class="text-sm text-gray-400 py-3">The registry is empty.</div>` : null}
+          </div>`}
+      <div class="flex items-end gap-2 mt-3 pt-3 border-t">
+        <div class="flex-1"><label class="block text-xs font-medium text-gray-600 mb-1">Add an industry</label>
+          <input class="input" placeholder="e.g. Salons" value=${st.newInd} onInput=${e => { st.newInd = e.target.value; renderApp(); }} /></div>
+        <button class="bg-blue-600 text-white px-3 py-2 rounded text-sm" onClick=${createIndustry}>Add</button>
+      </div>
+    </div>
   </div>`;
 };
 
@@ -574,5 +659,5 @@ register({
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   "api-keys": { title: "API Keys", desc: "Keys that let other tools call IncentiveSwift for you. Treat them like passwords.", actions: ["Create a key", "Revoke one you no longer use"] , guideHref: '/admin-guide.html#api-keys' },
   "settings": { title: "Settings", desc: "This account's own settings: the mail server its outgoing mail goes through \u2014 host, port, credentials and from-address, with a Test button that sends one message \u2014 and the Email Branding card that puts your own logo, brand name and colour on the transactional email this account sends. Saving branding writes the name and colour; the logo is uploaded on its own and a new upload replaces the old one. The preview button, Send me a preview email, mails a sample of your own branded mail to the address you sign in with, so you see exactly what a customer receives, and a reserved test address cannot receive it, so no preview is sent and the card tells you why.", actions: ["Review the saved mail server", "Send one test message", "Upload a logo and set a brand name and colour", "Send yourself a preview, or press Show the exact email to render the real message body on the page straight from the server \u2014 nothing is mailed"] , guideHref: '/admin-guide.html#settings' },
-  "site-config": { title: "Site Config", desc: "Operator settings for how this deployment behaves (operators only).", actions: ["Review the settings"] , guideHref: '/admin-guide.html#site-config' }
+  "site-config": { title: "Site Config", desc: "Operator settings for how this deployment behaves (operators only), plus the platform-wide Industry registry: add an industry, rename one, deactivate one that is no longer offered to new accounts, or restore one.", actions: ["Review the settings", "Rename, deactivate or restore an industry"] , guideHref: '/admin-guide.html#site-config' }
 });

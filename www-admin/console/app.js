@@ -21,6 +21,7 @@ const MODULES = [
   './modules/accounts.js',
   './modules/integrations.js',
   './modules/settings.js',
+  './modules/hosting.js',
   './modules/content.js',
   './modules/support.js',
   './modules/impersonation.js',

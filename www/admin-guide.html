@@ -1105,7 +1105,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <a href="#wins">Wins</a> · <a href="#entries">Entries</a> · <a href="#offers">Offers</a> ·
     <a href="#api-keys">API Keys</a> · <a href="#site-config">Site Config</a> · <a href="#settings">Settings</a> ·
     <a href="#feedback">Feedback</a> · <a href="#support-tickets">Support Tickets</a> ·
-    <a href="#workspaces">Workspaces</a>
+    <a href="#workspaces">Workspaces</a> · <a href="#domains">Domains</a> · <a href="#surfaces">Surfaces</a>
   </p>
 </div>
 
@@ -1453,6 +1453,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li>Edit the SEO, analytics and home-page fields, then <strong>Save Site Configuration</strong>.</li>
       <li>Read the form back after saving to confirm the stored values.</li>
       <li>If the configuration cannot be read, the screen says so instead of showing empty fields as if they were saved.</li>
+      <li><strong>Industries</strong> — the platform-wide registry behind every account's dashboards. <strong>Add</strong> creates one, <strong>Rename</strong> changes the display name, <strong>Deactivate</strong> stops it being offered to new accounts (it is a soft delete: the row stays and reads <em>Deactivated</em>) and <strong>Restore</strong> brings it back. A rename keeps the industry's slug, because accounts and template categories are matched to it by slug.</li>
     </ul>
   </div>
 </section>
@@ -1503,6 +1504,33 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li><strong>Rename</strong> changes only the label.</li>
       <li><strong>Make default</strong> decides which workspace a new session opens on.</li>
       <li><strong>Delete</strong> removes that workspace and everything in it, so the screen asks before it goes. The server refuses to delete the last one, or the one you are signed into.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="domains">
+  <h2 class="sec-title"><span class="sec-num">S34</span> 🌐 Domains</h2>
+  <div class="card">
+    <p>Your own hostnames, pointed at this account. An account that owns a domain can serve its campaigns, loyalty pages and embeds on that host instead of ours, which is what keeps the experience in your brand rather than in ours.</p>
+    <ul>
+      <li><strong>Add</strong> takes a host you own — paste the bare host (<code>offers.example.com</code>) or a full address; only the host is kept. The server refuses anything that can never be verified (a host with a path, a query string, or no dot) and says why.</li>
+      <li>Each domain that is not yet verified shows the exact TXT record to create: <code>_swift-verify.&lt;your domain&gt;</code> with the token as its value. Put it in your DNS first.</li>
+      <li><strong>Verify</strong> re-runs the DNS check. It reports one of three outcomes — verified, already verified, or still waiting for the record — and the row then shows <em>Verified</em> with its certificate state.</li>
+      <li><strong>Remove</strong> deletes the host from the account, which stops anything already served on it and frees the host for any account to register. The screen asks first.</li>
+    </ul>
+    <div class="callout info"><strong>Two things worth knowing.</strong> A host can belong to one account at a time: registering a domain another account already holds is refused with a sentence naming that fact. And the list is the account's OWN domains — an operator who needs to work on a customer's domains does it inside a support session.</div>
+  </div>
+</section>
+
+<section id="surfaces">
+  <h2 class="sec-title"><span class="sec-num">S35</span> 📱 Surfaces</h2>
+  <div class="card">
+    <p>The named places your experiences run: a kiosk screen in the lobby, a tablet at the counter, a pop-up widget on your site. One row per place, so a report can say which place a scan, a win or an entry came from.</p>
+    <ul>
+      <li><strong>Create</strong> takes a name you will recognise — the place, not a code. "Front counter tablet" beats "surface-3".</li>
+      <li><strong>Rename</strong> changes only the label, so it is safe to do when a device moves.</li>
+      <li><strong>Remove</strong> deletes the surface; the screen asks first, because anything embedded with it stops being able to identify itself.</li>
+      <li>The rest of a surface's configuration document is read and written through the <strong>MCP tools</strong>, not this screen — this screen is where the name and the list of places are managed.</li>
     </ul>
   </div>
 </section>
