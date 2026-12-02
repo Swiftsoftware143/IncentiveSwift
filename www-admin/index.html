@@ -3366,6 +3366,130 @@ const ledgerTab = html`<div>
   </div>`;
 };
 
+// ---- REFERRALS, STANDINGS, VIP LEVELS & WHITE-LABEL (kanban t_9fb638ee, David 2026-12-02) ----
+// The referral ladder, refused rewards, standings, badge rules, VIP levels and the white-label
+// embeds had no screen. They share one operator page so a campaign is judged in one place. Each
+// card renders the API's own `guide` sentence, so screen and route cannot drift apart.
+const ReferralGrowth = () => {
+  const st = viewState('growth', { campaigns: [], slug: '', ladder: null, ladderDraft: null, fraud: null, board: null, badges: null, vip: null, wl: null, busy: false, msg: '', err: '', badge: { key: '', name: '', description: '', rule_kind: 'points', threshold: 10, color: '#4f46e5' } });
+  if (!st._loaded) { st._loaded = true; loadCampaigns(); }
+  async function loadCampaigns() {
+    try { const d = await API.get('/campaigns'); st.campaigns = Array.isArray(d) ? d : (d.campaigns || []); st.slug = st.campaigns[0] ? st.campaigns[0].slug : ''; renderApp(); if (st.slug) loadAll(); }
+    catch (e) { st.err = 'Could not load your campaigns: ' + ((e && e.message) || e); renderApp(); }
+  }
+  const q = () => encodeURIComponent(st.slug);
+  async function loadAll() {
+    if (!st.slug) return;
+    try {
+      const [ladder, fraud, board, badges, vip, wl] = await Promise.all([
+        API.get('/campaigns/' + q() + '/referral-ladder'),
+        API.get('/campaigns/' + q() + '/referral-fraud'),
+        API.get('/campaigns/' + q() + '/leaderboard'),
+        API.get('/campaigns/' + q() + '/badges'),
+        API.get('/campaigns/' + q() + '/vip-tiers'),
+        API.get('/campaigns/' + q() + '/white-label'),
+      ]);
+      st.ladder = ladder; st.ladderDraft = Object.assign({}, ladder.ladder || {}); st.fraud = fraud; st.board = board; st.badges = badges; st.vip = vip; st.wl = wl; st.err = '';
+    } catch (e) { st.err = 'Could not load this campaign’s growth screen: ' + ((e && e.message) || e); }
+    renderApp();
+  }
+  function pick(slug) { st.slug = slug; st.ladder = null; st.fraud = null; st.board = null; st.badges = null; st.vip = null; st.wl = null; st.msg = ''; renderApp(); loadAll(); }
+  const setL = (k, v) => { st.ladderDraft = Object.assign({}, st.ladderDraft, { [k]: v }); st.msg = ''; renderApp(); };
+  async function saveLadder() {
+    st.busy = true; st.msg = ''; renderApp();
+    try { const r = await API.put('/campaigns/' + q() + '/referral-ladder', st.ladderDraft); st.ladder = r; st.ladderDraft = Object.assign({}, r.ladder || {}); st.msg = 'Saved. A referral now pays ' + r.ladder.referrer_points + ' to the sharer and ' + r.ladder.referee_points + ' to the friend.'; }
+    catch (e) { st.msg = ''; st.err = (e && e.message) || String(e); }
+    st.busy = false; renderApp();
+  }
+  async function clearFlag(id) {
+    try { await API.post('/campaigns/' + q() + '/referral-fraud/' + id + '/clear'); await loadAll(); st.msg = 'Flag cleared. The refused reward stays unpaid.'; renderApp(); }
+    catch (e) { st.err = (e && e.message) || String(e); renderApp(); }
+  }
+  async function createBadge() {
+    try { await API.post('/campaigns/' + q() + '/badges', st.badge); st.badge = { key: '', name: '', description: '', rule_kind: 'points', threshold: 10, color: '#4f46e5' }; await loadAll(); st.msg = 'Badge created. It is awarded by its rule from now on.'; }
+    catch (e) { st.err = (e && e.message) || String(e); }
+    renderApp();
+  }
+  async function deleteBadge(id) {
+    if (!confirm('Delete this badge rule? Members keep the badges already awarded; no new one is given.')) return;
+    try { await API.del('/campaigns/' + q() + '/badges/' + id); await loadAll(); st.msg = 'Badge rule deleted.'; }
+    catch (e) { st.err = (e && e.message) || String(e); }
+    renderApp();
+  }
+  const L = st.ladderDraft || {};
+  const num = (k, label, hint) => html`<label class="block text-sm mb-3"><span class="font-medium">${label}</span><span class="block text-xs text-gray-500 mb-1">${hint}</span><input type="number" class="input w-full" value=${L[k] == null ? 0 : L[k]} onChange=${e => setL(k, parseInt(e.target.value, 10) || 0)} /></label>`;
+  return html`<div>
+    <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
+      <h1 class="text-2xl font-bold">Referrals, standings & badges</h1>
+      <select class="input" value=${st.slug} onChange=${e => pick(e.target.value)}>
+        ${st.campaigns.map(c => html`<option value=${c.slug}>${c.name}</option>`)}
+      </select>
+    </div>
+    ${st.err && html`<div class="card mb-4" data-growth-err style="border-left:4px solid #dc2626">${st.err}</div>`}
+    ${st.msg && html`<div class="card mb-4" data-growth-msg style="border-left:4px solid #16a34a">${st.msg}</div>`}
+    ${!st.slug && html`<div class="card text-sm text-gray-600">No campaign yet. A referral ladder belongs to a campaign — create one on the Campaigns screen first.</div>`}
+    ${st.ladder && st.ladderDraft && html`<div class="card mb-4" data-referral-ladder>
+      <h2 class="text-lg font-semibold">What a referral pays</h2>
+      <p class="text-sm text-gray-600 mb-3" data-referral-ladder-guide>${st.ladder.guide}</p>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6">
+        ${num('referrer_points', 'Points to the sharer', 'Paid when a friend joins through this member’s link.')}
+        ${num('referee_points', 'Points to the friend', 'The other half of the double-sided reward.')}
+        ${num('milestone_count', 'Milestone after N joined friends', 'Every time a member reaches this many joined friends, the bonus below lands. 0 turns the milestone off.')}
+        ${num('milestone_bonus', 'Milestone bonus points', 'Paid on top of the per-friend reward at each milestone.')}
+        ${num('velocity_per_hour', 'Fraud ceiling: joined friends per hour', 'More joined friends than this from one code in an hour is refused and flagged. 0 turns the ceiling off.')}
+      </div>
+      <label class="flex items-center gap-2 text-sm mb-3"><input type="checkbox" checked=${L.block_same_ip !== false} onChange=${e => setL('block_same_ip', e.target.checked)} /> Refuse a reward when the friend joins from the same IP address as the sharer</label>
+      <div class="flex items-center gap-3 flex-wrap">
+        <button class="btn btn-green" data-referral-ladder-save disabled=${st.busy} onClick=${() => saveLadder()}>Save referral ladder</button>
+        <span class="text-xs text-gray-500">Paid so far: ${st.ladder.paid.referrer_points} to sharers, ${st.ladder.paid.referee_points} to friends, ${st.ladder.paid.milestone_points} in milestone bonuses.</span>
+      </div>
+    </div>`}
+    ${st.fraud && html`<div class="card mb-4" data-referral-fraud>
+      <div class="flex items-center justify-between mb-2"><h2 class="text-lg font-semibold">Refused referral rewards</h2><span class="badge badge-blue">${st.fraud.open} open</span></div>
+      <p class="text-sm text-gray-600 mb-3" data-referral-fraud-guide>${st.fraud.guide}</p>
+      <table class="table w-full text-sm"><thead><tr><th>When</th><th>Reason</th><th>Detail</th><th>IP</th><th>Friend</th><th>Status</th><th></th></tr></thead><tbody>
+        ${(st.fraud.flags || []).map(f => html`<tr><td>${fmtDay(f.created_at)}</td><td>${f.reason}</td><td class="text-xs">${f.detail}</td><td class="font-mono text-xs">${f.ip || '—'}</td><td class="text-xs">${f.referee_email || '—'}</td><td>${f.status}</td><td>${f.status === 'open' ? html`<button class="btn btn-sm btn-outline" onClick=${() => clearFlag(f.id)}>Clear</button>` : '—'}</td></tr>`)}
+        ${(st.fraud.flags || []).length === 0 && html`<tr><td colspan="7" class="text-center text-gray-400 py-6">No refused reward on this campaign. Every referral that arrived was paid.</td></tr>`}
+      </tbody></table>
+    </div>`}
+    ${st.board && html`<div class="card mb-4" data-leaderboard>
+      <h2 class="text-lg font-semibold">Standings</h2>
+      <p class="text-sm text-gray-600 mb-3" data-leaderboard-guide>${st.board.guide}</p>
+      <table class="table w-full text-sm"><thead><tr><th>#</th><th>Member</th><th>Points</th><th>Badges</th></tr></thead><tbody>
+        ${(st.board.standings || []).map((r, i) => html`<tr><td>${i + 1}</td><td>${r.name || r.member || 'Member'}</td><td>${r.points || 0}</td><td>${r.badges || 0}</td></tr>`)}
+        ${(st.board.standings || []).length === 0 && html`<tr><td colspan="4" class="text-center text-gray-400 py-6">No standings yet. A member appears here only after points have actually landed in this campaign.</td></tr>`}
+      </tbody></table>
+    </div>`}
+    ${st.vip && html`<div class="card mb-4" data-vip-tiers>
+      <div class="flex items-center justify-between mb-2"><h2 class="text-lg font-semibold">VIP levels</h2><span class="badge ${st.vip.enabled ? 'badge-green' : 'badge-yellow'}">${st.vip.enabled ? 'On' : 'Off'}</span></div>
+      <p class="text-sm text-gray-600 mb-3" data-vip-tiers-guide>${st.vip.guide}</p>
+      ${(st.vip.tiers || []).length === 0 && html`<div class="text-sm text-gray-500">${st.vip.note || 'No level is defined yet. Add levels and their multipliers on the Loyalty Programs screen.'}</div>`}
+      ${(st.vip.tiers || []).length > 0 && html`<table class="table w-full text-sm"><thead><tr><th>Level</th><th>From points</th><th>Multiplier</th><th>Members on it</th></tr></thead><tbody>
+        ${st.vip.tiers.map(t => html`<tr><td><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${t.color};margin-right:6px"></span>${t.name}</td><td>${t.min_points}</td><td class="font-semibold">${t.multiplier}×</td><td>${t.members}</td></tr>`)}
+      </tbody></table>`}
+      <p class="text-xs text-gray-500 mt-2">Editing the levels and multipliers happens on the Loyalty Programs screen; this card shows the ladder the check-in engine is actually using.</p>
+    </div>`}
+    ${st.wl && html`<div class="card" data-white-label>
+      <h2 class="text-lg font-semibold">White-label widget</h2>
+      <p class="text-sm text-gray-600 mb-3" data-white-label-guide>${st.wl.guide}</p>
+      <div class="flex items-center gap-3 mb-3 flex-wrap">
+        ${st.wl.brand.logo_url ? html`<img src=${st.wl.brand.logo_url} alt=${st.wl.brand.name} style="height:28px;width:auto;border-radius:4px" />` : ''}
+        <span class="text-sm font-semibold" style=${'color:' + st.wl.brand.color}>${st.wl.brand.name}</span>
+        <span class="text-xs text-gray-500">${st.wl.brand.configured ? 'Your brand is set on this widget.' : 'No brand configured yet — set a name, logo and colour on the Settings screen.'}</span>
+      </div>
+      <label class="block text-sm mb-3"><span class="font-medium">Standings leaderboard — paste anywhere</span>
+        <textarea class="input w-full font-mono text-xs" rows="3" readonly>${st.wl.snippets.standings}</textarea></label>
+      <label class="block text-sm mb-3"><span class="font-medium">Play page — paste anywhere</span>
+        <textarea class="input w-full font-mono text-xs" rows="3" readonly>${st.wl.snippets.play}</textarea></label>
+      <div class="flex items-center gap-3 flex-wrap">
+        <button class="btn btn-sm btn-outline" onClick=${() => { navigator.clipboard.writeText(st.wl.snippets.standings); st.msg = 'Standings snippet copied.'; renderApp(); }}>Copy standings snippet</button>
+        <button class="btn btn-sm btn-outline" onClick=${() => { navigator.clipboard.writeText(st.wl.snippets.play); st.msg = 'Play snippet copied.'; renderApp(); }}>Copy play snippet</button>
+        <span class="text-xs text-gray-500">Rendered from this campaign's own standings and your workspace's brand — no software name appears in the snippet or the card.</span>
+      </div>
+    </div>`}
+  </div>`;
+};
+
 // ---- SHELL ----
 
 // ---- SHELL ----
@@ -8745,6 +8869,7 @@ const LoyaltySecretCodes = () => {
     { id: 'wins', label: 'Wins & Redemptions', icon: '🏆' },
     { id: 'entries', label: 'Entries & Answers', icon: '📝' },
     { id: 'loyalty', label: 'Loyalty Programs', icon: '⭐' },
+    { id: 'growth', label: 'Referrals & Badges', icon: '🌱' },
     { id: 'integration', label: 'Integration Center', icon: '🔗', adminOnly: false },
     { id: 'payment-providers', label: 'Payment Providers', icon: '💳', adminOnly: true },
     { id: 'email-provider', label: 'Email Provider', icon: '📧', adminOnly: true },
@@ -8770,7 +8895,7 @@ const LoyaltySecretCodes = () => {
     { id: 'mcp', label: 'MCP', icon: '🤖' },
   ].filter(item => !item.adminOnly || isAdmin);
 
-  const views = { workspaces: Workspaces, offers: Offers, dashboard: Dashboard, analytics: AnalyticsView, profile: ProfileView, 'call-logs': CallLogs, deals: Deals, 'knowledge-base': KnowledgeBase, portfolio: Portfolio, 'my-plan': MyPlan, plans: Plans, 'plan-tiers': PlanTiers, campaigns: Campaigns, viral: ViralActions, 'promo-codes': PromoCodes, 'loyalty-secret-codes': LoyaltySecretCodes, prizes: PrizePools, wins: WinsRedemptions, entries: EntriesAnswers, loyalty: LoyaltyPrograms, integration: IntegrationCenter, 'payment-providers': PaymentProviders, 'email-provider': EmailProvider, tags: Tags, leads: LeadsView, contacts: ContactsView, 'api-keys': ApiKeysView, 'site-config': SiteConfigView, settings: SettingsView, 'email-templates': EmailTemplates, 'mail-compliance': MailCompliance, 'support-tickets': SupportTickets, reviews: Reviews, calendar: CalendarEvents, 'ops': OpsConsole, provisioning: ProvisioningView, feedback: Feedback, mcp: Mcp};
+  const views = { workspaces: Workspaces, offers: Offers, dashboard: Dashboard, analytics: AnalyticsView, profile: ProfileView, 'call-logs': CallLogs, deals: Deals, 'knowledge-base': KnowledgeBase, portfolio: Portfolio, 'my-plan': MyPlan, plans: Plans, 'plan-tiers': PlanTiers, campaigns: Campaigns, viral: ViralActions, 'promo-codes': PromoCodes, 'loyalty-secret-codes': LoyaltySecretCodes, prizes: PrizePools, wins: WinsRedemptions, entries: EntriesAnswers, loyalty: LoyaltyPrograms, growth: ReferralGrowth, integration: IntegrationCenter, 'payment-providers': PaymentProviders, 'email-provider': EmailProvider, tags: Tags, leads: LeadsView, contacts: ContactsView, 'api-keys': ApiKeysView, 'site-config': SiteConfigView, settings: SettingsView, 'email-templates': EmailTemplates, 'mail-compliance': MailCompliance, 'support-tickets': SupportTickets, reviews: Reviews, calendar: CalendarEvents, 'ops': OpsConsole, provisioning: ProvisioningView, feedback: Feedback, mcp: Mcp};
   const CurrentView = views[S.view] || Dashboard;
 
   // kanban t_4fcbe895 — the account's own face and TIER, where the FunnelSwift console shows them.
