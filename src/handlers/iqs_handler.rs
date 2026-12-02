@@ -703,8 +703,11 @@ pub async fn get_play_funnel(
 pub async fn submit_funnel(
     State(state): State<AppState>,
     Path(slug): Path<String>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<SubmitBody>,
 ) -> Result<Json<Value>, AppError> {
+    // 0. Anti-fraud: per-IP window + disposable-address refusal (src/anti_fraud.rs).
+    crate::anti_fraud::guard_capture("iqs_submit", &headers, body.contact.email.as_deref())?;
     // 1. Fetch the funnel
     let funnel = sqlx::query_as::<_, IqsFunnel>(
         r#"SELECT * FROM iqs_funnels WHERE slug = $1 AND status = 'active'"#,

@@ -7,6 +7,7 @@ use crate::security::auth::AuthenticatedUser;
 use crate::state::AppState;
 use axum::{
     extract::{Path, State},
+    http::HeaderMap,
     Json,
 };
 use serde::{Deserialize, Serialize};
@@ -175,8 +176,13 @@ pub struct QuizResult {
 pub async fn submit_quiz(
     State(state): State<AppState>,
     Path(raw_id): Path<String>,
+    headers: HeaderMap,
     Json(input): Json<QuizSubmitInput>,
 ) -> Result<Json<Value>, AppError> {
+    // The visitor's own IP, captured at the door so the referral abuse rules can judge it
+    // (kanban t_9fb638ee). `None` when the edge sent no forwarded header — the rules then simply
+    // have no IP to compare and never guess one.
+    let (_ua, visitor_ip) = crate::handlers::mechanic_common::extract_source(&headers);
     // Same play-time contract as the questions read above: a malformed id is "not found", never a
     // 400 parser sentence shown to the player who just answered the questions.
     let campaign_id = Uuid::parse_str(raw_id.trim())
@@ -628,7 +634,8 @@ pub async fn submit_quiz(
             Some(ref_code),
             &contact_id,
             "quiz",
-            &campaign.config,
+            visitor_ip.as_deref(),
+            input.contact.email.as_deref(),
         )
         .await
         {

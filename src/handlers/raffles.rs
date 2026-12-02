@@ -8,6 +8,7 @@ use crate::security::auth::AuthenticatedUser;
 use crate::state::AppState;
 use axum::{
     extract::{Path, State},
+    http::HeaderMap,
     Json,
 };
 use serde::Deserialize;
@@ -31,8 +32,11 @@ pub struct EnterRaffleBody {
 pub async fn enter_raffle(
     State(state): State<AppState>,
     Path(slug): Path<String>,
+    headers: HeaderMap,
     Json(body): Json<EnterRaffleBody>,
 ) -> Result<Json<Value>, AppError> {
+    // The visitor's own IP at the door, for the referral abuse rules (kanban t_9fb638ee).
+    let (_ua, visitor_ip) = crate::handlers::mechanic_common::extract_source(&headers);
     // Validate consent
     if !body.consent_gathered {
         return Err(AppError::BadRequest(
@@ -115,7 +119,8 @@ pub async fn enter_raffle(
             Some(ref_code),
             &contact_id,
             "raffle",
-            &campaign.config,
+            visitor_ip.as_deref(),
+            body.contact.email.as_deref(),
         )
         .await
         {

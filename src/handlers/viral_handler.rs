@@ -159,60 +159,43 @@ pub(crate) async fn handle_referral_credit(
     ref_code: Option<&str>,
     earning_contact_id: &Uuid,
     action_type: &str,
-    campaign_config: &Value,
+    signup_ip: Option<&str>,
+    referee_email: Option<&str>,
 ) -> Result<(), AppError> {
     let Some(code) = ref_code.filter(|c| !c.is_empty()) else {
         return Ok(());
     };
     match viral::find_referral_by_code(&state.db, campaign_id, code).await {
         Ok(Some(referral)) => {
-            if referral.referrer_contact_id != Some(*earning_contact_id) {
-                let referral_bonus = campaign_config
-                    .get("referrer_points")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(10) as i32;
-
-                viral::log_referral_credit(
-                    &state.db,
-                    &referral.id,
-                    referral.referrer_contact_id,
-                    campaign_id,
-                    None,
+            // THE LADDER AND THE ABUSE RULES (kanban t_9fb638ee, item 1). Everything that used to
+            // live in this function — the one-sided award, the self-referral `debug!` — is now
+            // `referral_engine::credit`: double-sided points from the owner's programme, a
+            // milestone bonus, and a REFUSAL that writes a `referral_fraud_flags` row instead of
+            // being invisible.
+            match crate::referral_engine::credit(
+                state,
+                crate::referral_engine::Credit {
+                    campaign_id: *campaign_id,
+                    referral_id: referral.id,
+                    referrer_contact_id: referral.referrer_contact_id,
+                    earning_contact_id: *earning_contact_id,
+                    already_converted: referral.converted,
+                    referee_email,
+                    ip: signup_ip,
                     action_type,
-                    referral_bonus,
-                )
-                .await?;
-
-                if let Some(ref_contact_id) = referral.referrer_contact_id {
-                    viral::upsert_campaign_points(
-                        &state.db,
-                        campaign_id,
-                        &ref_contact_id,
-                        referral_bonus,
-                    )
-                    .await?;
-
-                    // Milestone check for referrer
-                    let current_pts =
-                        viral::get_campaign_points(&state.db, campaign_id, &ref_contact_id).await?;
-                    let _ = crate::mechanics::milestone_engine::check_milestones(
-                        state,
-                        campaign_id,
-                        &ref_contact_id,
-                        current_pts,
-                    )
-                    .await;
-                }
-
-                if !referral.converted {
-                    viral::mark_referral_converted(&state.db, &referral.id, earning_contact_id)
-                        .await?;
-                }
-            } else {
-                tracing::debug!(
-                    "referral code {code:?} on campaign {campaign_id} names the earning contact \
-                     itself — self-referral ignored"
-                );
+                },
+            )
+            .await
+            {
+                Ok(outcome) if outcome.status == "refused" => tracing::warn!(
+                    "referral code {code:?} on campaign {campaign_id} refused ({}); no points paid",
+                    outcome.fraud_reason.as_deref().unwrap_or("fraud rule")
+                ),
+                Ok(_) => {}
+                Err(e) => tracing::warn!(
+                    "referral credit for code {code:?} on campaign {campaign_id} failed: {e} — the \
+                     {action_type} credit did not happen"
+                ),
             }
         }
         // Not silent any more: a code that reaches the server but matches no campaign_referrals row
@@ -355,7 +338,8 @@ pub async fn earn_click_through(
                 query.r#ref.as_deref(),
                 &cid,
                 "earn",
-                &campaign.config,
+                ip.as_deref(),
+                query.email.as_deref(),
             )
             .await?;
 
@@ -703,8 +687,11 @@ pub async fn public_campaign_actions(
 pub async fn verify_earn_action(
     State(state): State<AppState>,
     Path(slug): Path<String>,
+    headers: HeaderMap,
     Json(body): Json<VerifyEarnBody>,
 ) -> Result<Json<Value>, AppError> {
+    // Anti-fraud: this door awards POINTS, so it is the one a script would hammer.
+    crate::anti_fraud::guard_capture("earn_verify", &headers, body.email.as_deref())?;
     let campaign = campaigns::get_campaign_by_slug(&state.db, &slug).await?;
     let channel_id = Uuid::parse_str(&body.channel_id)
         .map_err(|_| AppError::BadRequest("Invalid channel ID".to_string()))?;

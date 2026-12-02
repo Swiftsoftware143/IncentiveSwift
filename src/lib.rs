@@ -49,6 +49,7 @@ pub mod account_mint;
 // `handlers` (a lib module) and now MINTS a credential with `billing::webhooks::generate_temp_password`
 // — one generator, not a second copy of the charset. It was previously declared only in `main.rs`, so
 // the lib could not see it and `cargo check` said "cannot find `billing` in `crate`".
+pub mod anti_fraud;
 pub mod billing;
 pub mod body_deadline;
 pub mod campaign_clock;

@@ -194,6 +194,9 @@ pub async fn spin(
     headers: HeaderMap,
     Json(body): Json<SpinRequestBody>,
 ) -> Result<Json<Value>, AppError> {
+    // The visitor's own IP at the door, for the referral abuse rules (kanban t_9fb638ee).
+    let (_ua, visitor_ip) = crate::handlers::mechanic_common::extract_source(&headers);
+
     // Resolve campaign by slug
     let campaign = campaigns::get_campaign_by_slug(&state.db, &slug).await?;
 
@@ -253,7 +256,8 @@ pub async fn spin(
             Some(ref_code),
             &contact_id,
             "spin",
-            &campaign.config,
+            visitor_ip.as_deref(),
+            body.email.as_deref(),
         )
         .await
         {

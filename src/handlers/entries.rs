@@ -535,7 +535,9 @@ pub async fn create_entry(
             Some(ref_code),
             &contact_id,
             "entry",
-            &campaign.config,
+            // The friend's own IP + address: the fraud rules judge THESE, not the referrer's.
+            ip_address.as_deref(),
+            body.email.as_deref(),
         )
         .await
         {
