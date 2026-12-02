@@ -19,6 +19,7 @@ const MODULES = [
   './modules/referral-ladder.js',
   './modules/referral-fraud.js',
   './modules/badges.js',
+  './modules/vip-tiers.js',
   './modules/plans.js',
   './modules/workspaces.js',
   './modules/accounts.js',

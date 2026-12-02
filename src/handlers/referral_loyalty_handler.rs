@@ -603,11 +603,15 @@ pub async fn get_vip_tiers(
     let camp = referral_engine::load_campaign(&state.db, campaign.id).await?;
     let guide = "A VIP level multiplies every point a member earns: a member standing on a row \
                  gets its multiplier applied to each check-in, and the streak bonus is paid on top. \
-                 Edit the levels and their multipliers on the Loyalty Programs screen.";
+                 Each member below shows the level the engine last wrote to their record beside the \
+                 level their own point balance resolves to — same rule, so the two must agree. \
+                 Edit the levels, their perks and multipliers on the Loyalty Programs screen.";
     let Some(program_id) = camp.loyalty_program_id else {
         return Ok(Json(json!({
             "enabled": false,
             "tiers": [],
+            "members": [],
+            "member_count": 0,
             "guide": guide,
             "note": "This campaign has no loyalty programme linked, so no member stands on a level.",
         })));
@@ -624,6 +628,7 @@ pub async fn get_vip_tiers(
 
     let rows = sqlx::query(
         "SELECT t.id::text AS id, t.name, t.min_points, t.color, t.multiplier::float8 AS multiplier, \
+                COALESCE(t.perks, '[]'::jsonb) AS perks, \
                 (SELECT COUNT(*) FROM loyalty_members lm \
                   WHERE lm.program_id = t.loyalty_program_id AND lm.tier_id = t.id) AS members \
            FROM loyalty_tiers t WHERE t.loyalty_program_id = $1 ORDER BY t.min_points, t.name",
@@ -642,6 +647,59 @@ pub async fn get_vip_tiers(
                 "color": r.get::<String, _>("color"),
                 "multiplier": r.get::<f64, _>("multiplier"),
                 "members": r.get::<i64, _>("members"),
+                // The rung's own list of what it unlocks — the column the tier editor writes.
+                // Until now this route never carried it, so the console could only show a
+                // multiplier and had to describe the perks as a promise.
+                "perks": r.get::<Value, _>("perks"),
+            })
+        })
+        .collect();
+
+    // EACH MEMBER'S OWN RUNG, BOTH SIDES (kanban t_c84882c4). `stored` is what the check-in engine
+    // last WROTE to `loyalty_members.tier_id` (mechanics::loyalty_checkin::sync_member_tier); the
+    // `engine` side is the same rule `resolve_tier` applies — highest rung whose `min_points <=
+    // points_balance` — evaluated here against the member's real balance. Showing both, and whether
+    // they agree, is what lets an owner see the view and the engine's own arithmetic as one number
+    // instead of two claims. Read-only: nothing on this route ever writes a member's rung.
+    let member_rows = sqlx::query(
+        "SELECT lm.id::text AS id, \
+                COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', c.first_name, c.last_name)), ''), c.email, 'Member') AS member, \
+                c.email AS email, lm.points_balance, lm.lifetime_points, \
+                st.name AS stored_tier, st.multiplier::float8 AS stored_multiplier, \
+                eng.name AS engine_tier, eng.multiplier::float8 AS engine_multiplier \
+           FROM loyalty_members lm \
+           JOIN contacts c ON c.id = lm.contact_id \
+           LEFT JOIN loyalty_tiers st ON st.id = lm.tier_id \
+           LEFT JOIN LATERAL ( \
+                SELECT t2.name, t2.multiplier FROM loyalty_tiers t2 \
+                 WHERE t2.loyalty_program_id = lm.program_id AND t2.min_points <= lm.points_balance \
+                 ORDER BY t2.min_points DESC LIMIT 1) eng ON true \
+          WHERE lm.program_id = $1 \
+          ORDER BY lm.points_balance DESC, member \
+          LIMIT 200",
+    )
+    .bind(program_id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let members: Vec<Value> = member_rows
+        .iter()
+        .map(|r| {
+            let stored: Option<String> = r.get("stored_tier");
+            // `tiers_enabled = false` means the engine applies no rung at all (resolve_award skips
+            // resolve_tier), so the engine's answer is "none" rather than the balance's rung.
+            let engine: Option<String> = if enabled { r.get("engine_tier") } else { None };
+            json!({
+                "id": r.get::<String, _>("id"),
+                "member": r.get::<String, _>("member"),
+                "email": r.try_get::<Option<String>, _>("email").unwrap_or(None),
+                "points_balance": r.get::<i32, _>("points_balance"),
+                "lifetime_points": r.get::<i32, _>("lifetime_points"),
+                "stored_tier": stored,
+                "stored_multiplier": r.try_get::<Option<f64>, _>("stored_multiplier").unwrap_or(None),
+                "engine_tier": engine,
+                "engine_multiplier": if enabled { r.try_get::<Option<f64>, _>("engine_multiplier").unwrap_or(None) } else { None },
+                "matches_engine": enabled && stored == engine,
             })
         })
         .collect();
@@ -650,7 +708,10 @@ pub async fn get_vip_tiers(
         "enabled": enabled,
         "program_id": program_id,
         "tiers": tiers,
+        "members": members,
+        "member_count": members.len(),
         "guide": guide,
+        "note": if enabled { Value::Null } else { json!("VIP levels are switched off on this programme, so the engine applies no multiplier — members show as standing on no level.") },
     })))
 }
 

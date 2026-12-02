@@ -1217,32 +1217,34 @@ const ledgerTab = html`<div>
 // The REFERRAL FRAUD rows left this screen (kanban t_585dced4): they are their own module with their
 // own fetch path (`./referral-fraud.js`), so a dead fraud route cannot empty the standings/badges/
 // VIP cards with it — and this screen no longer calls the fraud routes at all.
+// The VIP LADDER left too (kanban t_c84882c4, `./vip-tiers.js`): its read is no longer in the
+// Promise.all below, so a dead vip-tiers route cannot blank standings or the white-label card.
 
 const ReferralGrowth = () => {
-  const st = viewState('growth', { campaigns: [], slug: '', board: null, vip: null, wl: null, busy: false, msg: '', err: '' });
+  const st = viewState('growth', { campaigns: [], slug: '', board: null, wl: null, busy: false, msg: '', err: '' });
   if (!st._loaded) { st._loaded = true; loadCampaigns(); }
   async function loadCampaigns() {
     try { const d = await API.get('/campaigns'); st.campaigns = Array.isArray(d) ? d : (d.campaigns || []); st.slug = st.campaigns[0] ? st.campaigns[0].slug : ''; renderApp(); if (st.slug) loadAll(); }
     catch (e) { st.err = 'Could not load your campaigns: ' + ((e && e.message) || e); renderApp(); }
   }
   const q = () => encodeURIComponent(st.slug);
-  // The referral LADDER, the FRAUD rows and the BADGE rules used to be read here too, inside this
-  // one Promise.all — so a failing white-label or standings read emptied them with it. Each is now
-  // its own module with its own fetch path (`./referral-ladder.js` t_8339f328,
-  // `./referral-fraud.js` t_585dced4, `./badges.js` t_93a03b63): one screen per backend concern.
+  // The referral LADDER, the FRAUD rows, the BADGE rules and the VIP LADDER used to be read here
+  // too, inside this one Promise.all — so a failing white-label or standings read emptied them with
+  // it. Each is now its own module with its own fetch path (`./referral-ladder.js` t_8339f328,
+  // `./referral-fraud.js` t_585dced4, `./badges.js` t_93a03b63, `./vip-tiers.js` t_c84882c4):
+  // one screen per backend concern.
   async function loadAll() {
     if (!st.slug) return;
     try {
-      const [board, vip, wl] = await Promise.all([
+      const [board, wl] = await Promise.all([
         API.get('/campaigns/' + q() + '/leaderboard'),
-        API.get('/campaigns/' + q() + '/vip-tiers'),
         API.get('/campaigns/' + q() + '/white-label'),
       ]);
-      st.board = board; st.vip = vip; st.wl = wl; st.err = '';
+      st.board = board; st.wl = wl; st.err = '';
     } catch (e) { st.err = 'Could not load this campaign’s growth screen: ' + ((e && e.message) || e); }
     renderApp();
   }
-  function pick(slug) { st.slug = slug; st.board = null; st.vip = null; st.wl = null; st.msg = ''; renderApp(); loadAll(); }
+  function pick(slug) { st.slug = slug; st.board = null; st.wl = null; st.msg = ''; renderApp(); loadAll(); }
   return html`<div>
     <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
       <h1 class="text-2xl font-bold">Referrals & standings</h1>
@@ -1256,13 +1258,14 @@ const ReferralGrowth = () => {
     <div class="card mb-4" data-growth-ladder-pointer>
       <div class="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <div class="font-semibold">What a referral pays lives on its own screen — and so do badges</div>
-          <div class="text-sm text-gray-600">The ladder (points to the sharer and the friend, the milestone bonus and the abuse ceiling) is edited on <strong>Referral ladder</strong>, so a failure on this screen cannot take it down with it. The rewards those abuse rules refuse are reviewed on <strong>Referral fraud</strong>, and the badge rules with the members the engine awarded them to are on <strong>Badges</strong> — each its own module, each with its own fetch path.</div>
+          <div class="font-semibold">What a referral pays lives on its own screen — and so do badges and VIP levels</div>
+          <div class="text-sm text-gray-600">The ladder (points to the sharer and the friend, the milestone bonus and the abuse ceiling) is edited on <strong>Referral ladder</strong>, so a failure on this screen cannot take it down with it. The rewards those abuse rules refuse are reviewed on <strong>Referral fraud</strong>, the badge rules with the members the engine awarded them to are on <strong>Badges</strong>, and the ladder every member's points multiply through is on <strong>VIP levels</strong> — each its own module, each with its own fetch path.</div>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
           <button class="btn btn-sm btn-outline" data-growth-open-ladder onClick=${() => go('referral-ladder')}>Open Referral ladder</button>
           <button class="btn btn-sm btn-outline" data-growth-open-fraud onClick=${() => go('referral-fraud')}>Open Referral fraud</button>
           <button class="btn btn-sm btn-outline" data-growth-open-badges onClick=${() => go('badges')}>Open Badges</button>
+          <button class="btn btn-sm btn-outline" data-growth-open-vip onClick=${() => go('vip-tiers')}>Open VIP levels</button>
         </div>
       </div>
     </div>
@@ -1273,15 +1276,6 @@ const ReferralGrowth = () => {
         ${(st.board.standings || []).map((r, i) => html`<tr><td>${i + 1}</td><td>${r.name || r.member || 'Member'}</td><td>${r.points || 0}</td><td>${r.badges || 0}</td></tr>`)}
         ${(st.board.standings || []).length === 0 && html`<tr><td colspan="4" class="text-center text-gray-400 py-6">No standings yet. A member appears here only after points have actually landed in this campaign.</td></tr>`}
       </tbody></table>
-    </div>`}
-    ${st.vip && html`<div class="card mb-4" data-vip-tiers>
-      <div class="flex items-center justify-between mb-2"><h2 class="text-lg font-semibold">VIP levels</h2><span class="badge ${st.vip.enabled ? 'badge-green' : 'badge-yellow'}">${st.vip.enabled ? 'On' : 'Off'}</span></div>
-      <p class="text-sm text-gray-600 mb-3" data-vip-tiers-guide>${st.vip.guide}</p>
-      ${(st.vip.tiers || []).length === 0 && html`<div class="text-sm text-gray-500">${st.vip.note || 'No level is defined yet. Add levels and their multipliers on the Loyalty Programs screen.'}</div>`}
-      ${(st.vip.tiers || []).length > 0 && html`<table class="table w-full text-sm"><thead><tr><th>Level</th><th>From points</th><th>Multiplier</th><th>Members on it</th></tr></thead><tbody>
-        ${st.vip.tiers.map(t => html`<tr><td><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${t.color};margin-right:6px"></span>${t.name}</td><td>${t.min_points}</td><td class="font-semibold">${t.multiplier}×</td><td>${t.members}</td></tr>`)}
-      </tbody></table>`}
-      <p class="text-xs text-gray-500 mt-2">Editing the levels and multipliers happens on the Loyalty Programs screen; this card shows the ladder the check-in engine is actually using.</p>
     </div>`}
     ${st.wl && html`<div class="card" data-white-label>
       <h2 class="text-lg font-semibold">White-label widget</h2>

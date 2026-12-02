@@ -1098,7 +1098,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <a href="#provisioning">Provisioning</a> · <a href="#dashboard">Dashboard</a> · <a href="#analytics">Analytics</a> ·
     <a href="#portfolio">Portfolio</a> · <a href="#integration">Integration Hub</a> ·
     <a href="#payment-providers">Payment Providers</a> · <a href="#email-provider">Email Provider</a> ·
-    <a href="#mcp">MCP</a> · <a href="#loyalty">Loyalty</a> · <a href="#growth">Growth</a> · <a href="#referral-fraud">Referral fraud</a> · <a href="#ops">Ops</a> ·
+    <a href="#mcp">MCP</a> · <a href="#loyalty">Loyalty</a> · <a href="#growth">Growth</a> · <a href="#referral-fraud">Referral fraud</a> · <a href="#vip-levels">VIP levels</a> · <a href="#ops">Ops</a> ·
     <a href="#my-plan">My Plan</a> · <a href="#plans">Plans</a> · <a href="#plan-tiers">Plan Tiers</a> ·
     <a href="#profile">Profile</a> · <a href="#viral">Viral</a> · <a href="#promo-codes">Promo Codes</a> ·
     <a href="#loyalty-secret-codes">Loyalty Secret Codes</a> · <a href="#prizes">Prizes</a> ·
@@ -1561,6 +1561,20 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li><strong>Holders</strong> under each rule are the members the engine awarded it to, with the rule snapshot that awarded it in the awards table below — the first name and last initial only, the same shortening the public leaderboard uses.</li>
       <li><strong>Delete</strong> retires the definition: no member is untagged, awards already earned stay on the record, and the rule awards nobody from then on. A badge is history, not a permission.</li>
       <li>The same list and the same create exist over MCP and the API key (<code>GET/POST /api/v1/campaigns/:slug/badges</code>, <code>incentiveswift_list_badges</code>, <code>incentiveswift_create_badge</code>, <code>incentiveswift_delete_badge</code>). There is deliberately no "award this badge to this person" call — that would be the manual tag the rule engine exists to replace.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="vip-levels">
+  <h2 class="sec-title"><span class="sec-num">S38</span> 👑 VIP levels</h2>
+  <div class="card">
+    <p>A VIP level is the rung a member's own point balance earns them. The level is <strong>not a field anyone sets by hand</strong>: after every award the check-in engine resolves the highest rung whose <code>min_points</code> the member has reached and writes it to their record. The row's multiplier is applied to each point the member earns from that rung, and the streak bonus is paid on top.</p>
+    <ul>
+      <li><strong>Pick the campaign first</strong> — each campaign resolves its loyalty programme (its own link, a programme naming the campaign, or the workspace's campaign-less programme), and the levels shown are that programme's ladder.</li>
+      <li>Each level row shows the points it starts at, the multiplier it applies, <strong>what it unlocks</strong> (the rung's own perks list) and how many members currently stand on it.</li>
+      <li><strong>Each member's current level</strong> is shown twice: the level the engine last wrote to their record, and the level their balance resolves to today. Both use the same rule, so they agree — a yellow chip means the engine has not rewritten the record since the balance moved, which it does on the member's next award.</li>
+      <li>This screen is <strong>read-only</strong>: editing the rungs, their perks and multipliers happens on <strong>Loyalty Programs</strong>, because that is the write the check-in engine reads. Nothing here can set a member's level.</li>
+      <li>The same ladder is available over the API key (<code>GET /api/v1/campaigns/:slug/vip-tiers</code>) and over MCP (<code>incentiveswift_get_vip_tiers</code>), including each member's stored and resolved rung.</li>
     </ul>
   </div>
 </section>

@@ -6276,7 +6276,15 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     .fetch_optional(&pool)
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                    let (cid, program) = row.ok_or(ToolError::NotFound)?;
+                    let (cid, _forward_program) = row.ok_or(ToolError::NotFound)?;
+                    // Same three-pointer resolution the console route uses — a programme created by
+                    // the console's "+ Add Program" carries no forward column, so reading only
+                    // `campaigns.loyalty_program_id` answered "no programme linked" for a workspace
+                    // that plainly had one (unit parity with GET /campaigns/:slug/vip-tiers).
+                    let program = crate::referral_engine::load_campaign(&pool, cid)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                        .loyalty_program_id;
                     let Some(program_id) = program else {
                         return Ok(json!({
                             "campaign_id": cid,
@@ -6296,6 +6304,7 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     .unwrap_or(false);
                     let rows = sqlx::query(
                         "SELECT t.name, t.min_points, t.multiplier::float8 AS multiplier, \
+                                COALESCE(t.perks, '[]'::jsonb) AS perks, \
                                 (SELECT COUNT(*) FROM loyalty_members lm WHERE lm.program_id = t.loyalty_program_id AND lm.tier_id = t.id) AS members \
                            FROM loyalty_tiers t WHERE t.loyalty_program_id = $1 ORDER BY t.min_points",
                     )
@@ -6307,13 +6316,45 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                         "name": r.get::<String, _>("name"),
                         "min_points": r.get::<i64, _>("min_points"),
                         "multiplier": r.get::<f64, _>("multiplier"),
+                        "perks": r.get::<Value, _>("perks"),
                         "members": r.get::<i64, _>("members"),
                     })).collect();
+                    // Each member's own rung, both sides — the same pair the console shows.
+                    let member_rows = sqlx::query(
+                        "SELECT lm.id::text AS id, \
+                                COALESCE(NULLIF(BTRIM(CONCAT_WS(' ', c.first_name, c.last_name)), ''), c.email, 'Member') AS member, \
+                                lm.points_balance, st.name AS stored_tier, eng.name AS engine_tier \
+                           FROM loyalty_members lm \
+                           JOIN contacts c ON c.id = lm.contact_id \
+                           LEFT JOIN loyalty_tiers st ON st.id = lm.tier_id \
+                           LEFT JOIN LATERAL ( \
+                                SELECT t2.name FROM loyalty_tiers t2 \
+                                 WHERE t2.loyalty_program_id = lm.program_id AND t2.min_points <= lm.points_balance \
+                                 ORDER BY t2.min_points DESC LIMIT 1) eng ON true \
+                          WHERE lm.program_id = $1 ORDER BY lm.points_balance DESC, member LIMIT 200",
+                    )
+                    .bind(program_id)
+                    .fetch_all(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let members: Vec<Value> = member_rows.iter().map(|r| {
+                        let stored: Option<String> = r.get("stored_tier");
+                        let engine: Option<String> = if enabled { r.get("engine_tier") } else { None };
+                        json!({
+                            "id": r.get::<String, _>("id"),
+                            "member": r.get::<String, _>("member"),
+                            "points": r.get::<i32, _>("points_balance"),
+                            "stored_tier": stored,
+                            "engine_tier": engine,
+                            "matches_engine": enabled && stored == engine,
+                        })
+                    }).collect();
                     Ok(json!({
                         "campaign_id": cid,
                         "enabled": enabled,
                         "tiers": tiers,
-                        "guide": "A VIP level multiplies every point a member earns: the multiplier is applied to each check-in award, and the streak bonus is paid on top."
+                        "members": members,
+                        "guide": "A VIP level multiplies every point a member earns: the multiplier is applied to each check-in award, and the streak bonus is paid on top. Each member's stored level and the level their balance resolves to must agree — same rule."
                     }))
                 })
             },
