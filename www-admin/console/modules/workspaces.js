@@ -4,7 +4,7 @@
  * Deleting this file and its import line in ../app.js removes exactly these screens,
  * their state and the API calls they make — and nothing else.
  */
-import { API, S, html, renderApp, viewState, register } from '../core.js';
+import { API, S, html, renderApp, setViewHash, viewState, register } from '../core.js';
 
 const wsTokenId = () => {
   try {
@@ -182,6 +182,10 @@ register({
   }
 ],
   views: { 'workspaces': Workspaces },
+  // The switcher lives in the shell's sidebar but is THIS module's feature: it reads
+  // GET /workspaces and switches the whole session. Registered as a slot so the shell owns no
+  // workspaces code and deleting this file removes the switcher with the screen.
+  sidebar: WorkspaceSwitcher,
 });
 
 

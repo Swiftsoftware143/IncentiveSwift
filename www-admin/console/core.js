@@ -214,11 +214,12 @@ const LoginView = () => {
 /* ── registry ──────────────────────────────────────────────────────────────────────────────────
    A module calls register({ nav, views, banner }) once at import. `order` preserves the console's
    original nav order exactly while the nav line itself lives in the module that owns the screen. */
-const REG = { nav: [], views: {}, banner: null };
+const REG = { nav: [], views: {}, banner: null, sidebar: null };
 export const register = (m) => {
   (m.nav || []).forEach(n => REG.nav.push(n));
   Object.assign(REG.views, m.views || {});
   if (m.banner) REG.banner = m.banner;
+  if (m.sidebar) REG.sidebar = m.sidebar;
 };
 const registeredNav = () => REG.nav.slice().sort((a, b) => (a.order || 0) - (b.order || 0));
 
@@ -265,7 +266,7 @@ const App = () => {
             : html`<span class="badge" style="color:#94a3b8">\u2014</span>`}</div>
         </div>
       </div>
-      ${WorkspaceSwitcher()}
+      ${REG.sidebar ? REG.sidebar() : null}
       <div class="flex-1 space-y-1">
         ${nav.map(n => html`<button type="button" class="nav-item ${S.view === n.id ? 'active' : ''}" onClick=${() => { S.view = n.id; setViewHash(n.id); renderApp(); }} aria-label=${n.label + (n.id === 'plans' && (S.buyRequestsWaiting || 0) > 0 ? ', ' + plural(S.buyRequestsWaiting, 'customer is', 'customers are') + ' waiting to be activated' : '')}>
           <span>${n.icon}</span><span class="nav-text">${n.label}</span>
