@@ -4,7 +4,7 @@
  * Deleting this file and its import line in ../app.js removes exactly these screens,
  * their state and the API calls they make — and nothing else.
  */
-import { API, S, renderApp, viewState } from '../core.js';
+import { API, S, renderApp, viewState, register } from '../core.js';
 
 /* ── kanban t_4fcbe895 — PROFILE ────────────────────────────────────────────────────────────────
    David: "there is no user profile, so he cannot change his password". The backend already existed

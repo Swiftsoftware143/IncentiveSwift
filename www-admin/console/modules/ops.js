@@ -4,7 +4,7 @@
  * Deleting this file and its import line in ../app.js removes exactly these screens,
  * their state and the API calls they make — and nothing else.
  */
-import { API, html, useEffect, useState } from '../core.js';
+import { API, html, useEffect, useState, register } from '../core.js';
 
 /* ===== SwiftOps Operator Console — generic admin-parity engine (injected) ===== */
 const OPSAPI = API;
@@ -689,3 +689,6 @@ register({
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   ops:            { title: "Operator Console", desc: "Platform-operator tools for running the service across accounts (operators only).", actions: ["Review platform status", "Open an account"] }
 });
+
+/* Used by another module in the console (one feature per file, explicit contract). */
+export { OPSAPI };

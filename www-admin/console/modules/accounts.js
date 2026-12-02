@@ -4,7 +4,7 @@
  * Deleting this file and its import line in ../app.js removes exactly these screens,
  * their state and the API calls they make — and nothing else.
  */
-import { API, html, renderApp, viewState } from '../core.js';
+import { API, html, renderApp, viewState, register } from '../core.js';
 
 const Tags = () => {
   const st = viewState('tags', { list: [], showModal: false, editItem: null, search: '' });
@@ -709,3 +709,6 @@ Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   "call-logs":    { title: "Call Logs", desc: "The history of calls handled on this account.", actions: ["Review recent calls", "Open a call"] },
   deals:          { title: "Deals", desc: "Sales deals tracked as they move from first contact to won.", actions: ["Add a deal", "Move a deal along"] }
 });
+
+/* Used by another module in the console (one feature per file, explicit contract). */
+export { TagModal, Tags };

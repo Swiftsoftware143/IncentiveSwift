@@ -4,7 +4,7 @@
  * Deleting this file and its import line in ../app.js removes exactly these screens,
  * their state and the API calls they make — and nothing else.
  */
-import { API, S, html, renderApp, viewState } from '../core.js';
+import { API, S, html, renderApp, viewState, register } from '../core.js';
 
 const MECHANICS = [
   { id: 'score_reveal', label: 'Score Reveal' },
@@ -1039,3 +1039,6 @@ register({
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   campaigns:      { title: "Campaigns", desc: "Your incentive campaigns \u2014 the games and forms customers play (quizzes, spin wheels, scratch cards and more).", actions: ["Create a campaign", "Open one to edit it", "Pause a live campaign, or publish a draft copy"] }
 });
+
+/* Used by another module in the console (one feature per file, explicit contract). */
+export { Campaigns };

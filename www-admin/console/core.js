@@ -225,6 +225,9 @@ const registeredNav = () => REG.nav.slice().sort((a, b) => (a.order || 0) - (b.o
 
 const App = () => {
   // The registry is filled by the modules ./app.js imports before this first render.
+  // Operator-only nav lines (`adminOnly`) are hidden for a tenant session. `isAdmin` was the
+  // monolith's own local; in the shell it is derived from the ONE role rule above.
+  const isAdmin = isOperatorSession();
   const nav = registeredNav().filter(item => !item.adminOnly || isAdmin);
   const views = REG.views;
   const CurrentView = views[S.view] || views['dashboard'] || (() => null);

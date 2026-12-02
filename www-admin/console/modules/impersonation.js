@@ -4,7 +4,7 @@
  * Deleting this file and its import line in ../app.js removes exactly these screens,
  * their state and the API calls they make — and nothing else.
  */
-import { API, IMPERSONATION_KEYS, S, html, renderApp, useEffect, useState } from '../core.js';
+import { API, IMPERSONATION_KEYS, S, html, renderApp, useEffect, useState, register } from '../core.js';
 import { OPSAPI } from './ops.js';
 import { Plans } from './plans.js';
 
@@ -469,3 +469,6 @@ register({
   views: {  },
   banner: impersonationBanner,
 });
+
+/* Used by another module in the console (one feature per file, explicit contract). */
+export { ImpersonateAccounts, isProbeOwner, startImpersonation };

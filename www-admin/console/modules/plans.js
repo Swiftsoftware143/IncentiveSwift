@@ -4,7 +4,7 @@
  * Deleting this file and its import line in ../app.js removes exactly these screens,
  * their state and the API calls they make — and nothing else.
  */
-import { API, S, html, loadBuyRequests, renderApp, viewState } from '../core.js';
+import { API, S, html, loadBuyRequests, renderApp, viewState, register } from '../core.js';
 import { Campaigns } from './campaigns.js';
 
 const Plans = () => {
@@ -486,3 +486,6 @@ Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   plans:          { title: "Plans", desc: "The plan catalogue customers can be on (operators only).", actions: ["Review a plan", "Edit its limits"] },
   "plan-tiers":   { title: "Plan Tiers", desc: "The definitions behind each plan tier (operators only).", actions: ["Review a tier", "Edit it"] }
 });
+
+/* Used by another module in the console (one feature per file, explicit contract). */
+export { Plans };

@@ -4,7 +4,7 @@
  * Deleting this file and its import line in ../app.js removes exactly these screens,
  * their state and the API calls they make — and nothing else.
  */
-import { API, S, _get, html, isOperatorSession, renderApp, setViewHash, viewState } from '../core.js';
+import { API, S, _get, html, isOperatorSession, renderApp, setViewHash, viewState, register } from '../core.js';
 import { Tags } from './accounts.js';
 import { Campaigns } from './campaigns.js';
 import { ImpersonateAccounts, startImpersonation } from './impersonation.js';

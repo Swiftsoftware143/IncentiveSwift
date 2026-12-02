@@ -4,7 +4,7 @@
  * Deleting this file and its import line in ../app.js removes exactly these screens,
  * their state and the API calls they make — and nothing else.
  */
-import { API, S, html, renderApp, viewState } from '../core.js';
+import { API, S, html, renderApp, viewState, register } from '../core.js';
 import { TagModal } from './accounts.js';
 
 const MCP_ENDPOINT = 'https://hooks.swiftsoftware.net/mcp';
