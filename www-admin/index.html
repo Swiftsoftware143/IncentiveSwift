@@ -2261,17 +2261,46 @@ const LoyaltyPrograms = () => {
 
   // Money in. `method` is the provider seam: manual today, Stripe when connected — the field is the
   // whole integration point, so the panel offers it rather than hard-coding 'manual'.
+  //
+  // HAS THE MONEY ARRIVED? A payment recorded as pending (not settled) or on_hold (the provider is
+  // holding it) counts toward NOTHING and holds the payouts it would fund — David, 2026-12-01: *"HOLD
+  // payouts until a balance clears (safest)."* The default stays 'cleared' because the operator is
+  // normally recording money that is already in hand.
   async function submitTreasuryFunding() {
     const biz = prompt('Which business paid?');
     if (!biz) return;
     const amt = prompt('How much did they pay in? (e.g. 250.00)');
     if (!amt) return;
     const method = prompt('Method — manual, stripe, paypal or bank_transfer', 'manual') || 'manual';
+    const clearing = prompt('Has it cleared? cleared (money in hand), pending (not settled yet) or on_hold (provider is holding it)', 'cleared') || 'cleared';
     try {
-      const r = await API.post('/admin/treasury/funding', { business_name: biz, amount: amt, method });
-      alert('Recorded. Programme balance is now ' + (r.available_after ?? '?'));
+      const r = await API.post('/admin/treasury/funding', { business_name: biz, amount: amt, method, clearing });
+      alert(r.counts_toward_balance
+        ? 'Recorded and cleared. Programme balance is now ' + (r.available_after ?? '?')
+        : 'Recorded as ' + (r.status || clearing) + ' — it counts toward nothing and holds the payouts behind it until it clears. ' + (r.what_clears_it || ''));
       await loadLedger();
     } catch (e) { alert('Could not record that payment: ' + (e.message || e)); }
+  }
+
+  // THE ONE DOOR that turns a payment into money, and its mirror when the provider holds it. Both are
+  // records of a state that already exists at the provider — neither moves money (payment processing is
+  // frozen until David connects a processor).
+  async function clearTreasuryFunding(id) {
+    try {
+      const r = await API.post('/admin/treasury/funding/' + id + '/clear', {});
+      alert('Cleared. ' + (r.amount != null ? '$' + Number(r.amount).toFixed(2) + ' now counts toward the balance' : 'The payment now counts toward the balance') + ' — balance is now ' + (r.available_after ?? '?') + '. Any payout it was holding can be paid.');
+      await loadLedger();
+    } catch (e) { alert('Could not clear that payment: ' + (e.message || e)); }
+  }
+
+  async function holdTreasuryFunding(id) {
+    const reason = prompt('Why is the provider holding these funds? (shown next to the payment)', 'Provider hold');
+    if (reason === null) return;
+    try {
+      const r = await API.post('/admin/treasury/funding/' + id + '/hold', { reason });
+      alert('Put on hold. ' + (r.what_clears_it || '') + ' Payouts this money was backing are held again.');
+      await loadLedger();
+    } catch (e) { alert('Could not put that payment on hold: ' + (e.message || e)); }
   }
 
   async function saveTreasuryRule() {
@@ -2961,6 +2990,13 @@ const ledgerTab = html`<div>
           <div class="text-xs mt-1" style="color:${st.tFloat.payouts_released ? '#067647' : '#b42318'}">
             <strong>Payout rule: hold until cleared.</strong> ${st.tFloat.payout_rule_plain_english || ''}
           </div>
+          <!-- MONEY IN THAT HAS NOT CLEARED (kanban t_8e014de6). This is the OTHER half of "hold until
+               the balance clears": a payment still on its way counts toward nothing and is the reason a
+               payout is held. Shown here beside the balance, with the payment that is outstanding. -->
+          ${(st.tFloat.uncleared_count) ? html`<div class="text-xs mt-1" style="color:#b42318">
+            <strong>${st.tFloat.uncleared_count} payment${st.tFloat.uncleared_count===1?'':'s'} not cleared — $${Number(st.tFloat.uncleared_amount||0).toFixed(2)}.</strong>
+            ${(st.tFloat.uncleared_items||[]).map(i => html`<div>${i.business_name}: $${Number(i.amount||0).toFixed(2)} ${String(i.status||'').replace(/_/g,' ')}${i.reference ? ' (ref ' + i.reference + ')' : ''} — not clearing until it settles</div>`)}
+          </div>` : ''}
           <!-- THE THREE CONDITIONS, each with the numbers that decided it. One flat comparison cannot
                adapt; the guard holds a redemption when ANY of these three fails. -->
           ${(Array.isArray(st.tFloat.rules) && st.tFloat.rules.length) ? html`
@@ -2985,7 +3021,13 @@ const ledgerTab = html`<div>
         <tbody>${st.tHolds.items.map(h => html`<tr>
           <td class="font-medium">${h.business_name||'—'}</td>
           <td>${h.points||0}</td>
-          <td>$${Number(h.amount||0).toFixed(2)}</td>
+          <!-- The amount and its clearing state together: "held" is never shown without the reason that
+               decided it, right next to the money (David, 2026-12-01, kanban t_8e014de6). -->
+          <td>$${Number(h.amount||0).toFixed(2)}${h.status==='pending'
+            ? (h.balance_cleared
+                ? html`<div class="text-xs mt-1" style="color:#067647">Balance cleared</div>`
+                : html`<div class="text-xs mt-1" style="color:#b42318">Balance not cleared — $${Number(h.uncleared_amount||0).toFixed(2)} still pending</div>`)
+            : ''}</td>
           <td>$${Number(h.shortfall||0).toFixed(2)}</td>
           <td><span class="badge ${h.status==='pending'?'badge-yellow':'badge-green'}">${h.status}</span></td>
           <td>${h.status==='pending' ? html`
@@ -2999,15 +3041,22 @@ const ledgerTab = html`<div>
 
   <h3 class="text-lg font-bold mb-3">Money in</h3>
   <div class="card p-0 overflow-hidden mb-6">
-    <table class="table"><thead><tr><th>Business</th><th>Amount</th><th>Method</th><th>Reference</th><th>Status</th></tr></thead>
+    <table class="table"><thead><tr><th>Business</th><th>Amount</th><th>Method</th><th>Reference</th><th>Status</th><th></th></tr></thead>
       <tbody>${((st.tFunding&&st.tFunding.items)||[]).map(f => html`<tr>
         <td class="font-medium">${f.business_name||'—'}</td>
-        <td>$${Number(f.amount||0).toFixed(2)}</td>
+        <!-- Money that has not cleared is marked as holding payouts, right beside the amount. -->
+        <td>$${Number(f.amount||0).toFixed(2)}${f.holding_payouts
+          ? html`<div class="text-xs mt-1" style="color:#b42318">Holding payouts until it clears</div>`
+          : ''}</td>
         <td>${f.method||'—'}</td>
-        <td class="text-xs text-gray-500">${f.reference||'—'}</td>
-        <td><span class="badge badge-green">${f.status||'received'}</span></td>
+        <td class="text-xs text-gray-500">${f.reference||'—'}${f.cleared_at ? html`<div class="text-xs text-gray-400">cleared ${String(f.cleared_at).slice(0,16)}</div>` : ''}</td>
+        <td><span class="badge ${f.status==='received' ? 'badge-green' : (f.status==='refunded' ? 'badge-blue' : 'badge-yellow')}">${f.status||'received'}</span>
+          <div class="text-xs text-gray-500 mt-1">${f.counts_toward_balance ? 'Counts toward the balance' : (f.what_clears_it||'')}</div></td>
+        <td>${f.holding_payouts
+          ? html`<button class="btn btn-sm btn-primary" onClick=${() => clearTreasuryFunding(f.id)}>Mark cleared</button>`
+          : (f.status==='received' ? html`<button class="btn btn-sm" onClick=${() => holdTreasuryFunding(f.id)}>Put on hold</button>` : html`—`)}</td>
       </tr>`)}
-      ${(!st.tFunding||!st.tFunding.items||st.tFunding.items.length===0) ? html`<tr><td colspan="5" class="text-center text-gray-500 py-4">No payments recorded yet — use "Record a payment in".</td></tr>` : ''}
+      ${(!st.tFunding||!st.tFunding.items||st.tFunding.items.length===0) ? html`<tr><td colspan="6" class="text-center text-gray-500 py-4">No payments recorded yet — use "Record a payment in".</td></tr>` : ''}
     </tbody></table>
   </div>
   ${st.treasury ? html`<div class="grid grid-cols-2 md:grid-cols-3 gap-4 mb-6">

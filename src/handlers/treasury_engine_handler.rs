@@ -120,6 +120,162 @@ pub fn payout_rule_sentence(verdict: &float_rule::FloatVerdict) -> String {
     }
 }
 
+/// ── MONEY IN HAS TO CLEAR BEFORE IT CAN FUND A PAYOUT (kanban t_8e014de6) ───────────────────────
+///
+/// David, 2026-12-01: *"HOLD payouts until a balance clears (safest)."* The float rule above says a
+/// payout is held while the float is SHORT. It could not say the other half of the same sentence:
+/// whether the money IN behind the balance has actually arrived. `treasury_funding` could only say
+/// 'received' or 'refunded', and `record_funding` credited the float in the same breath as the INSERT,
+/// so a payment recorded the minute it was promised — an ACH that had not settled, a provider payment
+/// under review — counted toward the balance immediately and could fund a payout the same minute.
+///
+/// The balance now counts exactly ONE of these statuses, and `cleared_at` says when it did:
+///   pending   — recorded as incoming, NOT yet settled. Not money yet.
+///   on_hold   — the provider is holding the funds (dispute, review). Not money yet.
+///   received  — cleared. Counts toward the float and may back a payout.
+///   refunded  — reversed. Never counts.
+///
+/// A payout whose balance still has a pending or held row is REFUSED, and the refusal names the payment
+/// that is outstanding and what clears it (see [`uncleared_sentence`]). The lookup is scoped to the
+/// business the payout is for, so one business's unsettled ACH cannot freeze another's payout.
+pub const FUNDING_RECEIVED: &str = "received";
+pub const FUNDING_PENDING: &str = "pending";
+pub const FUNDING_ON_HOLD: &str = "on_hold";
+pub const FUNDING_REFUNDED: &str = "refunded";
+/// The whole vocabulary, for refusals and the console — one list, so a new state cannot be half-added.
+pub const FUNDING_STATUSES: [&str; 4] = [
+    FUNDING_RECEIVED,
+    FUNDING_PENDING,
+    FUNDING_ON_HOLD,
+    FUNDING_REFUNDED,
+];
+
+/// Is this money still on its way? Both states mean the same thing to a payout: the balance has not
+/// cleared. `received` and `refunded` are settled states and never block.
+pub fn funding_is_uncleared(status: &str) -> bool {
+    matches!(status, FUNDING_PENDING | FUNDING_ON_HOLD)
+}
+
+/// What clears a row — the sentence shown beside it on the console AND carried by the refusal, so the
+/// operator reads the same words wherever the money is mentioned.
+pub fn funding_clears_sentence(status: &str) -> &'static str {
+    match status {
+        FUNDING_PENDING => {
+            "A pending payment counts toward the balance only once it settles: mark it cleared, and the payout it is holding is released."
+        }
+        FUNDING_ON_HOLD => {
+            "A payment on hold with the provider cannot back a payout. Once the provider releases it, mark it cleared and the payout is released."
+        }
+        FUNDING_REFUNDED => "This payment was refunded and never counts toward the balance.",
+        _ => "This payment has cleared and counts toward the balance.",
+    }
+}
+
+/// One payment that has not cleared yet — the row a refusal NAMES, so "the balance has not cleared" is
+/// never a sentence without a payment behind it.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct UnclearedItem {
+    pub id: Uuid,
+    pub business_id: Option<Uuid>,
+    pub business_name: String,
+    pub amount: Decimal,
+    pub method: String,
+    pub reference: Option<String>,
+    pub status: String,
+    pub received_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// Every payment that has not cleared, newest first. Read once per request and matched in memory per
+/// payout, so judging 200 holds does not become 200 queries. Capped: a refusal only has to name a
+/// payment, and an operator with 500 unsettled payments has a different problem than this screen.
+pub(crate) async fn uncleared_funds(s: &AppState) -> Result<Vec<UnclearedItem>, AppError> {
+    let rows = sqlx::query_as::<_, UnclearedItem>(
+        r#"SELECT id, business_id, business_name, amount, method, reference, status, received_at
+             FROM treasury_funding
+            WHERE status IN ('pending','on_hold')
+            ORDER BY received_at ASC
+            LIMIT 500"#,
+    )
+    .fetch_all(&s.db)
+    .await?;
+    Ok(rows)
+}
+
+/// The uncleared money BEHIND one payout.
+///
+/// Scoped to the business the payout is for: a row is the same business when the ids match, or when the
+/// names match case-insensitively (most holds in this app carry a name and no id, and refusing to match
+/// them would mean the rule never fires). A payout with no business at all cannot be attributed, so it
+/// is judged against every unsettled payment — the safe direction: hold, never pay.
+pub(crate) fn uncleared_for(
+    all: &[UnclearedItem],
+    business_id: Option<Uuid>,
+    business_name: Option<&str>,
+) -> Vec<UnclearedItem> {
+    let unattributed = business_id.is_none() && business_name.map_or(true, |n| n.trim().is_empty());
+    if unattributed {
+        return all.to_vec();
+    }
+    all.iter()
+        .filter(|item| {
+            let id_match = match (business_id, item.business_id) {
+                (Some(a), Some(b)) => a == b,
+                _ => false,
+            };
+            let name_match = match (business_name, item.business_name.as_str()) {
+                (Some(a), b) => !a.trim().is_empty() && a.trim().eq_ignore_ascii_case(b.trim()),
+                _ => false,
+            };
+            id_match || name_match
+        })
+        .cloned()
+        .collect()
+}
+
+/// The sentence a held payout carries when the BALANCE (not the float) is what has not cleared. It names
+/// every outstanding payment, its amount and its provider reference, and says what releases the payout —
+/// what the card requires: hold, say why, and say what clears it.
+pub fn uncleared_sentence(items: &[UnclearedItem]) -> String {
+    if items.is_empty() {
+        return "The balance behind this payout has cleared.".to_string();
+    }
+    let total: Decimal = items.iter().map(|i| i.amount).sum();
+    let named: Vec<String> = items
+        .iter()
+        .map(|i| {
+            let reference = i
+                .reference
+                .as_deref()
+                .filter(|r| !r.trim().is_empty())
+                .map(|r| format!(", reference {r}"))
+                .unwrap_or_default();
+            format!(
+                "{} from {} by {} ({}{}) is {}",
+                float_rule::money(i.amount),
+                i.business_name,
+                i.method,
+                i.status.replace('_', " "),
+                reference,
+                if i.status == FUNDING_ON_HOLD {
+                    "on hold with the provider"
+                } else {
+                    "still pending and has not cleared"
+                }
+            )
+        })
+        .collect();
+    format!(
+        "Payout held until the balance clears — {} of money behind this balance has not cleared: {}. {}",
+        float_rule::money(total),
+        named.join("; "),
+        if items.iter().any(|i| i.status == FUNDING_ON_HOLD) {
+            funding_clears_sentence(FUNDING_ON_HOLD)
+        } else {
+            funding_clears_sentence(FUNDING_PENDING)
+        }
+    )
+}
+
 /// The ONE plain-English sentence for the rule in force — read by the businesses' rules page AND the
 /// operator console, generated from the rule the app APPLIES so the published copy cannot disagree
 /// with the enforcement.
@@ -326,6 +482,12 @@ pub async fn get_state(State(s): State<AppState>) -> Result<Json<Value>, AppErro
     .fetch_one(&s.db)
     .await?;
 
+    // MONEY THAT HAS NOT CLEARED (kanban t_8e014de6). A payment recorded as pending or on hold counts
+    // toward nothing above, and it is the reason a payout is held — so it is part of the position too.
+    let uncleared = uncleared_funds(&s).await?;
+    let uncleared_amount: Decimal = uncleared.iter().map(|i| i.amount).sum();
+    let balance_cleared = uncleared.is_empty();
+
     // The rule the app APPLIES, never a stored value the enforcement does not perform. The breach arm
     // holds under every setting, so a column written outside this API cannot make the console claim a
     // behaviour the code does not have.
@@ -355,8 +517,19 @@ pub async fn get_state(State(s): State<AppState>) -> Result<Json<Value>, AppErro
         // same sentence the holds list and the refusal carry, so no surface can promise a payout the
         // gate would hold.
         "payout_rule": PAYOUT_RULE,
-        "payouts_released": verdict.safe,
-        "payout_rule_plain_english": payout_rule_sentence(&verdict),
+        // A payout needs BOTH halves: the money behind it cleared, AND the float clearing with the
+        // payment leaving it. `payouts_released` is false while either half says no.
+        "payouts_released": verdict.safe && balance_cleared,
+        "payout_rule_plain_english": if balance_cleared {
+            payout_rule_sentence(&verdict)
+        } else {
+            uncleared_sentence(&uncleared)
+        },
+        // The clearing half, stated separately from the float so the operator can tell which rule held it.
+        "balance_cleared": balance_cleared,
+        "uncleared_amount": uncleared_amount,
+        "uncleared_count": uncleared.len(),
+        "uncleared_items": uncleared,
         "on_float_breach": behaviour,
         // What the row stores. Equals `on_float_breach` unless the column was written outside this API
         // (which refuses an unimplemented value) — kept so a divergence is visible, not silent.
@@ -386,6 +559,24 @@ pub struct FundingBody {
     /// The provider's own id (a Stripe payment_intent or invoice id), kept so a payment can always be
     /// traced back to the system that took it.
     pub reference: Option<String>,
+    /// HAS THIS MONEY ARRIVED? `cleared` (default) means the money is in hand and counts toward the
+    /// balance. `pending` means recorded as incoming but not settled; `on_hold` means the provider is
+    /// holding it. Neither counts toward the float, and while one exists for a business its payouts are
+    /// held until it clears (kanban t_8e014de6). Defaulting to cleared keeps every existing caller's
+    /// meaning exactly as it was.
+    pub clearing: Option<String>,
+}
+
+/// Map the caller's `clearing` wording onto a stored status. One vocabulary, one refuser.
+fn funding_status_from_clearing(clearing: Option<&str>) -> Result<&'static str, AppError> {
+    match clearing.map(str::trim).filter(|c| !c.is_empty()) {
+        None | Some("cleared") | Some("received") => Ok(FUNDING_RECEIVED),
+        Some("pending") => Ok(FUNDING_PENDING),
+        Some("on_hold") => Ok(FUNDING_ON_HOLD),
+        Some(other) => Err(AppError::BadRequest(format!(
+            "clearing must be one of cleared, pending, on_hold (got '{other}'). Money that has not arrived can never be recorded as available."
+        ))),
+    }
 }
 
 /// POST /api/v1/admin/treasury/funding — a business has paid in.
@@ -417,11 +608,17 @@ pub async fn record_funding(
     };
     let recorded_by = Uuid::parse_str(&user.account_id).ok();
     let id = Uuid::new_v4();
+    // THE CLEARING STATE (kanban t_8e014de6). Only money that has ARRIVED may count toward the balance
+    // and back a payout — so the status is decided here, once, and every write below branches on it.
+    let status = funding_status_from_clearing(body.clearing.as_deref())?;
+    let cleared = status == FUNDING_RECEIVED;
 
     sqlx::query(
         r#"INSERT INTO treasury_funding
-               (id, business_id, business_name, amount, method, reference, status, received_at, recorded_by)
-           VALUES ($1, $2, $3, $4, $5, $6, 'received', now(), $7)"#,
+               (id, business_id, business_name, amount, method, reference, status, received_at,
+                recorded_by, cleared_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8,
+                   CASE WHEN $9 THEN now() ELSE NULL END)"#,
     )
     .bind(id)
     .bind(business_id)
@@ -429,19 +626,59 @@ pub async fn record_funding(
     .bind(body.amount)
     .bind(&method)
     .bind(&body.reference)
+    .bind(status)
     .bind(recorded_by)
+    .bind(cleared)
     .execute(&s.db)
     .await?;
 
-    // The counter the rest of the app reads, and the position the guard tests.
-    sqlx::query(
-        "UPDATE point_treasury SET total_revenue_collected = COALESCE(total_revenue_collected,0) + $1,
-                                   updated_at = now()",
-    )
-    .bind(body.amount)
-    .execute(&s.db)
-    .await?;
+    // The counter the rest of the app reads, and the position the guard tests. A pending or held payment
+    // is NOT money yet: it is recorded, it is visible, and it counts toward NOTHING until it clears.
+    if cleared {
+        sqlx::query(
+            "UPDATE point_treasury SET total_revenue_collected = COALESCE(total_revenue_collected,0) + $1,
+                                       updated_at = now()",
+        )
+        .bind(body.amount)
+        .execute(&s.db)
+        .await?;
 
+        let balance_after: Option<Decimal> = sqlx::query_scalar(
+            "SELECT COALESCE(total_revenue_collected,0) - COALESCE(total_reimbursements_paid,0)
+               FROM point_treasury LIMIT 1",
+        )
+        .fetch_optional(&s.db)
+        .await?;
+
+        ledger(
+            &s,
+            "funding",
+            &format!(
+                "Loyalty funding received from {} ({})",
+                body.business_name, method
+            ),
+            body.amount,
+            "credit",
+            Some(id),
+            "treasury_funding",
+            balance_after,
+        )
+        .await?;
+
+        return Ok(Json(json!({
+            "recorded": true,
+            "id": id,
+            "method": method,
+            "status": status,
+            "counts_toward_balance": true,
+            "cleared_at": chrono::Utc::now(),
+            "available_after": balance_after,
+            "what_clears_it": funding_clears_sentence(status),
+        })));
+    }
+
+    // Not cleared: no counter movement, no ledger line (nothing moved), and the response says exactly
+    // what the operator has to do to turn it into money.
     let balance_after: Option<Decimal> = sqlx::query_scalar(
         "SELECT COALESCE(total_revenue_collected,0) - COALESCE(total_reimbursements_paid,0)
            FROM point_treasury LIMIT 1",
@@ -449,30 +686,22 @@ pub async fn record_funding(
     .fetch_optional(&s.db)
     .await?;
 
-    ledger(
-        &s,
-        "funding",
-        &format!(
-            "Loyalty funding received from {} ({})",
-            body.business_name, method
-        ),
-        body.amount,
-        "credit",
-        Some(id),
-        "treasury_funding",
-        balance_after,
-    )
-    .await?;
-
     Ok(Json(json!({
         "recorded": true,
         "id": id,
         "method": method,
+        "status": status,
+        "counts_toward_balance": false,
         "available_after": balance_after,
+        "what_clears_it": funding_clears_sentence(status),
+        "clears_url": format!("/api/v1/admin/treasury/funding/{id}/clear"),
     })))
 }
 
-/// GET /api/v1/admin/treasury/funding — the money-in history.
+/// GET /api/v1/admin/treasury/funding — the money-in history, with the clearing state of every row.
+///
+/// A row that has not cleared is not decoration: it is the reason a payout is held, so each row says
+/// whether it counts toward the balance and what turns it into money (kanban t_8e014de6).
 pub async fn list_funding(State(s): State<AppState>) -> Result<Json<Value>, AppError> {
     let rows: Vec<(
         Uuid,
@@ -482,20 +711,227 @@ pub async fn list_funding(State(s): State<AppState>) -> Result<Json<Value>, AppE
         String,
         Option<String>,
         String,
+        Option<String>,
+        Option<String>,
     )> = sqlx::query_as(
-        r#"SELECT id, business_id, business_name, amount, method, reference, status
+        r#"SELECT id, business_id, business_name, amount, method, reference, status,
+                  cleared_at::text, held_reason
              FROM treasury_funding ORDER BY received_at DESC LIMIT 200"#,
     )
     .fetch_all(&s.db)
     .await?;
     let items: Vec<Value> = rows
         .into_iter()
-        .map(|(id, bid, name, amount, method, reference, status)| {
-            json!({"id": id, "business_id": bid, "business_name": name, "amount": amount,
-                   "method": method, "reference": reference, "status": status})
-        })
+        .map(
+            |(id, bid, name, amount, method, reference, status, cleared_at, held_reason)| {
+                let cleared = status == FUNDING_RECEIVED;
+                json!({"id": id, "business_id": bid, "business_name": name, "amount": amount,
+                   "method": method, "reference": reference, "status": status,
+                   "cleared_at": cleared_at,
+                   // Money that has not arrived counts toward nothing and blocks the payouts behind it.
+                   "counts_toward_balance": cleared,
+                   "holding_payouts": funding_is_uncleared(&status),
+                   "what_clears_it": funding_clears_sentence(&status),
+                   "held_reason": held_reason})
+            },
+        )
         .collect();
-    Ok(Json(json!({"items": items})))
+    // The totals the panel shows: what has actually arrived, and what has not.
+    let rows_all: Vec<UnclearedItem> = uncleared_funds(&s).await?;
+    let uncleared_total: Decimal = rows_all.iter().map(|i| i.amount).sum();
+    Ok(Json(json!({
+        "items": items,
+        "uncleared_amount": uncleared_total,
+        "uncleared_count": rows_all.len(),
+    })))
+}
+
+/// POST /api/v1/admin/treasury/funding/:id/clear — THE ONE DOOR that turns an inbound payment into money.
+///
+/// A payment recorded as pending or on hold counts toward nothing until it settles; this is how an
+/// operator records that it did. The update is GUARDED on the row still being uncleared, so a double
+/// press cannot credit the balance twice — the second call finds no row to flip and is refused with the
+/// state it actually saw (kanban t_8e014de6).
+///
+/// No provider call happens here and no money moves: this records a settlement that already happened.
+pub async fn clear_funding(
+    State(s): State<AppState>,
+    user: AuthenticatedUser,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    let funding_id =
+        Uuid::parse_str(&id).map_err(|_| AppError::BadRequest("id is not a uuid".into()))?;
+
+    let mut tx = s.db.begin().await?;
+    let row: Option<(Decimal, String)> = sqlx::query_as(
+        r#"UPDATE treasury_funding
+              SET status = 'received', cleared_at = now(), held_reason = NULL
+            WHERE id = $1 AND status IN ('pending','on_hold')
+        RETURNING amount, business_name"#,
+    )
+    .bind(funding_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((amount, business_name)) = row else {
+        // Nothing was flipped: say WHY, from the row as it actually is.
+        let existing: Option<String> =
+            sqlx::query_scalar("SELECT status FROM treasury_funding WHERE id = $1")
+                .bind(funding_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        tx.rollback().await?;
+        return match existing {
+            None => Err(AppError::NotFound("no such payment".into())),
+            Some(state) if state == FUNDING_RECEIVED => Err(AppError::BadRequest(
+                "that payment has already cleared — nothing was credited twice".into(),
+            )),
+            Some(state) => Err(AppError::BadRequest(format!(
+                "that payment is {state} and cannot be cleared: {}",
+                funding_clears_sentence(&state)
+            ))),
+        };
+    };
+
+    // The balance counts it only now.
+    sqlx::query(
+        "UPDATE point_treasury SET total_revenue_collected = COALESCE(total_revenue_collected,0) + $1,
+                                   updated_at = now()",
+    )
+    .bind(amount)
+    .execute(&mut *tx)
+    .await?;
+
+    let balance_after: Option<Decimal> = sqlx::query_scalar(
+        "SELECT COALESCE(total_revenue_collected,0) - COALESCE(total_reimbursements_paid,0)
+           FROM point_treasury LIMIT 1",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"INSERT INTO journal_entries
+               (id, tenant_id, entry_type, description, amount, direction, account,
+                reference_id, reference_type, balance_after, created_at)
+           VALUES ($1, NULL, 'funding_cleared', $2, $3, 'credit', 'treasury', $4,
+                   'treasury_funding', $5, now())"#,
+    )
+    .bind(Uuid::new_v4())
+    .bind(format!(
+        "Payment cleared for {business_name} — {} is now available for payouts",
+        float_rule::money(amount)
+    ))
+    .bind(amount)
+    .bind(funding_id)
+    .bind(balance_after)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(Json(json!({
+        "cleared": true,
+        "id": funding_id,
+        "amount": amount,
+        "counts_toward_balance": true,
+        "available_after": balance_after,
+        "cleared_by": user.account_id,
+        // The sentence the console shows beside the amount it just released.
+        "what_clears_it": funding_clears_sentence(FUNDING_RECEIVED),
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HoldFundingBody {
+    /// Why the provider is holding the funds, in the provider's own words.
+    pub reason: Option<String>,
+}
+
+/// POST /api/v1/admin/treasury/funding/:id/hold — the provider is holding money that had cleared.
+///
+/// The mirror of `clear_funding`: the balance stops counting it, so payouts it was backing are held
+/// again. Guarded on the row being cleared, so it can never double-debit. No provider call and no money
+/// movement — this records a hold that already exists at the provider (kanban t_8e014de6).
+pub async fn hold_funding(
+    State(s): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<HoldFundingBody>,
+) -> Result<Json<Value>, AppError> {
+    let funding_id =
+        Uuid::parse_str(&id).map_err(|_| AppError::BadRequest("id is not a uuid".into()))?;
+
+    let mut tx = s.db.begin().await?;
+    let row: Option<(Decimal, String)> = sqlx::query_as(
+        r#"UPDATE treasury_funding
+              SET status = 'on_hold', cleared_at = NULL, held_reason = $2
+            WHERE id = $1 AND status = 'received'
+        RETURNING amount, business_name"#,
+    )
+    .bind(funding_id)
+    .bind(body.reason.as_deref())
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((amount, business_name)) = row else {
+        let existing: Option<String> =
+            sqlx::query_scalar("SELECT status FROM treasury_funding WHERE id = $1")
+                .bind(funding_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        tx.rollback().await?;
+        return match existing {
+            None => Err(AppError::NotFound("no such payment".into())),
+            Some(state) => Err(AppError::BadRequest(format!(
+                "that payment is {state}, so there is nothing to put on hold: {}",
+                funding_clears_sentence(&state)
+            ))),
+        };
+    };
+
+    // It no longer counts toward the balance, so it can no longer back a payout.
+    sqlx::query(
+        "UPDATE point_treasury SET total_revenue_collected = GREATEST(COALESCE(total_revenue_collected,0) - $1, 0),
+                                   updated_at = now()",
+    )
+    .bind(amount)
+    .execute(&mut *tx)
+    .await?;
+
+    let balance_after: Option<Decimal> = sqlx::query_scalar(
+        "SELECT COALESCE(total_revenue_collected,0) - COALESCE(total_reimbursements_paid,0)
+           FROM point_treasury LIMIT 1",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"INSERT INTO journal_entries
+               (id, tenant_id, entry_type, description, amount, direction, account,
+                reference_id, reference_type, balance_after, created_at)
+           VALUES ($1, NULL, 'funding_held', $2, $3, 'debit', 'treasury', $4,
+                   'treasury_funding', $5, now())"#,
+    )
+    .bind(Uuid::new_v4())
+    .bind(format!(
+        "Payment for {business_name} put on hold by the provider — {} no longer counts toward the balance",
+        float_rule::money(amount)
+    ))
+    .bind(amount)
+    .bind(funding_id)
+    .bind(balance_after)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(Json(json!({
+        "held": true,
+        "id": funding_id,
+        "amount": amount,
+        "counts_toward_balance": false,
+        "available_after": balance_after,
+        "what_clears_it": funding_clears_sentence(FUNDING_ON_HOLD),
+    })))
 }
 
 #[derive(Debug, Deserialize)]
@@ -585,6 +1021,7 @@ pub async fn set_rule(
 pub async fn list_holds(State(s): State<AppState>) -> Result<Json<Value>, AppError> {
     let rows: Vec<(
         Uuid,
+        Option<Uuid>,
         Option<String>,
         i64,
         Decimal,
@@ -592,13 +1029,16 @@ pub async fn list_holds(State(s): State<AppState>) -> Result<Json<Value>, AppErr
         String,
         Option<String>,
     )> = sqlx::query_as(
-        r#"SELECT id, business_name, points, amount, shortfall, status, reason
+        r#"SELECT id, business_id, business_name, points, amount, shortfall, status, reason
              FROM treasury_holds ORDER BY created_at DESC LIMIT 200"#,
     )
     .fetch_all(&s.db)
     .await?;
 
     let position = load_position(&s).await?;
+    // ONE read of every unsettled payment for the whole page, matched per hold in memory — a per-row
+    // query would turn a 200-row page into 200 round trips.
+    let all_uncleared = uncleared_funds(&s).await?;
     let position_verdict = position.as_ref().map(|p| {
         float_rule::evaluate(
             p.available,
@@ -607,39 +1047,47 @@ pub async fn list_holds(State(s): State<AppState>) -> Result<Json<Value>, AppErr
             &p.rule,
         )
     });
-    let rule_sentence = match &position_verdict {
-        Some(v) => payout_rule_sentence(v),
-        None => "Payouts are held: there is no treasury row, so nothing is funding redemptions."
-            .to_string(),
+    // The page-level sentence. When any balance behind any payout has money still on its way, THAT is
+    // the reason payouts are held, so it is the sentence the operator reads first.
+    let rule_sentence = if !all_uncleared.is_empty() {
+        uncleared_sentence(&all_uncleared)
+    } else {
+        match &position_verdict {
+            Some(v) => payout_rule_sentence(v),
+            None => {
+                "Payouts are held: there is no treasury row, so nothing is funding redemptions."
+                    .to_string()
+            }
+        }
     };
 
     let items: Vec<Value> = rows
         .into_iter()
         .map(
-            |(id, business, points, amount, shortfall, status, reason)| {
-                // Only a PENDING hold can be paid, and only while the float clears with that payment
-                // leaving it. A resolved hold keeps `payable: false` so no caller can re-pay it.
+            |(id, business_id, business, points, amount, shortfall, status, reason)| {
+                // Money behind THIS payout that has not cleared. The rule is judged by the SAME function
+                // the approve arm enforces, so the button and the API cannot disagree.
+                let behind = uncleared_for(&all_uncleared, business_id, business.as_deref());
+                let uncleared_amount: Decimal = behind.iter().map(|i| i.amount).sum();
+                // Only a PENDING hold can be paid, and only once the balance behind it has cleared AND
+                // the float clears with that payment leaving it. A resolved hold keeps `payable: false`
+                // so no caller can re-pay it.
                 let (payable, blocked_because) = if status == "pending" {
-                    match judge_payout(position.as_ref(), amount) {
+                    match judge_payout_with_clearing(position.as_ref(), amount, &behind) {
                         FloatCheck::Allowed { .. } => (true, None),
-                        FloatCheck::Breached {
-                            shortfall: need,
-                            failed_label,
-                            ..
-                        } => (
-                            false,
-                            Some(format!(
-                                "Held until the balance clears — top up {} to release this payout ({failed_label})",
-                                float_rule::money(need)
-                            )),
-                        ),
+                        FloatCheck::Breached { reason, .. } => (false, Some(reason)),
                     }
                 } else {
                     (false, None)
                 };
                 json!({"id": id, "business_name": business, "points": points, "amount": amount,
                    "shortfall": shortfall, "status": status, "reason": reason,
-                   "payable": payable, "blocked_because": blocked_because})
+                   "payable": payable, "blocked_because": blocked_because,
+                   // The clearing state, stated beside the amount: has the money behind this payout
+                   // actually arrived, and if not, which payment is outstanding and what clears it.
+                   "balance_cleared": behind.is_empty(),
+                   "uncleared_amount": uncleared_amount,
+                   "pending_items": behind})
             },
         )
         .collect();
@@ -648,6 +1096,8 @@ pub async fn list_holds(State(s): State<AppState>) -> Result<Json<Value>, AppErr
         "items": items,
         "payout_rule": PAYOUT_RULE,
         "payout_rule_plain_english": rule_sentence,
+        "uncleared_amount": all_uncleared.iter().map(|i| i.amount).sum::<Decimal>(),
+        "uncleared_count": all_uncleared.len(),
     })))
 }
 
@@ -674,12 +1124,13 @@ pub async fn resolve_hold(
     let hold_id =
         Uuid::parse_str(&id).map_err(|_| AppError::BadRequest("id is not a uuid".into()))?;
 
-    let row: Option<(Decimal, String, Option<String>)> =
-        sqlx::query_as("SELECT amount, status, business_name FROM treasury_holds WHERE id = $1")
-            .bind(hold_id)
-            .fetch_optional(&s.db)
-            .await?;
-    let (amount, status, business) =
+    let row: Option<(Decimal, String, Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT amount, status, business_name, business_id FROM treasury_holds WHERE id = $1",
+    )
+    .bind(hold_id)
+    .fetch_optional(&s.db)
+    .await?;
+    let (amount, status, business, business_id) =
         row.ok_or_else(|| AppError::NotFound("no such hold".into()))?;
     if status != "pending" {
         return Err(AppError::BadRequest(format!(
@@ -697,14 +1148,26 @@ pub async fn resolve_hold(
             shortfall,
             failed_label,
             reason,
+            failed_rules,
             ..
-        } = check_float(&s, amount).await?
+        } = check_float(&s, amount, business_id, business.as_deref()).await?
         {
             let _ = (&shortfall, &failed_label);
+            // The tail names the ONE thing that releases THIS refusal: an unsettled payment is cleared
+            // by clearing it; a short float is cleared by a top-up. Never tell an operator to top up
+            // when the money is merely on its way.
+            let tail = if failed_rules.contains(&"uncleared") {
+                "Nothing was paid and the hold is still pending: clear the payment named above, then pay it."
+                    .to_string()
+            } else {
+                format!(
+                    "Nothing was paid (the float holds {}) and the hold is still pending: record the \
+                     top-up, then pay it.",
+                    float_rule::money(available)
+                )
+            };
             return Err(AppError::Conflict(format!(
-                "Payout held — the balance has not cleared. {reason} Nothing was paid (the float holds \
-                 {}) and the hold is still pending: record the top-up, then pay it.",
-                float_rule::money(available)
+                "Payout held — the balance has not cleared. {reason} {tail}"
             )));
         }
     }
@@ -811,17 +1274,21 @@ pub async fn get_business_rules(State(s): State<AppState>) -> Result<Json<Value>
             conditions[1].clone(),
             conditions[2].clone(),
             on_breach,
+            // THE CLEARING HALF (kanban t_8e014de6). David's rule is "hold until the balance clears", and
+            // a balance has not cleared while a payment behind it is still on its way.
+            "Money a business pays in counts toward the balance only once it has CLEARED. While a payment is pending or on hold with the provider, it counts toward nothing and the payouts it would fund are held until it settles.",
             "Every payment in and every reward paid out is recorded, and businesses can see both.",
         ],
         // THE PAYOUT RULE (David, 2026-12-01, kanban t_d3715c95), stated as the RULE and never as the
         // live position: this page is public, and publishing the programme's balance would hand every
         // reader the treasury. The numbers stay in the console.
         "payout_rule": PAYOUT_RULE,
-        "payout_rule_plain_english": "A payment to a business is released only once the float clears all three conditions. Until it does, the payout is held — the customer keeps the reward they were already given, nothing is taken back, and the business is told which condition is short and by how much before it tops up.",
-        // WHAT IS EXPECTED OF THE BUSINESS — the same three conditions, said as a duty.
+        "payout_rule_plain_english": "A payment to a business is released only once the balance behind it has cleared: every payment that business paid in must have settled at the bank or provider, and the float must clear all three conditions. While any payment is pending or on hold, the payout it would fund is held — the customer keeps the reward they were already given, nothing is taken back, and the business is told which payment is outstanding, which condition is short and by how much, before it tops up.",
+        // WHAT IS EXPECTED OF THE BUSINESS — the same conditions, said as a duty.
         "what_is_expected_of_you": [
             "Fund your programme before you launch it: rewards are paid out of money you have put in.",
             "Top up BEFORE you grow. A promotion raises redemptions immediately, so the float has to be ahead of it.",
+            "A payment counts only once it has cleared. While one is pending or on hold with the provider, it cannot pay a reward and the console names it until it settles.",
             "If any condition is short, the payment to you for each new redemption is held — it does not vanish. Payouts are held until the balance clears all three conditions; the customer has already been given their reward and nothing is taken back.",
             "You are always told which condition is short and by how much, in plain numbers.",
         ],
@@ -933,21 +1400,53 @@ pub(crate) fn judge_payout(position: Option<&FloatPosition>, amount: Decimal) ->
     }
 }
 
-/// Load the position and judge a payout against it, WITHOUT writing anything — the shape a read path
-/// (the holds list) uses.
-pub(crate) async fn evaluate_payout(s: &AppState, amount: Decimal) -> Result<FloatCheck, AppError> {
-    let position = load_position(s).await?;
-    Ok(judge_payout(position.as_ref(), amount))
+/// Judge a payout against BOTH halves of the rule: the money behind the balance must have CLEARED (no
+/// pending or provider-held payment), and the float must still clear all three conditions after the
+/// payment. The balance half is checked first because it is the more specific answer — "your payment has
+/// not arrived" is a different problem from "your float is short", and the operator is told which one it
+/// is and what clears it.
+pub(crate) fn judge_payout_with_clearing(
+    position: Option<&FloatPosition>,
+    amount: Decimal,
+    uncleared: &[UnclearedItem],
+) -> FloatCheck {
+    if !uncleared.is_empty() {
+        let total: Decimal = uncleared.iter().map(|i| i.amount).sum();
+        return FloatCheck::Breached {
+            available: position.map(|p| p.available).unwrap_or(Decimal::ZERO),
+            shortfall: total,
+            failed_rules: vec!["uncleared"],
+            failed_label: "Uncleared funds".into(),
+            reason: uncleared_sentence(uncleared),
+            behaviour: effective_rule(
+                position
+                    .map(|p| p.stored_behaviour.as_str())
+                    .unwrap_or("hold"),
+            )
+            .to_string(),
+        };
+    }
+    judge_payout(position, amount)
 }
 
 /// THE PAYOUT GATE. Every arm that pays money out of the treasury asks this first, and a `Breached`
-/// verdict means HOLD — the payout rule at the top of this file (David, 2026-12-01).
+/// verdict means HOLD — the payout rule at the top of this file (David, 2026-12-01): the balance behind
+/// the payout must have CLEARED (no pending or provider-held payment for that business) AND the float must
+/// still clear all three conditions with the payment leaving it.
 ///
 /// The breach counter lives here rather than in `judge_payout` because a read must never move a
 /// counter: this is called only by a payer, so `float_breaches` reads as "times we were asked to pay
 /// out and could not".
-pub async fn check_float(s: &AppState, amount: Decimal) -> Result<FloatCheck, AppError> {
-    let verdict = evaluate_payout(s, amount).await?;
+pub async fn check_float(
+    s: &AppState,
+    amount: Decimal,
+    business_id: Option<Uuid>,
+    business_name: Option<&str>,
+) -> Result<FloatCheck, AppError> {
+    let position = load_position(s).await?;
+    let all = uncleared_funds(s).await?;
+    let behind = uncleared_for(&all, business_id, business_name);
+    let verdict = judge_payout_with_clearing(position.as_ref(), amount, &behind);
     if matches!(&verdict, FloatCheck::Breached { .. }) {
         sqlx::query(
             "UPDATE point_treasury SET float_breaches = COALESCE(float_breaches,0) + 1,
@@ -1047,5 +1546,103 @@ mod tests {
             judge_payout(Some(&p), Decimal::ZERO),
             FloatCheck::Allowed { .. }
         ));
+    }
+
+    // ── MONEY IN HAS TO CLEAR (kanban t_8e014de6) ───────────────────────────────────────────────────
+
+    fn uncleared_payment(status: &str, amount: &str, business: &str) -> UnclearedItem {
+        UnclearedItem {
+            id: Uuid::new_v4(),
+            business_id: None,
+            business_name: business.into(),
+            amount: dec(amount),
+            method: "bank_transfer".into(),
+            reference: Some("ACH-77".into()),
+            status: status.into(),
+            received_at: chrono::Utc::now(),
+        }
+    }
+
+    #[test]
+    fn a_pending_payment_holds_the_payout_and_names_what_is_pending() {
+        // A float with plenty of headroom: the ONLY reason this payout is held is that the money behind
+        // the balance has not arrived.
+        let p = position("5000");
+        let pending = vec![uncleared_payment(FUNDING_PENDING, "250", "Acme")];
+        match judge_payout_with_clearing(Some(&p), dec("40"), &pending) {
+            FloatCheck::Breached {
+                failed_rules,
+                reason,
+                shortfall,
+                ..
+            } => {
+                assert_eq!(failed_rules, vec!["uncleared"]);
+                assert_eq!(shortfall, dec("250"));
+                assert!(reason.contains("has not cleared"), "{reason}");
+                assert!(reason.contains("$250"), "{reason}");
+                assert!(reason.contains("ACH-77"), "{reason}");
+                assert!(reason.contains("mark it cleared"), "{reason}");
+            }
+            other => panic!("expected Breached, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn once_the_same_payment_clears_the_same_payout_is_allowed() {
+        let p = position("5000");
+        assert!(matches!(
+            judge_payout_with_clearing(Some(&p), dec("40"), &[]),
+            FloatCheck::Allowed { .. }
+        ));
+    }
+
+    #[test]
+    fn money_on_hold_with_the_provider_also_holds_the_payout() {
+        let p = position("5000");
+        let held = vec![uncleared_payment(FUNDING_ON_HOLD, "90", "Acme")];
+        match judge_payout_with_clearing(Some(&p), dec("10"), &held) {
+            FloatCheck::Breached { reason, .. } => {
+                assert!(reason.contains("on hold with the provider"), "{reason}");
+                assert!(reason.contains("$90"), "{reason}");
+            }
+            other => panic!("expected Breached, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn uncleared_money_is_matched_to_its_own_business() {
+        let all = vec![uncleared_payment(FUNDING_PENDING, "100", "Acme Ltd")];
+        // Same business by name (case and spacing do not matter) — held.
+        assert_eq!(uncleared_for(&all, None, Some("  acme ltd ")).len(), 1);
+        // A different business is not frozen by Acme's unsettled ACH.
+        assert!(uncleared_for(&all, None, Some("Beta Corp")).is_empty());
+        // A payout with no business at all cannot be attributed, so it is held against every one.
+        assert_eq!(uncleared_for(&all, None, None).len(), 1);
+        assert_eq!(uncleared_for(&all, None, Some("   ")).len(), 1);
+    }
+
+    #[test]
+    fn the_clearing_vocabulary_maps_and_refuses_instead_of_guessing() {
+        assert_eq!(
+            funding_status_from_clearing(None).unwrap(),
+            FUNDING_RECEIVED
+        );
+        assert_eq!(
+            funding_status_from_clearing(Some("cleared")).unwrap(),
+            FUNDING_RECEIVED
+        );
+        assert_eq!(
+            funding_status_from_clearing(Some("pending")).unwrap(),
+            FUNDING_PENDING
+        );
+        assert_eq!(
+            funding_status_from_clearing(Some("on_hold")).unwrap(),
+            FUNDING_ON_HOLD
+        );
+        assert!(funding_status_from_clearing(Some("probably")).is_err());
+        assert!(funding_is_uncleared(FUNDING_PENDING));
+        assert!(funding_is_uncleared(FUNDING_ON_HOLD));
+        assert!(!funding_is_uncleared(FUNDING_RECEIVED));
+        assert!(!funding_is_uncleared(FUNDING_REFUNDED));
     }
 }

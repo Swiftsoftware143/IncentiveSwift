@@ -630,6 +630,17 @@ async fn main() -> anyhow::Result<()> {
             get(handlers::treasury_engine_handler::list_funding)
                 .post(handlers::treasury_engine_handler::record_funding),
         )
+        // THE CLEARING DOORS (kanban t_8e014de6): the ONE write that makes a payment count toward the
+        // balance, and its mirror when the provider puts a cleared payment on hold. Both record a state
+        // that already exists at the provider; neither moves money.
+        .route(
+            "/api/v1/admin/treasury/funding/:id/clear",
+            axum::routing::post(handlers::treasury_engine_handler::clear_funding),
+        )
+        .route(
+            "/api/v1/admin/treasury/funding/:id/hold",
+            axum::routing::post(handlers::treasury_engine_handler::hold_funding),
+        )
         .route(
             "/api/v1/admin/treasury/rule",
             axum::routing::put(handlers::treasury_engine_handler::set_rule),
