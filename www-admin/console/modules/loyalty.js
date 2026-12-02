@@ -1210,40 +1210,40 @@ const ledgerTab = html`<div>
 };
 
 // ---- REFERRALS, STANDINGS, VIP LEVELS & WHITE-LABEL (kanban t_9fb638ee, David 2026-12-02) ----
-// The referral ladder, refused rewards, standings, badge rules, VIP levels and the white-label
-// embeds had no screen. They share one operator page so a campaign is judged in one place. Each
-// card renders the API's own `guide` sentence, so screen and route cannot drift apart.
+// The referral ladder, standings, badge rules, VIP levels and the white-label embeds had no screen.
+// They share one operator page so a campaign is judged in one place. Each card renders the API's own
+// `guide` sentence, so screen and route cannot drift apart.
+//
+// The REFERRAL FRAUD rows left this screen (kanban t_585dced4): they are their own module with their
+// own fetch path (`./referral-fraud.js`), so a dead fraud route cannot empty the standings/badges/
+// VIP cards with it — and this screen no longer calls the fraud routes at all.
 
 const ReferralGrowth = () => {
-  const st = viewState('growth', { campaigns: [], slug: '', fraud: null, board: null, badges: null, vip: null, wl: null, busy: false, msg: '', err: '', badge: { key: '', name: '', description: '', rule_kind: 'points', threshold: 10, color: '#4f46e5' } });
+  const st = viewState('growth', { campaigns: [], slug: '', board: null, badges: null, vip: null, wl: null, busy: false, msg: '', err: '', badge: { key: '', name: '', description: '', rule_kind: 'points', threshold: 10, color: '#4f46e5' } });
   if (!st._loaded) { st._loaded = true; loadCampaigns(); }
   async function loadCampaigns() {
     try { const d = await API.get('/campaigns'); st.campaigns = Array.isArray(d) ? d : (d.campaigns || []); st.slug = st.campaigns[0] ? st.campaigns[0].slug : ''; renderApp(); if (st.slug) loadAll(); }
     catch (e) { st.err = 'Could not load your campaigns: ' + ((e && e.message) || e); renderApp(); }
   }
   const q = () => encodeURIComponent(st.slug);
-  // The referral LADDER used to be read here too, inside this one Promise.all — so a failing
-  // white-label or standings read emptied the ladder with it. It now has its own module and its
-  // own fetch path (`./referral-ladder.js`, kanban t_8339f328): one screen per backend concern.
+  // The referral LADDER and the FRAUD rows used to be read here too, inside this one Promise.all —
+  // so a failing white-label or standings read emptied them with it. Each is now its own module
+  // with its own fetch path (`./referral-ladder.js` t_8339f328, `./referral-fraud.js` t_585dced4):
+  // one screen per backend concern.
   async function loadAll() {
     if (!st.slug) return;
     try {
-      const [fraud, board, badges, vip, wl] = await Promise.all([
-        API.get('/campaigns/' + q() + '/referral-fraud'),
+      const [board, badges, vip, wl] = await Promise.all([
         API.get('/campaigns/' + q() + '/leaderboard'),
         API.get('/campaigns/' + q() + '/badges'),
         API.get('/campaigns/' + q() + '/vip-tiers'),
         API.get('/campaigns/' + q() + '/white-label'),
       ]);
-      st.fraud = fraud; st.board = board; st.badges = badges; st.vip = vip; st.wl = wl; st.err = '';
+      st.board = board; st.badges = badges; st.vip = vip; st.wl = wl; st.err = '';
     } catch (e) { st.err = 'Could not load this campaign’s growth screen: ' + ((e && e.message) || e); }
     renderApp();
   }
-  function pick(slug) { st.slug = slug; st.fraud = null; st.board = null; st.badges = null; st.vip = null; st.wl = null; st.msg = ''; renderApp(); loadAll(); }
-  async function clearFlag(id) {
-    try { await API.post('/campaigns/' + q() + '/referral-fraud/' + id + '/clear'); await loadAll(); st.msg = 'Flag cleared. The refused reward stays unpaid.'; renderApp(); }
-    catch (e) { st.err = (e && e.message) || String(e); renderApp(); }
-  }
+  function pick(slug) { st.slug = slug; st.board = null; st.badges = null; st.vip = null; st.wl = null; st.msg = ''; renderApp(); loadAll(); }
   async function createBadge() {
     try { await API.post('/campaigns/' + q() + '/badges', st.badge); st.badge = { key: '', name: '', description: '', rule_kind: 'points', threshold: 10, color: '#4f46e5' }; await loadAll(); st.msg = 'Badge created. It is awarded by its rule from now on.'; }
     catch (e) { st.err = (e && e.message) || String(e); }
@@ -1269,19 +1269,14 @@ const ReferralGrowth = () => {
       <div class="flex items-center justify-between flex-wrap gap-3">
         <div>
           <div class="font-semibold">What a referral pays lives on its own screen</div>
-          <div class="text-sm text-gray-600">The ladder (points to the sharer and the friend, the milestone bonus and the abuse ceiling) is edited on <strong>Referral ladder</strong>, so a failure on this screen cannot take it down with it.</div>
+          <div class="text-sm text-gray-600">The ladder (points to the sharer and the friend, the milestone bonus and the abuse ceiling) is edited on <strong>Referral ladder</strong>, so a failure on this screen cannot take it down with it. The rewards those abuse rules refuse are reviewed on <strong>Referral fraud</strong>.</div>
         </div>
-        <button class="btn btn-sm btn-outline" data-growth-open-ladder onClick=${() => go('referral-ladder')}>Open Referral ladder</button>
+        <div class="flex items-center gap-2 flex-wrap">
+          <button class="btn btn-sm btn-outline" data-growth-open-ladder onClick=${() => go('referral-ladder')}>Open Referral ladder</button>
+          <button class="btn btn-sm btn-outline" data-growth-open-fraud onClick=${() => go('referral-fraud')}>Open Referral fraud</button>
+        </div>
       </div>
     </div>
-    ${st.fraud && html`<div class="card mb-4" data-referral-fraud>
-      <div class="flex items-center justify-between mb-2"><h2 class="text-lg font-semibold">Refused referral rewards</h2><span class="badge badge-blue">${st.fraud.open} open</span></div>
-      <p class="text-sm text-gray-600 mb-3" data-referral-fraud-guide>${st.fraud.guide}</p>
-      <table class="table w-full text-sm"><thead><tr><th>When</th><th>Reason</th><th>Detail</th><th>IP</th><th>Friend</th><th>Status</th><th></th></tr></thead><tbody>
-        ${(st.fraud.flags || []).map(f => html`<tr><td>${fmtDay(f.created_at)}</td><td>${f.reason}</td><td class="text-xs">${f.detail}</td><td class="font-mono text-xs">${f.ip || '—'}</td><td class="text-xs">${f.referee_email || '—'}</td><td>${f.status}</td><td>${f.status === 'open' ? html`<button class="btn btn-sm btn-outline" onClick=${() => clearFlag(f.id)}>Clear</button>` : '—'}</td></tr>`)}
-        ${(st.fraud.flags || []).length === 0 && html`<tr><td colspan="7" class="text-center text-gray-400 py-6">No refused reward on this campaign. Every referral that arrived was paid.</td></tr>`}
-      </tbody></table>
-    </div>`}
     ${st.board && html`<div class="card mb-4" data-leaderboard>
       <h2 class="text-lg font-semibold">Standings</h2>
       <p class="text-sm text-gray-600 mb-3" data-leaderboard-guide>${st.board.guide}</p>
@@ -1380,5 +1375,5 @@ register({
    screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   "loyalty": { title: "Loyalty Programs", desc: "Point-based loyalty for your customers \u2014 earning, tiers and check-ins.", actions: ["Set up a program", "Review earning and redemptions"] , guideHref: '/admin-guide.html#loyalty' },
-  "growth": { title: "Growth (referrals, badges, VIP)", desc: "How this campaign grows itself: refused rewards stay visible and unpaid, badge rules award a badge by their own rule from then on, and VIP levels multiply every point a member earns. What a referral actually pays is edited on the Referral ladder screen \u2014 its own module, so one failing read here cannot empty it. Points are paid into the campaign's loyalty programme, so a campaign without one says so there rather than silently paying nobody.", actions: ["Clear a refused reward once it has been settled", "Add a badge rule", "Edit the VIP levels and their multipliers", "Open the Referral ladder to change what a referral pays"] , guideHref: '/admin-guide.html#growth' }
+  "growth": { title: "Growth (referrals, badges, VIP)", desc: "How this campaign grows itself: badge rules award a badge by their own rule from then on, and VIP levels multiply every point a member earns. What a referral actually pays is edited on the Referral ladder screen, and the rewards the abuse rules refuse are reviewed on Referral fraud (each its own module). Points are paid into the campaign's loyalty programme, so a campaign without one says so there rather than silently paying nobody.", actions: ["Add a badge rule", "Edit the VIP levels and their multipliers", "Open the Referral ladder to change what a referral pays", "Open Referral fraud to review refused rewards"] , guideHref: '/admin-guide.html#growth' }
 });

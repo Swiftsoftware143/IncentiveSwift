@@ -198,6 +198,18 @@ pub struct Credit<'a> {
     pub action_type: &'a str,
 }
 
+/// The operator-facing sentence for a refusal reason. The vocabulary ('self_referral', 'same_ip',
+/// 'velocity') is owned by `credit` above; the screen and the MCP list render THIS, so a new rule
+/// cannot reach an operator as a raw token.
+pub fn reason_label(reason: &str) -> &'static str {
+    match reason {
+        "self_referral" => "The friend is the sharer — a self-referral",
+        "same_ip" => "The friend joined from the same IP address as the sharer",
+        "velocity" => "Too many joined referrals from this code inside an hour",
+        _ => "Refused by a referral abuse rule",
+    }
+}
+
 /// Judge, then pay. The single entry point `handle_referral_credit` calls.
 pub async fn credit(state: &AppState, input: Credit<'_>) -> Result<CreditOutcome, AppError> {
     let camp = load_campaign(&state.db, input.campaign_id).await?;

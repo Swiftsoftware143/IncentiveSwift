@@ -6014,7 +6014,8 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?
                     .ok_or(ToolError::NotFound)?;
                     let rows = sqlx::query(
-                        "SELECT reason, detail, ip, referee_email, status, created_at \
+                        "SELECT reason, detail, ip, referee_email, status, created_at, \
+                                cleared_at, cleared_by, cleared_via, clear_note \
                          FROM referral_fraud_flags WHERE campaign_id = $1 \
                          ORDER BY created_at DESC LIMIT $2",
                     )
@@ -6026,12 +6027,17 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     let items: Vec<Value> = rows
                         .iter()
                         .map(|r| {
+                            let reason = r.get::<String, _>("reason");
                             json!({
-                                "reason": r.get::<String, _>("reason"),
+                                "reason": reason,
+                                "reason_label": crate::referral_engine::reason_label(&reason),
                                 "detail": r.get::<String, _>("detail"),
                                 "ip": r.get::<Option<String>, _>("ip"),
                                 "referee_email": r.get::<Option<String>, _>("referee_email"),
                                 "status": r.get::<String, _>("status"),
+                                "cleared_by": r.get::<Option<String>, _>("cleared_by"),
+                                "cleared_via": r.get::<Option<String>, _>("cleared_via"),
+                                "clear_note": r.get::<Option<String>, _>("clear_note"),
                                 "at": r.get::<DateTime<Utc>, _>("created_at"),
                             })
                         })
@@ -6540,9 +6546,10 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                 "type": "object",
                 "properties": {
                     "campaign": { "type": "string" },
-                    "flag_id": { "type": "string" }
+                    "flag_id": { "type": "string" },
+                    "note": { "type": "string", "description": "Why this flag is being cleared — saved on the row with the credential that cleared it." }
                 },
-                "required": ["campaign", "flag_id"],
+                "required": ["campaign", "flag_id", "note"],
                 "additionalProperties": false
             })),
             move |ctx, args| {
@@ -6552,6 +6559,20 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
                     let flag_id = ctx.str_arg(&args, "flag_id")?.trim().to_string();
                     let flag_id = Uuid::parse_str(&flag_id).map_err(|_| ToolError::NotFound)?;
+                    let note = ctx.str_arg(&args, "note")?.trim().to_string();
+                    if note.chars().count() < 3 {
+                        return Err(ToolError::Invalid(
+                            "say why you are clearing this flag — the note is the audit trail".into(),
+                        ));
+                    }
+                    if note.chars().count() > 500 {
+                        return Err(ToolError::Invalid(
+                            "keep the audit note under 500 characters".into(),
+                        ));
+                    }
+                    // The credential IS the identity on this door. `subject` is what the key was
+                    // minted for, so the row names the caller instead of an anonymous "MCP".
+                    let cleared_by = format!("{} (mcp)", ctx.caller.subject);
                     let cid: Uuid = sqlx::query_scalar(
                         "SELECT id FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
                     )
@@ -6562,11 +6583,14 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?
                     .ok_or(ToolError::NotFound)?;
                     let res = sqlx::query(
-                        "UPDATE referral_fraud_flags SET status = 'cleared', cleared_at = now() \
+                        "UPDATE referral_fraud_flags SET status = 'cleared', cleared_at = now(), \
+                                cleared_by = $3, cleared_via = 'mcp', clear_note = $4 \
                          WHERE id = $1 AND campaign_id = $2 AND status = 'open'",
                     )
                     .bind(flag_id)
                     .bind(cid)
+                    .bind(&cleared_by)
+                    .bind(&note)
                     .execute(&pool)
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
@@ -6576,7 +6600,10 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     Ok(json!({
                         "id": flag_id,
                         "status": "cleared",
-                        "message": "Flag cleared. The refused reward was not paid and stays unpaid."
+                        "cleared_by": cleared_by,
+                        "cleared_via": "mcp",
+                        "clear_note": note,
+                        "message": "Flag cleared. Who cleared it and why is on the row; the refused reward was not paid and stays unpaid."
                     }))
                 })
             },

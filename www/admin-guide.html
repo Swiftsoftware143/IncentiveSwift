@@ -1098,7 +1098,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <a href="#provisioning">Provisioning</a> · <a href="#dashboard">Dashboard</a> · <a href="#analytics">Analytics</a> ·
     <a href="#portfolio">Portfolio</a> · <a href="#integration">Integration Hub</a> ·
     <a href="#payment-providers">Payment Providers</a> · <a href="#email-provider">Email Provider</a> ·
-    <a href="#mcp">MCP</a> · <a href="#loyalty">Loyalty</a> · <a href="#growth">Growth</a> · <a href="#ops">Ops</a> ·
+    <a href="#mcp">MCP</a> · <a href="#loyalty">Loyalty</a> · <a href="#growth">Growth</a> · <a href="#referral-fraud">Referral fraud</a> · <a href="#ops">Ops</a> ·
     <a href="#my-plan">My Plan</a> · <a href="#plans">Plans</a> · <a href="#plan-tiers">Plan Tiers</a> ·
     <a href="#profile">Profile</a> · <a href="#viral">Viral</a> · <a href="#promo-codes">Promo Codes</a> ·
     <a href="#loyalty-secret-codes">Loyalty Secret Codes</a> · <a href="#prizes">Prizes</a> ·
@@ -1290,19 +1290,33 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 <section id="growth">
   <h2 class="sec-title"><span class="sec-num">S16</span> 🌱 Growth (referrals, badges, VIP)</h2>
   <div class="card">
-    <p>How a campaign grows itself, one concern per card. <span id="referral-ladder"></span><strong>Referral ladder</strong> is its own screen in the sidebar: what one referral pays, per campaign — open it to change the numbers. This screen keeps the rest: rewards the abuse rules refused, the standings, badge rules, VIP levels and the white-label widgets.</p>
+    <p>How a campaign grows itself, one concern per card. <span id="referral-ladder"></span><strong>Referral ladder</strong> is its own screen in the sidebar: what one referral pays, per campaign — open it to change the numbers. This screen keeps the rest: the standings, badge rules, VIP levels and the white-label widgets.</p>
     <ul>
       <li><strong>Referral ladder</strong> (own screen) — set what the sharer and the friend earn, the milestone bonus every N joined friends, the hourly ceiling and the same-IP refusal. It also reads back what the ladder has actually paid, by side, so a friend-side zero is visible instead of hidden.</li>
       <li>Pick the campaign first: a ladder belongs to one campaign, and a campaign with no loyalty programme says so on that screen — a referral pays into a member's points balance, so there is nothing to save into until a programme exists.</li>
-      <li>Clear a refused reward here once it has been settled; clearing it records who cleared it and why, and the reward stays unpaid.</li>
+      <li><strong>Referral fraud</strong> (own screen) — the rewards those abuse rules refused, each with the rule that fired, and a clear that records who reviewed it and why. The reward stays unpaid either way.</li>
       <li>Badge rules award a badge by their own rule from then on; VIP levels multiply every point a member earns.</li>
       <li>Save and re-read — the numbers shown afterwards are the server's, never the form's.</li>
     </ul>
   </div>
 </section>
 
+<section id="referral-fraud">
+  <h2 class="sec-title"><span class="sec-num">S17</span> 🚩 Referral fraud</h2>
+  <div class="card">
+    <p>Every referral reward the abuse rules refused, with the rule that fired and the evidence it fired on. A flag is written by the referral engine at the moment of refusal — the same person, the same IP address, or too many joined referrals from one code in an hour — so this screen is a record of what happened, never a place to tag someone by hand.</p>
+    <ul>
+      <li>Pick the campaign first: a flag belongs to one campaign's referrals.</li>
+      <li>Each row names the rule that fired (self-referral, same address, velocity) and the detail behind it — the IP, the friend's address, or the count against the ladder's hourly ceiling.</li>
+      <li><strong>Clear flag</strong> asks for a short audit note and saves your name, the note and the time on the row. Clearing records your review only: the refused points stay unpaid and are never retro-paid.</li>
+      <li>Cleared rows move to the reviewed table with who cleared them and why, so an audit reads the decision instead of a bare timestamp.</li>
+      <li>The rules themselves are the <strong>Referral ladder</strong>'s abuse settings; this screen shows what they refused. The same list and the same clear are available over MCP (<code>incentiveswift_list_referral_fraud</code>, <code>incentiveswift_clear_referral_fraud</code>).</li>
+    </ul>
+  </div>
+</section>
+
 <section id="ops">
-  <h2 class="sec-title"><span class="sec-num">S17</span> 🛠️ Ops</h2>
+  <h2 class="sec-title"><span class="sec-num">S18</span> 🛠️ Ops</h2>
   <div class="card">
     <p>Platform-operator tools for running the service across accounts. The screen is <strong>operator-only</strong>: it is gated on the session's own role, and every call it makes carries the operator's own session token — an operator's permission is never borrowed by a request that does not hold it.</p>
     <ul>
@@ -1313,7 +1327,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="my-plan">
-  <h2 class="sec-title"><span class="sec-num">S18</span> 🧾 My Plan</h2>
+  <h2 class="sec-title"><span class="sec-num">S19</span> 🧾 My Plan</h2>
   <div class="card">
     <p>This workspace's own plan: what it includes, what it costs on the term you are on, and the way up or down. The billing-term switch offers <strong>Monthly</strong>, or <strong>Yearly</strong> at the annual price the plan's own row carries — the yearly figure is the one that can actually be bought, not a month multiplied by twelve.</p>
     <ul>
@@ -1325,7 +1339,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="plan-tiers">
-  <h2 class="sec-title"><span class="sec-num">S19</span> 🗂️ Plan Tiers</h2>
+  <h2 class="sec-title"><span class="sec-num">S20</span> 🗂️ Plan Tiers</h2>
   <div class="card">
     <p>Add or subtract features per tier. Each tier shows its name, whether it is <strong>Active</strong> or <strong>Off</strong>, its slug, its monthly price, and — when selected — the feature limits that tier actually enforces: campaigns, entries per month and the annual price.</p>
     <ul>
@@ -1337,7 +1351,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="profile">
-  <h2 class="sec-title"><span class="sec-num">S20</span> 👤 Profile</h2>
+  <h2 class="sec-title"><span class="sec-num">S21</span> 👤 Profile</h2>
   <div class="card">
     <p>Your own account: name and company, the password you sign in with, your profile picture, and the devices your account is signed in on. A password change requires your current password to verify first, and it moves the account's session line — so the tab you pressed from is handed a fresh token and stays signed in, while other devices are not.</p>
     <ul>
@@ -1351,7 +1365,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="viral">
-  <h2 class="sec-title"><span class="sec-num">S21</span> 📣 Viral</h2>
+  <h2 class="sec-title"><span class="sec-num">S22</span> 📣 Viral</h2>
   <div class="card">
     <p>Viral actions — the extra things a participant can do to earn or unlock more, configured per campaign. Each action has a name and its own settings, and the screen shows the server's answer after every save rather than assuming it worked.</p>
     <ul>
@@ -1363,7 +1377,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="promo-codes">
-  <h2 class="sec-title"><span class="sec-num">S22</span> 🎟️ Promo Codes</h2>
+  <h2 class="sec-title"><span class="sec-num">S23</span> 🎟️ Promo Codes</h2>
   <div class="card">
     <p>Codes a participant can type to receive points. Each code carries its points, an optional maximum number of uses and an optional expiry — blank means unlimited uses, and blank means it never expires.</p>
     <ul>
@@ -1375,7 +1389,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="loyalty-secret-codes">
-  <h2 class="sec-title"><span class="sec-num">S23</span> 🤫 Loyalty Secret Codes</h2>
+  <h2 class="sec-title"><span class="sec-num">S24</span> 🤫 Loyalty Secret Codes</h2>
   <div class="card">
     <p>Secret codes handed to members — at a counter, in a group, on a receipt — that credit points when entered. Each carries its points, an optional use limit, an optional expiry, and a <strong>description shown to the member</strong> so the person redeeming it knows what it is for.</p>
     <ul>
@@ -1387,7 +1401,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="prizes">
-  <h2 class="sec-title"><span class="sec-num">S24</span> 🎁 Prizes</h2>
+  <h2 class="sec-title"><span class="sec-num">S25</span> 🎁 Prizes</h2>
   <div class="card">
     <p>What a spin can win, set per campaign with a prize pool. The <strong>chance</strong> column is the server's own calculation from the weights it stored, so what you read on this screen is what the wheel actually does — not a local guess.</p>
     <ul>
@@ -1399,7 +1413,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="wins">
-  <h2 class="sec-title"><span class="sec-num">S25</span> 🏆 Wins</h2>
+  <h2 class="sec-title"><span class="sec-num">S26</span> 🏆 Wins</h2>
   <div class="card">
     <p>Wins and redemptions per campaign. A winner is shown a redemption code the moment they win; this screen is where you find that code, see how many are still outstanding and mark one collected. The count line states wins on the campaign and outstanding wins on the page — two different numbers, deliberately.</p>
     <ul>
@@ -1411,7 +1425,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="entries">
-  <h2 class="sec-title"><span class="sec-num">S26</span> 📝 Entries</h2>
+  <h2 class="sec-title"><span class="sec-num">S27</span> 📝 Entries</h2>
   <div class="card">
     <p>Entries and answers per campaign, question by question. A row appears the moment someone submits the public entry form. When the campaign's own form has questions, the answers are shown against the participant who gave them.</p>
     <ul>
@@ -1423,7 +1437,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="offers">
-  <h2 class="sec-title"><span class="sec-num">S27</span> 🏷️ Offers</h2>
+  <h2 class="sec-title"><span class="sec-num">S28</span> 🏷️ Offers</h2>
   <div class="card">
     <p>Discount offers a business can put in front of customers, each with a name, a percentage and a cap on what the discount can be worth. The list shows every offer with its own edit and remove controls.</p>
     <ul>
@@ -1435,7 +1449,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="api-keys">
-  <h2 class="sec-title"><span class="sec-num">S28</span> 🔑 API Keys</h2>
+  <h2 class="sec-title"><span class="sec-num">S29</span> 🔑 API Keys</h2>
   <div class="card">
     <p>Keys that let other tools call IncentiveSwift on this account's behalf. A key is shown with its start, when it was created and when it was last used; the full value is never in the list. <strong>Key activity</strong> underneath records each view, so a key that is being looked at leaves a trace.</p>
     <ul>
@@ -1448,7 +1462,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="site-config">
-  <h2 class="sec-title"><span class="sec-num">S29</span> 🌐 Site Config</h2>
+  <h2 class="sec-title"><span class="sec-num">S30</span> 🌐 Site Config</h2>
   <div class="card">
     <p>Operator settings for how this deployment presents itself: SEO, analytics, the home page and legal content. It renders the stored document and saves the whole form back, so what the site shows is what this screen holds. Operators only.</p>
     <ul>
@@ -1461,7 +1475,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="settings">
-  <h2 class="sec-title"><span class="sec-num">S30</span> ⚙️ Settings</h2>
+  <h2 class="sec-title"><span class="sec-num">S31</span> ⚙️ Settings</h2>
   <div class="card">
     <p>This account's own settings: the mail server its outgoing campaign and loyalty mail goes through — host, port, credentials and from-address — with a <strong>Test</strong> button that sends one message, and the <strong>Email Branding</strong> card that puts your own logo, brand name and colour on the transactional mail this account sends.</p>
     <ul>
@@ -1474,7 +1488,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="feedback">
-  <h2 class="sec-title"><span class="sec-num">S31</span> 💬 Feedback</h2>
+  <h2 class="sec-title"><span class="sec-num">S32</span> 💬 Feedback</h2>
   <div class="card">
     <p>What customers told us: an idea, a bug or a complaint, with the account, the person, the app and the screen it came from. Each item shows whether it is <strong>Open</strong> or <strong>Handled</strong>; the header states how many are still open out of the total.</p>
     <ul>
@@ -1486,7 +1500,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="support-tickets">
-  <h2 class="sec-title"><span class="sec-num">S32</span> 🎫 Support Tickets</h2>
+  <h2 class="sec-title"><span class="sec-num">S33</span> 🎫 Support Tickets</h2>
   <div class="card">
     <p>The support queue: subject, account, status, priority, category and last update. The status chips filter the table, and <strong>Plan requests</strong> narrows it to workspaces that asked to move plan — the same request the plan screens produce.</p>
     <ul>
@@ -1498,7 +1512,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="workspaces">
-  <h2 class="sec-title"><span class="sec-num">S33</span> 🗂️ Workspaces</h2>
+  <h2 class="sec-title"><span class="sec-num">S34</span> 🗂️ Workspaces</h2>
   <div class="card">
     <p>The separate businesses under this account, each with its own campaigns, contacts and loyalty ledger. The table shows each workspace's name, which one is the default, and which one this session is active in.</p>
     <ul>
@@ -1511,7 +1525,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="domains">
-  <h2 class="sec-title"><span class="sec-num">S34</span> 🌐 Domains</h2>
+  <h2 class="sec-title"><span class="sec-num">S35</span> 🌐 Domains</h2>
   <div class="card">
     <p>Your own hostnames, pointed at this account. An account that owns a domain can serve its campaigns, loyalty pages and embeds on that host instead of ours, which is what keeps the experience in your brand rather than in ours.</p>
     <ul>
@@ -1525,7 +1539,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="surfaces">
-  <h2 class="sec-title"><span class="sec-num">S35</span> 📱 Surfaces</h2>
+  <h2 class="sec-title"><span class="sec-num">S36</span> 📱 Surfaces</h2>
   <div class="card">
     <p>The named places your experiences run: a kiosk screen in the lobby, a tablet at the counter, a pop-up widget on your site. One row per place, so a report can say which place a scan, a win or an entry came from.</p>
     <ul>

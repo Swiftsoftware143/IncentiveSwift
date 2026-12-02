@@ -192,7 +192,8 @@ pub async fn list_fraud(
 ) -> Result<Json<Value>, AppError> {
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
     let rows = sqlx::query(
-        "SELECT id, reason, detail, ip, referee_email, status, created_at, cleared_at \
+        "SELECT id, reason, detail, ip, referee_email, status, created_at, cleared_at, \
+                cleared_by, cleared_via, clear_note \
          FROM referral_fraud_flags WHERE campaign_id = $1 ORDER BY created_at DESC LIMIT 100",
     )
     .bind(campaign.id)
@@ -205,20 +206,37 @@ pub async fn list_fraud(
     Ok(Json(json!({
         "campaign_slug": campaign.slug,
         "open": open,
-        "flags": rows.into_iter().map(|r| json!({
-            "id": r.get::<Uuid, _>("id"),
-            "reason": r.get::<String, _>("reason"),
-            "detail": r.get::<String, _>("detail"),
-            "ip": r.get::<Option<String>, _>("ip"),
-            "referee_email": r.get::<Option<String>, _>("referee_email"),
-            "status": r.get::<String, _>("status"),
-            "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
-            "cleared_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("cleared_at"),
-        })).collect::<Vec<_>>(),
+        "flags": rows.into_iter().map(|r| {
+            let reason = r.get::<String, _>("reason");
+            json!({
+                "id": r.get::<Uuid, _>("id"),
+                "reason": reason,
+                // The sentence the operator reads. The vocabulary itself is the engine's; the
+                // screen never invents a label for a rule it does not know.
+                "reason_label": referral_engine::reason_label(&reason),
+                "detail": r.get::<String, _>("detail"),
+                "ip": r.get::<Option<String>, _>("ip"),
+                "referee_email": r.get::<Option<String>, _>("referee_email"),
+                "status": r.get::<String, _>("status"),
+                "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+                "cleared_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("cleared_at"),
+                "cleared_by": r.get::<Option<String>, _>("cleared_by"),
+                "cleared_via": r.get::<Option<String>, _>("cleared_via"),
+                "clear_note": r.get::<Option<String>, _>("clear_note"),
+            })
+        }).collect::<Vec<_>>(),
         "guide": "Each row is a referral reward that was REFUSED and why: the same person, the \
                   same address, or too many referrals from one code in an hour. Clearing a row \
-                  records that you looked at it; it does not pay the points.",
+                  records who looked at it and why; it does not pay the points.",
     })))
+}
+
+/// The body of a clear. The note is the audit trail — an empty one is refused, because a `cleared_at`
+/// with no reviewer and no reason is exactly the state this route exists to end.
+#[derive(Deserialize, Default)]
+pub struct ClearFraudBody {
+    #[serde(default)]
+    pub note: String,
 }
 
 /// POST /api/v1/campaigns/{ident}/referral-fraud/{id}/clear
@@ -226,27 +244,64 @@ pub async fn clear_fraud(
     State(state): State<AppState>,
     Path((ident, flag_id)): Path<(String, String)>,
     user: AuthenticatedUser,
+    body: Option<Json<ClearFraudBody>>,
 ) -> Result<Json<Value>, AppError> {
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
     let flag_id = Uuid::parse_str(&flag_id)
         .map_err(|_| AppError::NotFound("Referral flag not found".to_string()))?;
-    let res = sqlx::query(
-        "UPDATE referral_fraud_flags SET status = 'cleared', cleared_at = now() \
-         WHERE id = $1 AND campaign_id = $2 AND status = 'open'",
+
+    let note = body
+        .as_ref()
+        .map(|j| j.0.note.trim().to_string())
+        .unwrap_or_default();
+    if note.chars().count() < 3 {
+        return Err(AppError::BadRequest(
+            "Say why you are clearing this flag — the note is saved with your name.".to_string(),
+        ));
+    }
+    if note.chars().count() > 500 {
+        return Err(AppError::BadRequest(
+            "Keep the audit note under 500 characters.".to_string(),
+        ));
+    }
+
+    // Who: the signed-in operator. A support session says so, because "cleared by the customer" and
+    // "cleared for the customer" must not look identical in the audit row.
+    let cleared_by = match &user.impersonating {
+        Some(customer) => format!("{} (support session for {customer})", user.email),
+        None => user.email.clone(),
+    };
+    let cleared_via = match &user.impersonating {
+        Some(_) => "console (support session)",
+        None => "console",
+    };
+
+    let row = sqlx::query(
+        "UPDATE referral_fraud_flags SET status = 'cleared', cleared_at = now(), \
+                cleared_by = $3, cleared_via = $4, clear_note = $5 \
+         WHERE id = $1 AND campaign_id = $2 AND status = 'open' \
+         RETURNING cleared_at",
     )
     .bind(flag_id)
     .bind(campaign.id)
-    .execute(&state.db)
+    .bind(&cleared_by)
+    .bind(cleared_via)
+    .bind(&note)
+    .fetch_optional(&state.db)
     .await?;
-    if res.rows_affected() == 0 {
+    let Some(row) = row else {
         return Err(AppError::NotFound(
             "That referral flag is not open on this campaign.".to_string(),
         ));
-    }
+    };
     Ok(Json(json!({
         "id": flag_id,
         "status": "cleared",
-        "message": "Flag cleared. The refused reward was not paid and stays unpaid.",
+        "cleared_by": cleared_by,
+        "cleared_via": cleared_via,
+        "clear_note": note,
+        "cleared_at": row.get::<chrono::DateTime<chrono::Utc>, _>("cleared_at"),
+        "message": "Flag cleared. Who cleared it and why is on the row; the refused reward was not paid and stays unpaid.",
     })))
 }
 
