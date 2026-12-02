@@ -617,8 +617,7 @@ pub async fn ensure_default_badges(
             "INSERT INTO loyalty_badges \
              (account_id, campaign_id, key, name, description, rule_kind, threshold, color) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
-             ON CONFLICT (account_id, COALESCE(campaign_id, '00000000-0000-0000-0000-000000000000'::uuid), key) \
-             DO NOTHING",
+             ON CONFLICT DO NOTHING",
         )
         .bind(account_id)
         .bind(campaign_id)
