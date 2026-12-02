@@ -1290,12 +1290,12 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 <section id="growth">
   <h2 class="sec-title"><span class="sec-num">S16</span> 🌱 Growth (referrals, badges, VIP)</h2>
   <div class="card">
-    <p>How a campaign grows itself, one concern per card. <span id="referral-ladder"></span><strong>Referral ladder</strong> is its own screen in the sidebar: what one referral pays, per campaign — open it to change the numbers. This screen keeps the rest: the standings, badge rules, VIP levels and the white-label widgets.</p>
+    <p>How a campaign grows itself, one concern per card. <span id="referral-ladder"></span><strong>Referral ladder</strong> is its own screen in the sidebar: what one referral pays, per campaign — open it to change the numbers. This screen keeps the standings, VIP levels and the white-label widgets; the badge rules and their holders have their own screen (<strong>Badges</strong>).</p>
     <ul>
       <li><strong>Referral ladder</strong> (own screen) — set what the sharer and the friend earn, the milestone bonus every N joined friends, the hourly ceiling and the same-IP refusal. It also reads back what the ladder has actually paid, by side, so a friend-side zero is visible instead of hidden.</li>
       <li>Pick the campaign first: a ladder belongs to one campaign, and a campaign with no loyalty programme says so on that screen — a referral pays into a member's points balance, so there is nothing to save into until a programme exists.</li>
       <li><strong>Referral fraud</strong> (own screen) — the rewards those abuse rules refused, each with the rule that fired, and a clear that records who reviewed it and why. The reward stays unpaid either way.</li>
-      <li>Badge rules award a badge by their own rule from then on; VIP levels multiply every point a member earns.</li>
+      <li>Badge rules and the members they were awarded to are on their own <strong>Badges</strong> screen; VIP levels multiply every point a member earns and are read here.</li>
       <li>Save and re-read — the numbers shown afterwards are the server's, never the form's.</li>
     </ul>
   </div>
@@ -1547,6 +1547,20 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li><strong>Rename</strong> changes only the label, so it is safe to do when a device moves.</li>
       <li><strong>Remove</strong> deletes the surface; the screen asks first, because anything embedded with it stops being able to identify itself.</li>
       <li>The rest of a surface's configuration document is read and written through the <strong>MCP tools</strong>, not this screen — this screen is where the name and the list of places are managed.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="badges">
+  <h2 class="sec-title"><span class="sec-num">S37</span> 🏅 Badges</h2>
+  <div class="card">
+    <p>A badge is a <strong>rule</strong>, never a tag a person applies. Each rule names a real total — points balance, lifetime points, joined friends, check-ins or the current check-in streak — and a threshold. When a reward lands, the referral and loyalty engine evaluates every active rule against that member's own totals and records the award itself. A badge on a member's record is therefore evidence of something the member actually did.</p>
+    <ul>
+      <li>Pick the campaign first: a badge rule belongs to one campaign (a rule saved without a campaign would apply to every campaign in the account).</li>
+      <li><strong>Add a badge rule</strong> takes a key (lowercase letters, digits, underscores — the badge's stable name), a name, the rule and its threshold, an optional description and a colour.</li>
+      <li><strong>Holders</strong> under each rule are the members the engine awarded it to, with the rule snapshot that awarded it in the awards table below — the first name and last initial only, the same shortening the public leaderboard uses.</li>
+      <li><strong>Delete</strong> retires the definition: no member is untagged, awards already earned stay on the record, and the rule awards nobody from then on. A badge is history, not a permission.</li>
+      <li>The same list and the same create exist over MCP and the API key (<code>GET/POST /api/v1/campaigns/:slug/badges</code>, <code>incentiveswift_list_badges</code>, <code>incentiveswift_create_badge</code>, <code>incentiveswift_delete_badge</code>). There is deliberately no "award this badge to this person" call — that would be the manual tag the rule engine exists to replace.</li>
     </ul>
   </div>
 </section>

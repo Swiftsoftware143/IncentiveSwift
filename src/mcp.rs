@@ -6534,6 +6534,68 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         );
     }
 
+    // incentiveswift_delete_badge ────────────────────────────────────────────
+    // The console's Delete asks for the same thing this tool does: RETIRE the definition. Awards
+    // already held stay on the member's record — a badge is history, not a permission — so this is
+    // deliberately not a DELETE that would rewrite what members earned.
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_delete_badge",
+                "Retire a badge RULE on a campaign (by id or key). No member is untagged: awards already earned stay on the member's record, and no new award is given from this rule afterwards.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "campaign": { "type": "string" },
+                    "badge": { "type": "string", "description": "The badge id (uuid) or its key." }
+                },
+                "required": ["campaign", "badge"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let badge = ctx.str_arg(&args, "badge")?.trim().to_string();
+                    if badge.is_empty() {
+                        return Err(ToolError::Invalid("badge is required".into()));
+                    }
+                    let cid: Uuid = sqlx::query_scalar(
+                        "SELECT id FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                    .ok_or(ToolError::NotFound)?;
+                    let retired = sqlx::query_scalar::<_, String>(
+                        "UPDATE loyalty_badges SET is_active = false, updated_at = now() \
+                         WHERE account_id = $1 AND is_active = true \
+                           AND (campaign_id = $2 OR campaign_id IS NULL) \
+                           AND (id::text = $3 OR key = $3) \
+                         RETURNING key",
+                    )
+                    .bind(account)
+                    .bind(cid)
+                    .bind(&badge)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                    .ok_or(ToolError::NotFound)?;
+                    Ok(json!({
+                        "campaign_id": cid,
+                        "key": retired,
+                        "message": "Badge retired. Members who already earned it keep it."
+                    }))
+                })
+            },
+        );
+    }
+
     // incentiveswift_clear_referral_fraud ────────────────────────────────────
     {
         let pool = pool.clone();

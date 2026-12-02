@@ -107,6 +107,14 @@ pub async fn checkin(
                 new_balance
             };
             let current_tier = member_tier_name(&state.db, program.id, contact_id).await?;
+
+            // BADGES OFF A CHECK-IN (kanban t_93a03b63). `referral_engine::evaluate_badges` is the
+            // ONLY writer of `member_badges`, and until now it ran only after a referral credit —
+            // so the `checkins` and `streak` rule kinds an owner can define on the Badges screen
+            // could NEVER be awarded. The rule engine reads the member's real totals, so a check-in
+            // is exactly the event that satisfies those rules. Best-effort on purpose: a badge is a
+            // record of what a member did, never a permission, so it must not fail the check-in.
+            award_badges_for_program(&state, program.id, contact_id).await;
             // THE MEMBER'S OWN REFERRAL HANDLE (2026-11-08). Every online-loyalty endpoint resolves
             // a member by this code, and the member's page has no other way to learn it — it is what
             // their sharing link is built from. Read back from the row this check-in just credited
@@ -157,6 +165,35 @@ pub async fn checkin(
             "status": "credit_pool_exhausted",
             "message": message,
         }))),
+    }
+}
+
+/// Award the campaign badges a check-in just qualified this member for (kanban t_93a03b63).
+///
+/// A badge rule lives on a CAMPAIGN (`loyalty_badges.campaign_id`), so the programme is resolved to
+/// the campaign that points at it — forward column first, then a programme that names the campaign
+/// (the same three pointers `referral_engine::load_campaign` documents). A programme that belongs to
+/// no campaign has no badge rules to evaluate, so it returns quietly.
+///
+/// Never fails the check-in: the rule engine is read-only against the member's totals and the only
+/// write is `member_badges` (idempotent through its `(contact_id, badge_id)` unique index).
+async fn award_badges_for_program(state: &AppState, program_id: Uuid, contact_id: Uuid) {
+    let campaign_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT c.id FROM campaigns c \
+          WHERE c.loyalty_program_id = $1 \
+             OR EXISTS (SELECT 1 FROM loyalty_programs lp WHERE lp.id = $1 AND lp.campaign_id = c.id) \
+          ORDER BY (c.loyalty_program_id = $1) DESC, c.created_at LIMIT 1",
+    )
+    .bind(program_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+    let Some(campaign_id) = campaign_id else {
+        return;
+    };
+    if let Ok(camp) = crate::referral_engine::load_campaign(&state.db, campaign_id).await {
+        let _ = crate::referral_engine::evaluate_badges(state, &camp, contact_id).await;
     }
 }
 

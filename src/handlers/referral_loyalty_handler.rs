@@ -335,7 +335,14 @@ async fn active_badges(
 ) -> Result<Vec<Value>, AppError> {
     let rows = sqlx::query(
         "SELECT b.id, b.key, b.name, b.description, b.rule_kind, b.threshold, b.color, \
-                (SELECT COUNT(*) FROM member_badges mb WHERE mb.badge_id = b.id) AS awarded \
+                (SELECT COUNT(*) FROM member_badges mb WHERE mb.badge_id = b.id) AS awarded, \
+                (SELECT json_agg(x.nm ORDER BY x.awarded_at DESC) FROM ( \
+                    SELECT COALESCE(NULLIF(trim(c.first_name), ''), 'Member') \
+                           || CASE WHEN NULLIF(trim(c.last_name), '') IS NOT NULL \
+                                   THEN ' ' || left(trim(c.last_name), 1) || '.' ELSE '' END AS nm, \
+                           mb.awarded_at \
+                    FROM member_badges mb LEFT JOIN contacts c ON c.id = mb.contact_id \
+                    WHERE mb.badge_id = b.id ORDER BY mb.awarded_at DESC LIMIT 20) x) AS holders \
          FROM loyalty_badges b \
          WHERE b.account_id = $1 AND b.is_active = true AND (b.campaign_id = $2 OR b.campaign_id IS NULL) \
          ORDER BY b.threshold, b.name",
@@ -356,6 +363,9 @@ async fn active_badges(
                 "threshold": r.get::<i32, _>("threshold"),
                 "color": r.get::<String, _>("color"),
                 "awarded": r.get::<i64, _>("awarded"),
+                // json_agg is NULL when nobody holds the badge yet — decode the option rather than
+                // letting a NULL kill the process (panic=abort).
+                "holders": r.get::<Option<Value>, _>("holders").unwrap_or_else(|| json!([])),
             })
         })
         .collect())
@@ -373,11 +383,17 @@ pub async fn get_badges(
     let _ =
         referral_engine::ensure_default_badges(&state.db, campaign.account_id, campaign.id).await;
     let badges = active_badges(&state, campaign.account_id, campaign.id).await?;
+    // Only awards of badges that are STILL ACTIVE: retiring a rule must clear this screen (the
+    // holder list and the awards list both stop naming it), while the member's own record keeps the
+    // badge it earned — `member_badges` rows are never deleted.
     let awarded = sqlx::query(
-        "SELECT mb.awarded_at, mb.reason, b.name, b.key \
-         FROM member_badges mb JOIN loyalty_badges b ON b.id = mb.badge_id \
+        "SELECT mb.awarded_at, mb.reason, b.name, b.key, mb.badge_id, \
+                COALESCE(NULLIF(trim(c.first_name), ''), 'Member') AS first_name, \
+                COALESCE(NULLIF(trim(c.last_name), ''), '') AS last_name \
+         FROM member_badges mb JOIN loyalty_badges b ON b.id = mb.badge_id AND b.is_active = true \
+         LEFT JOIN contacts c ON c.id = mb.contact_id \
          WHERE mb.account_id = $1 AND (mb.campaign_id = $2 OR mb.campaign_id IS NULL) \
-         ORDER BY mb.awarded_at DESC LIMIT 25",
+         ORDER BY mb.awarded_at DESC LIMIT 50",
     )
     .bind(campaign.account_id)
     .bind(campaign.id)
@@ -386,12 +402,29 @@ pub async fn get_badges(
     Ok(Json(json!({
         "campaign_slug": campaign.slug,
         "badges": badges,
-        "recent_awards": awarded.into_iter().map(|r| json!({
-            "badge": r.get::<String, _>("name"),
-            "key": r.get::<String, _>("key"),
-            "reason": r.get::<String, _>("reason"),
-            "at": r.get::<chrono::DateTime<chrono::Utc>, _>("awarded_at"),
-        })).collect::<Vec<_>>(),
+        "recent_awards": awarded.into_iter().map(|r| {
+            // Same shortened form the public leaderboard uses (first name + last initial): the
+            // operator needs to see WHO holds a badge, not to read a customer's full address here.
+            // Both decoded as Option on purpose: `last_name` is NULLABLE on contacts and the rowget
+            // gate is right that a plain String decode panics (panic=abort) on a member with no
+            // surname — 3/7 rows hold NULL today.
+            let first = r
+                .get::<Option<String>, _>("first_name")
+                .unwrap_or_else(|| "Member".to_string());
+            let last = r.get::<Option<String>, _>("last_name").unwrap_or_default();
+            let member = match last.trim().chars().next() {
+                Some(i) => format!("{first} {i}."),
+                None => first,
+            };
+            json!({
+                "badge_id": r.get::<Uuid, _>("badge_id"),
+                "badge": r.get::<String, _>("name"),
+                "key": r.get::<String, _>("key"),
+                "member": member,
+                "reason": r.get::<String, _>("reason"),
+                "at": r.get::<chrono::DateTime<chrono::Utc>, _>("awarded_at"),
+            })
+        }).collect::<Vec<_>>(),
         "rule_kinds": RULE_KINDS,
         "guide": "A badge is a rule — points reached, friends joined, check-ins made, or a streak \
                   length — and the engine awards it the moment a member's real totals satisfy it. \
