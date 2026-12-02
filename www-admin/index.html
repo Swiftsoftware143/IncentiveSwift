@@ -4409,29 +4409,62 @@ const Workspaces = () => {
 
 // ---- LEADS ----
 const LeadsView = () => {
-  const st = viewState('leads', { list: [], search: '' });
-  const load = async () => { try { const data = await API.get('/leads'); st.list = Array.isArray(data.leads||data) ? (data.leads||data) : []; renderApp(); } catch(e) { console.error(e); } };
-  if (!st._loaded) { st._loaded = true; load(); }
-  const filtered = st.list.filter(l => !st.search || (l.email||'').toLowerCase().includes(st.search.toLowerCase()) || (l.first_name||'').toLowerCase().includes(st.search.toLowerCase()) || (l.last_name||'').toLowerCase().includes(st.search.toLowerCase()) || (l.campaign||'').toLowerCase().includes(st.search.toLowerCase()));
+  const st = viewState('leads', { list: [], search: '', campaignId: '', campaigns: [] });
+  const load = async () => {
+    try {
+      // The campaign filter goes to the SERVER (a client-side filter on a 200-row newest-first
+      // answer would hide a chosen campaign's older leads behind other campaigns' newer ones).
+      const qs = st.campaignId ? '?campaign_id=' + encodeURIComponent(st.campaignId) : '';
+      const data = await API.get('/leads' + qs);
+      st.list = Array.isArray(data.leads || data) ? (data.leads || data) : [];
+      renderApp();
+    } catch (e) { console.error(e); }
+  };
+  const loadCampaigns = async () => {
+    try {
+      const d = await API.get('/campaigns');
+      st.campaigns = (d && (d.campaigns || d)) || [];
+      renderApp();
+    } catch (e) { console.error(e); }
+  };
+  if (!st._loaded) { st._loaded = true; load(); loadCampaigns(); }
+  const q = st.search.toLowerCase();
+  const filtered = st.list.filter(l => !q || [l.email, l.first_name, l.last_name, l.campaign, l.outcome, (l.tags || []).join(' ')].some(v => String(v || '').toLowerCase().includes(q)));
+  const crmBadge = l => {
+    const s = (l.crm_status || '').toLowerCase();
+    const synced = s === 'synced' || s === 'sent' || s === 'ok' || !!l.crm_synced_at;
+    if (synced) return html`<span class="text-xs px-2 py-0.5 rounded bg-green-100 text-green-700">In CoreSwift</span>`;
+    if (s === 'failed' || s === 'error') return html`<span class="text-xs px-2 py-0.5 rounded bg-red-100 text-red-700">Failed</span>`;
+    return html`<span class="text-xs text-gray-400">—</span>`;
+  };
   return html`<div>
-    <div class="flex items-center justify-between mb-4">
-      <div><h2 class="text-xl font-bold">Leads</h2><p class="text-sm text-gray-500">Entries and contacts from campaigns</p></div>
-      <input class="border rounded px-3 py-1.5 text-sm w-48" placeholder="Search..." value=${st.search} onInput=${e => { st.search = e.target.value; renderApp(); }} />
+    <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
+      <div><h2 class="text-xl font-bold">Leads</h2><p class="text-sm text-gray-500">Everyone your campaigns captured — filter by campaign, or search any field</p></div>
+      <div class="flex items-center gap-2">
+        <select class="border rounded px-3 py-1.5 text-sm" value=${st.campaignId} onChange=${e => { st.campaignId = e.target.value; load(); }}>
+          <option value="">All campaigns</option>
+          ${(st.campaigns || []).map(c => html`<option value=${c.id}>${c.name}</option>`)}
+        </select>
+        <input class="border rounded px-3 py-1.5 text-sm w-48" placeholder="Search..." value=${st.search} onInput=${e => { st.search = e.target.value; renderApp(); }} />
+      </div>
     </div>
     <div class="card overflow-hidden">
       <table class="table w-full">
-        <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Campaign</th><th>Date</th></tr></thead>
+        <thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Campaign</th><th>Score</th><th>Tags</th><th>CRM</th><th>Date</th></tr></thead>
         <tbody>
           ${filtered.map(l => html`<tr>
             <td class="font-medium text-sm">${[l.first_name,l.last_name].filter(Boolean).join(' ') || '—'}</td>
             <td class="text-sm">${l.email||'—'}</td>
             <td class="text-sm">${l.phone||'—'}</td>
             <td class="text-sm">${l.campaign||'—'}</td>
+            <td class="text-sm">${l.score != null ? html`<span>${l.score}</span>${l.outcome ? html` <span class="text-gray-500">· ${l.outcome}</span>` : null}` : '—'}</td>
+            <td class="text-sm">${(l.tags && l.tags.length) ? l.tags.map(t => html`<span class="text-xs px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 mr-1">${t}</span>`) : '—'}</td>
+            <td>${crmBadge(l)}</td>
             <td class="text-sm text-gray-500">${l.created_at ? new Date(l.created_at).toLocaleDateString() : '—'}</td>
           </tr>`)}
         </tbody>
       </table>
-      ${!filtered.length ? html`<div class="text-center text-gray-400 py-8">No leads yet</div>` : null}
+      ${!filtered.length ? html`<div class="text-center text-gray-400 py-8">No leads yet${st.campaignId ? ' for this campaign' : ''}</div>` : null}
     </div>
   </div>`;
 };

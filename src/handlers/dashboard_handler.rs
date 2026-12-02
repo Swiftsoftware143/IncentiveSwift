@@ -3,7 +3,11 @@
 use crate::error::AppError;
 use crate::security::auth::AuthenticatedUser;
 use crate::state::AppState;
-use axum::{extract::State, Json};
+use axum::{
+    extract::{Query, State},
+    Json,
+};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -213,18 +217,52 @@ pub async fn dashboard_activity(
 }
 
 /// GET /api/v1/leads - list all entries as leads
+/// Query for `GET /api/v1/leads` — the Leads screen filters by campaign.
+///
+/// Why server-side and not only in the browser: the route answers at most 200 rows, newest first,
+/// so a client-side filter on a busy workspace would hide older leads of the chosen campaign behind
+/// newer leads of every other campaign. The filter is applied in SQL, before the limit.
+#[derive(Deserialize)]
+pub struct LeadsQuery {
+    pub campaign_id: Option<String>,
+}
+
 pub async fn list_leads(
     State(state): State<AppState>,
     user: AuthenticatedUser,
+    Query(q): Query<LeadsQuery>,
 ) -> Result<Json<Value>, AppError> {
     let account_id = Uuid::parse_str(&user.account_id)
         .map_err(|_| AppError::BadRequest("Invalid account ID".to_string()))?;
+    // A malformed campaign id is a 400, never a silently-unfiltered answer: an operator who picks
+    // one campaign and receives every campaign's leads has been told the filter works when it does
+    // not.
+    let campaign_filter: Option<Uuid> = match q.campaign_id.as_deref().map(str::trim) {
+        Some("") | None => None,
+        Some(raw) => Some(
+            Uuid::parse_str(raw)
+                .map_err(|_| AppError::BadRequest("campaign_id must be a uuid".to_string()))?,
+        ),
+    };
     let rows = sqlx::query(
-        r#"SELECT e.id, ct.email, ct.phone, ct.first_name, ct.last_name, c.name as campaign_name, e.created_at
+        r#"-- A lead is an entry of a campaign this account owns (see src/features.rs). The row carries
+           -- the capture's own numbers: score, resolved outcome, the tags the capture applied, and
+           -- the contact's CoreSwift sync state, so the screen can show a lead's whole story instead
+           -- of only who it is.
+           SELECT e.id, ct.email, ct.phone, ct.first_name, ct.last_name,
+                  c.id AS campaign_id, c.name AS campaign_name, e.created_at,
+                  e.score, e.outcome, e.tags_applied,
+                  ct.coreswift_sync_status, ct.coreswift_synced_at
            FROM entries e JOIN campaigns c ON c.id = e.campaign_id
            LEFT JOIN contacts ct ON ct.id = e.contact_id
-           WHERE c.account_id = $1 ORDER BY e.created_at DESC LIMIT 100"#,
-    ).bind(account_id).fetch_all(&state.db).await?;
+           WHERE c.account_id = $1
+             AND ($2::uuid IS NULL OR e.campaign_id = $2)
+           ORDER BY e.created_at DESC LIMIT 200"#,
+    )
+    .bind(account_id)
+    .bind(campaign_filter)
+    .fetch_all(&state.db)
+    .await?;
     let mut leads: Vec<Value> = Vec::new();
     for row in &rows {
         use sqlx::Row;
@@ -234,7 +272,13 @@ pub async fn list_leads(
             "phone": row.get::<Option<String>,_>("phone"),
             "first_name": row.get::<Option<String>,_>("first_name"),
             "last_name": row.get::<Option<String>,_>("last_name"),
+            "campaign_id": row.get::<Uuid,_>("campaign_id"),
             "campaign": row.get::<String,_>("campaign_name"),
+            "score": row.get::<Option<i32>,_>("score"),
+            "outcome": row.get::<Option<String>,_>("outcome"),
+            "tags": row.get::<Option<Vec<String>>,_>("tags_applied").unwrap_or_default(),
+            "crm_status": row.get::<Option<String>,_>("coreswift_sync_status"),
+            "crm_synced_at": row.get::<Option<chrono::DateTime<chrono::Utc>>,_>("coreswift_synced_at"),
             // TIMESTAMPTZ, not TIMESTAMP — same decode defect as `dashboard_activity` above: a
             // `NaiveDateTime` here PANICS the worker (measured live: it restarted the API process,
             // kanban t_04553fa6). The admin console's Leads view renders this route
@@ -242,7 +286,7 @@ pub async fn list_leads(
             "created_at": row.get::<chrono::DateTime<chrono::Utc>,_>("created_at"),
         }));
     }
-    Ok(Json(json!({"leads": leads})))
+    Ok(Json(json!({ "leads": leads })))
 }
 
 /// GET /api/v1/plans (public - no auth required)
