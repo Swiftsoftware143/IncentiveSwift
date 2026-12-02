@@ -29,6 +29,12 @@ pub async fn health_check(State(state): State<AppState>) -> (StatusCode, Json<Va
         "service": "incentiveswift-api",
         "database": if db_ok { "ok" } else { "unreachable" },
         "version": "0.1.0",
+        // Provenance, embedded by build.rs at COMPILE time (kanban t_1b5b728e). A deploy proof can
+        // then compare this against the repo HEAD: a stale image or a restart that shipped nothing
+        // answers a different commit instead of looking healthy. `-dirty` is part of the string on
+        // purpose — a binary built from an uncommitted tree must never claim a clean commit.
+        "commit": option_env!("BUILD_COMMIT").unwrap_or("unknown"),
+        "built_at": option_env!("BUILD_TIME").unwrap_or("unknown"),
     });
 
     if db_ok {
