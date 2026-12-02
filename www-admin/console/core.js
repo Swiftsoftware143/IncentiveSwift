@@ -529,6 +529,6 @@ async function submitFeedback() {
    the module contract. Exporting them HERE (not re-declaring per module) keeps ONE API object and
    ONE S state: a second copy would give each module its own token and its own view state. */
 export {
-  API, S, _get, _patch, viewState, renderApp, setViewHash,
+  API, S, _get, _patch, viewState, renderApp, setViewHash, plural,
   loadBuyRequests, feedbackToast, isOperatorSession, IMPERSONATION_KEYS
 };
