@@ -51,6 +51,9 @@ pub mod account_mint;
 // the lib could not see it and `cargo check` said "cannot find `billing` in `crate`".
 pub mod billing;
 pub mod body_deadline;
+pub mod campaign_clock;
+pub mod campaign_emails;
+
 pub mod branding;
 pub mod compliance;
 pub mod config;

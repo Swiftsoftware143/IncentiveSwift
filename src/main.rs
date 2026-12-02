@@ -53,6 +53,8 @@ pub mod account_mint;
 pub mod billing;
 mod body_deadline;
 pub mod branding;
+mod campaign_clock;
+mod campaign_emails;
 pub mod compliance;
 mod compliance_events;
 mod config;
@@ -211,6 +213,8 @@ async fn main() -> anyhow::Result<()> {
 
     // Start background email ticker (flushes scheduled follow-ups/reminders)
     email_queue::spawn_email_ticker(state.clone());
+    // The campaign clock: midpoint / 24-hour last chance / wrap-up, fired from campaign dates.
+    campaign_clock::spawn_campaign_clock(state.clone());
 
     // Retire harness-tagged workspaces older than the fleet's 14-day residue window (kanban cron
     // 2026-11-09). The signup door already stamps `accounts.probe_harness` from the harness header
@@ -907,6 +911,30 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/api/v1/campaigns/:slug/earn/verify",
             post(handlers::viral_handler::verify_earn_action),
+        )
+        .route(
+            "/api/v1/admin/campaign-email-defaults",
+            get(crate::campaign_emails::list_defaults),
+        )
+        .route(
+            "/api/v1/admin/campaign-email-defaults/:family/:trigger",
+            put(crate::campaign_emails::update_default),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/emails",
+            get(crate::campaign_emails::list_campaign_emails),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/emails/:id",
+            put(crate::campaign_emails::update_campaign_email),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/schedule",
+            put(crate::campaign_clock::set_schedule),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/clock/run",
+            post(crate::campaign_clock::run_clock_now),
         )
         .route(
             "/api/v1/campaigns/:slug/leaderboard",

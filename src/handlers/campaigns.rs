@@ -345,6 +345,14 @@ pub async fn create_campaign(
     };
 
     let campaign = campaigns::create_campaign(&state.db, &input).await?;
+    // Every new campaign starts with its six lifecycle emails, pre-filled for the mechanic the
+    // tenant picked (David 2026-12-02). Seeding is idempotent and never overwrites an edit, so a
+    // failure here must not fail the campaign: the operator panel re-seeds on first open.
+    if let Err(e) =
+        crate::campaign_emails::seed_defaults(&state.db, campaign.id, &campaign.r#type).await
+    {
+        tracing::warn!(campaign = %campaign.slug, "campaign email seeding failed: {e}");
+    }
     Ok(Json(json!({ "campaign": campaign })))
 }
 

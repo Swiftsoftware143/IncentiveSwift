@@ -8350,22 +8350,57 @@ const PromoCodes = () => {
 const ViralActions = () => {
   const blankAction = () => ({ label: '', description: '', points_per_click: 25, max_clicks_per_contact: 1, redirect_url: '', verification_type: 'auto_approve_all', expected_answer: '', verification_label: '' });
   const blankCode = () => ({ code: '', points: 50, max_uses: '' });
-  const st = viewState('viral', { campaigns: [], campaignId: '', channels: [], codes: [], msg: null, af: blankAction(), cf: blankCode(), openA: false, openC: false });
+  const st = viewState('viral', { campaigns: [], campaignId: '', channels: [], codes: [], msg: null, af: blankAction(), cf: blankCode(), openA: false, openC: false, start: '', end: '', fired: [], emails: [], editId: null, eSubject: '', eBody: '' });
   if (!st.af) st.af = blankAction();
   if (!st.cf) st.cf = blankCode();
   const cur = () => (st.campaigns || []).find(c => c.id === st.campaignId) || {};
+  // datetime-local wants `YYYY-MM-DDTHH:MM` in LOCAL time; the server stores UTC.
+  const toLocalInput = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    const pad = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  };
+  const applyScheduleFields = () => {
+    const c = (st.campaigns || []).find(x => x.id === st.campaignId) || {};
+    st.start = toLocalInput(c.starts_at);
+    st.end = toLocalInput(c.ends_at);
+  };
+  const saveSchedule = async () => {
+    const c = cur();
+    const body = {};
+    if (st.start) body.starts_at = new Date(st.start).toISOString();
+    if (st.end) body.ends_at = new Date(st.end).toISOString();
+    try {
+      await API.put('/campaigns/' + encodeURIComponent(c.slug) + '/schedule', body);
+      st.msg = { kind: 'ok', text: 'Schedule saved. The clock fires the halfway boost, the 24-hour last chance and the wrap-up.' };
+      st.fired = [];
+      await loadCampaigns();
+    } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
+  };
+  const runClock = async () => {
+    const c = cur();
+    try {
+      const r = await API.post('/campaigns/' + encodeURIComponent(c.slug) + '/clock/run', {});
+      st.fired = (r && r.fired) || [];
+      st.msg = { kind: st.fired.length ? 'ok' : 'err', text: st.fired.length ? 'Queued the due lifecycle emails.' : 'Nothing is due yet — set a closing date in the past half of the window to test.' };
+      renderApp();
+    } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
+  };
 
   const loadAll = async () => {
     const c = cur();
     if (!c || !c.slug) return;
     try {
-      const [a, s] = await Promise.all([
+      const [a, s, m] = await Promise.all([
         API.get('/campaigns/' + encodeURIComponent(c.slug) + '/earn-channels'),
         API.get('/campaigns/' + st.campaignId + '/secret-codes'),
+        API.get('/campaigns/' + encodeURIComponent(c.slug) + '/emails'),
       ]);
       st.channels = (a && (a.earn_channels || a)) || [];
       const sp = (s && (s.data || s)) || {};
       st.codes = sp.secret_codes || [];
+      st.emails = (m && m.templates) || [];
       renderApp();
     } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
   };
@@ -8374,6 +8409,7 @@ const ViralActions = () => {
       const d = await API.get('/campaigns');
       st.campaigns = (d && (d.campaigns || d)) || [];
       if (!st.campaignId && st.campaigns[0]) st.campaignId = st.campaigns[0].id;
+      applyScheduleFields();
       renderApp();
       loadAll();
     } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
@@ -8430,6 +8466,15 @@ const ViralActions = () => {
     catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
   };
 
+  const editEmail = (t) => { st.editId = t.id; st.eSubject = t.subject; st.eBody = t.body; renderApp(); };
+  const saveEmail = async () => {
+    try {
+      await API.put('/campaigns/' + encodeURIComponent(cur().slug) + '/emails/' + st.editId, { subject: st.eSubject, body: st.eBody });
+      st.msg = { kind: 'ok', text: 'Template saved — the next send uses your words.' };
+      st.editId = null; await loadAll();
+    } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
+  };
+
   const vtype = { auto_approve_all: 'Opens the link — points immediately', auto_approve_answer: 'Must type the answer/code', manual_approve: 'Wait for your approval' };
 
   return html`<div>
@@ -8443,6 +8488,22 @@ const ViralActions = () => {
       </select>
     </div>
     ${st.msg ? html`<div class="mb-3 text-sm rounded px-3 py-2 ${st.msg.kind === 'ok' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}">${st.msg.text}</div>` : null}
+
+    <div class="card p-4 mb-4">
+      <div class="flex items-center justify-between mb-2 flex-wrap gap-2">
+        <div>
+          <h3 class="font-semibold">Campaign schedule</h3>
+          <p class="text-xs text-gray-500">The closing date drives three emails: halfway boost, 24-hour last chance, and the wrap-up.</p>
+        </div>
+        <button class="btn btn-sm" onClick=${runClock}>Run due emails now</button>
+      </div>
+      <div class="flex items-end gap-3 flex-wrap">
+        <label class="text-xs text-gray-500">Opens<input type="datetime-local" class="border rounded px-2 py-1.5 text-sm block" value=${st.start} onInput=${e => st.start = e.target.value} /></label>
+        <label class="text-xs text-gray-500">Closes<input type="datetime-local" class="border rounded px-2 py-1.5 text-sm block" value=${st.end} onInput=${e => st.end = e.target.value} /></label>
+        <button class="btn btn-sm" onClick=${saveSchedule}>Save schedule</button>
+      </div>
+      ${(st.fired || []).length ? html`<div class="text-xs text-gray-500 mt-2">Fired: ${st.fired.map(f => f.trigger + ' (' + f.sent + ')').join(' · ')}</div>` : null}
+    </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div class="card p-4">
@@ -8511,6 +8572,33 @@ const ViralActions = () => {
         </table>
         ${!(st.codes || []).length ? html`<div class="text-center text-gray-400 py-6 text-sm">No codes yet — add the first one.</div>` : null}
       </div>
+    </div>
+
+    <div class="card p-4 mt-4">
+      <div class="mb-2">
+        <h3 class="font-semibold">Campaign emails</h3>
+        <p class="text-xs text-gray-500">Six emails, pre-filled for this campaign type and yours to edit. They fire on entry, referral, halfway, 24 hours before close, on a win, and at the wrap-up.</p>
+      </div>
+      <table class="table w-full">
+        <thead><tr><th>Email</th><th>Subject</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          ${(st.emails || []).map(t => html`<tr>
+            <td class="text-sm font-medium">${t.name}</td>
+            <td class="text-sm text-gray-600">${t.subject}</td>
+            <td class="text-xs">${t.is_active ? html`<span class="px-2 py-0.5 rounded bg-green-100 text-green-700">On</span>` : html`<span class="px-2 py-0.5 rounded bg-gray-100 text-gray-500">Off</span>`}</td>
+            <td class="text-right"><button class="text-xs underline" onClick=${() => editEmail(t)}>Edit</button></td>
+          </tr>`)}
+        </tbody>
+      </table>
+      ${st.editId ? html`<div class="border rounded p-3 mt-3 bg-gray-50">
+        <label class="text-xs text-gray-500">Subject</label>
+        <input class="border rounded px-2 py-1.5 text-sm w-full mb-2" value=${st.eSubject} onInput=${e => st.eSubject = e.target.value} />
+        <label class="text-xs text-gray-500">Body — {{first_name}}, {{campaign_name}}, {{share_link}}, {{total_entries}}, {{prize_name}}, {{consolation_code}}</label>
+        <textarea class="border rounded px-2 py-1.5 text-sm w-full h-40 font-mono" value=${st.eBody} onInput=${e => st.eBody = e.target.value}></textarea>
+        <div class="mt-2"><button class="btn btn-sm" onClick=${saveEmail}>Save template</button>
+        <button class="text-xs underline ml-3" onClick=${() => { st.editId = null; renderApp(); }}>Cancel</button></div>
+      </div>` : null}
+      ${!(st.emails || []).length ? html`<div class="text-center text-gray-400 py-6 text-sm">Open a campaign to load its six emails.</div>` : null}
     </div>
   </div>`;
 };

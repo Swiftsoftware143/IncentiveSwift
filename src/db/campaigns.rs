@@ -70,6 +70,10 @@ pub struct Campaign {
     pub auto_enroll_loyalty: bool,
     /// Optional IQS funnel linked to this campaign (stores funnel UUID as string; column is VARCHAR)
     pub iqs_funnel_id: Option<String>,
+    /// The campaign clock (migration 20261202_campaign_clock.sql). `ends_at` is what the
+    /// midpoint / last-chance / wrap-up emails fire against; NULL means the campaign never closes.
+    pub starts_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub ends_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// Validate mechanic type string.
@@ -135,7 +139,8 @@ pub async fn get_campaign_by_slug(pool: &PgPool, slug: &str) -> Result<Campaign,
                   loyalty_program_id,
                   loyalty_points_per_play,
                   auto_enroll_loyalty,
-                  iqs_funnel_id
+                  iqs_funnel_id,
+                  starts_at, ends_at
            FROM campaigns WHERE slug = $1"#,
     )
     .bind(slug)
@@ -168,7 +173,8 @@ pub async fn get_campaign_by_slug_for_account(
                   loyalty_program_id,
                   loyalty_points_per_play,
                   auto_enroll_loyalty,
-                  iqs_funnel_id
+                  iqs_funnel_id,
+                  starts_at, ends_at
            FROM campaigns WHERE slug = $1 AND account_id = $2"#,
     )
     .bind(slug)
@@ -207,7 +213,8 @@ pub async fn resolve_campaign_for_account(
                   loyalty_program_id,
                   loyalty_points_per_play,
                   auto_enroll_loyalty,
-                  iqs_funnel_id
+                  iqs_funnel_id,
+                  starts_at, ends_at
            FROM campaigns WHERE (slug = $1 OR id::text = $1) AND account_id = $2"#,
     )
     .bind(ident)
@@ -231,7 +238,8 @@ pub async fn list_campaigns(pool: &PgPool, account_id: &Uuid) -> Result<Vec<Camp
                   loyalty_program_id,
                   loyalty_points_per_play,
                   auto_enroll_loyalty,
-                  iqs_funnel_id
+                  iqs_funnel_id,
+                  starts_at, ends_at
            FROM campaigns WHERE account_id = $1
            ORDER BY created_at DESC"#,
     )
@@ -350,7 +358,8 @@ pub async fn get_campaign_by_id(pool: &PgPool, id: &Uuid) -> Result<Campaign, Ap
                   loyalty_program_id,
                   loyalty_points_per_play,
                   auto_enroll_loyalty,
-                  iqs_funnel_id
+                  iqs_funnel_id,
+                  starts_at, ends_at
            FROM campaigns WHERE id = $1"#,
     )
     .bind(id)

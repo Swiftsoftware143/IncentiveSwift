@@ -758,6 +758,22 @@ pub async fn verify_earn_action(
         return Err(AppError::BadRequest("Earn channel is inactive".to_string()));
     }
 
+    // THE CAP IS ENFORCED HERE, in the door the participant actually uses.
+    //
+    // Measured 2026-12-02: `max_clicks_per_contact` was only consulted by the click-through route
+    // (`GET /earn/:code`), while the play page completes an action through THIS handler — which
+    // wrote no `earn_click_log` row at all. An action capped at 1 therefore paid out on every
+    // press (25 → 200 points in the live probe). Points are money; an uncapped press is a hole.
+    if channel.max_clicks_per_contact > 0 {
+        let done =
+            viral::count_contact_clicks_for_channel(&state.db, &channel.id, &contact_id).await?;
+        if done >= channel.max_clicks_per_contact {
+            return Err(AppError::BadRequest(
+                "You have already completed this action.".to_string(),
+            ));
+        }
+    }
+
     match channel.verification_type.as_str() {
         "auto_approve_all" => {
             // Award points immediately, no verification needed
@@ -768,6 +784,23 @@ pub async fn verify_earn_action(
                 channel.points_per_click,
             )
             .await?;
+
+            // Record the completion so the cap is a real cap: `count_contact_clicks_for_channel`
+            // is what the check above reads, and nothing else writes this row on this door.
+            let _ = viral::log_earn_click(
+                &state.db,
+                &channel.id,
+                Some(&contact_id),
+                &campaign.id,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                channel.points_per_click,
+            )
+            .await;
 
             let _ = crate::mechanics::milestone_engine::check_milestones(
                 &state,
@@ -800,6 +833,23 @@ pub async fn verify_earn_action(
                 channel.points_per_click,
             )
             .await?;
+
+            // Record the completion so the cap is a real cap: `count_contact_clicks_for_channel`
+            // is what the check above reads, and nothing else writes this row on this door.
+            let _ = viral::log_earn_click(
+                &state.db,
+                &channel.id,
+                Some(&contact_id),
+                &campaign.id,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                channel.points_per_click,
+            )
+            .await;
 
             let _ = crate::mechanics::milestone_engine::check_milestones(
                 &state,
