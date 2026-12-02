@@ -930,9 +930,18 @@ async fn main() -> anyhow::Result<()> {
             put(handlers::referral_loyalty_handler::update_badge)
                 .delete(handlers::referral_loyalty_handler::delete_badge),
         )
+        // David's item 2 (kanban t_9fb638ee): the ladder a member climbs, with the multiplier each
+        // rung applies — the read that ties a VIP level to what a member actually gets.
         .route(
-            "/api/v1/public/campaigns/:slug/leaderboard",
-            get(handlers::referral_loyalty_handler::public_leaderboard),
+            "/api/v1/campaigns/:slug/vip-tiers",
+            get(handlers::referral_loyalty_handler::get_vip_tiers),
+        )
+        // David's item 4: the paste-able white-label embeds, built from the workspace's own brand.
+        // (A different path from the older public `/campaigns/:slug/widget`, which answers the
+        // directory listing's own card — two behaviours, two names.)
+        .route(
+            "/api/v1/campaigns/:slug/white-label",
+            get(handlers::referral_loyalty_handler::get_widget_snippet),
         )
         .route(
             "/api/v1/campaigns/:slug/earn-channels",
@@ -972,10 +981,12 @@ async fn main() -> anyhow::Result<()> {
             "/api/v1/campaigns/:slug/clock/run",
             post(crate::campaign_clock::run_clock_now),
         )
-        .route(
-            "/api/v1/campaigns/:slug/leaderboard",
-            get(handlers::viral_handler::campaign_leaderboard),
-        )
+        // NOTE: the former PUBLIC `/api/v1/campaigns/:slug/leaderboard` route
+        // (`viral_handler::campaign_leaderboard`) was RETIRED here (kanban t_9fb638ee): it bound the
+        // same path+method as the owner-scoped standings route above, which makes axum panic at
+        // router build time, and it answered every caller with member EMAIL addresses. The served
+        // projection is now the owner-scoped route and the public `/api/v1/public/campaigns/:slug/leaderboard`
+        // (name-shortened, no contact id, no address).
         // Phase 2: Milestone Rewards (admin)
         .route(
             "/api/v1/campaigns/:slug/milestones",
@@ -1465,6 +1476,13 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/api/v1/widget/:hash/config",
             get(handlers::surface_handler::get_widget_config),
+        )
+        // The white-label STANDINGS card (kanban t_9fb638ee item 4): one script tag renders the
+        // workspace's own leaderboard — their name, logo and colour, no vendor string. Public by
+        // design (it is pasted onto the customer's site) and its payload carries no contact id.
+        .route(
+            "/api/v1/widget/leaderboard/:slug",
+            get(handlers::surface_handler::get_leaderboard_widget),
         )
         // Widget embed snippets: the producer for `widget_snippets`. Before this pair
         // existed nothing on the box could insert that row, so GET /api/v1/widget/:hash

@@ -5928,6 +5928,719 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         );
     }
 
+    // ── The growth tools (kanban t_9fb638ee, David's 2026-12-02 items 1 and 3) ────────────────
+    // The referral ladder, its abuse flags, the standings and the badge rules were reachable only
+    // from the console before these five tools: a customer's own key could not read or set any of
+    // them. Every one resolves the campaign through `account_id(&ctx)` first, so a foreign id
+    // answers `not_found` exactly like a missing one.
+
+    // incentiveswift_get_referral_ladder ─────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_referral_ladder",
+                "Read what a referral pays in one campaign: the sharer's points, the friend's points, the milestone count and bonus, the hourly fraud ceiling and the same-IP rule. `campaign` takes the campaign id or its slug.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "campaign": { "type": "string" } },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let cid: Uuid = sqlx::query_scalar(
+                        "SELECT id FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                    .ok_or(ToolError::NotFound)?;
+                    let camp = crate::referral_engine::load_campaign(&pool, cid)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let l = crate::referral_engine::load_ladder(&pool, &camp).await;
+                    Ok(json!({
+                        "campaign_id": cid,
+                        "linked_to_loyalty_program": camp.loyalty_program_id.is_some(),
+                        "referrer_points": l.referrer_points,
+                        "referee_points": l.referee_points,
+                        "milestone_count": l.milestone_count,
+                        "milestone_bonus": l.milestone_bonus,
+                        "velocity_per_hour": l.velocity_per_hour,
+                        "block_same_ip": l.block_same_ip,
+                    }))
+                })
+            },
+        );
+    }
+
+    // incentiveswift_list_referral_fraud ─────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_list_referral_fraud",
+                "List referral rewards that were REFUSED in one campaign, with the reason (same person, same address, or too many in an hour), the address, the friend and whether an operator has cleared the row. Clearing never pays the points.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "campaign": { "type": "string" },
+                    "limit": { "type": "number" }
+                },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let limit = ctx.limit(args.get("limit"), 50, 100);
+                    let cid: Uuid = sqlx::query_scalar(
+                        "SELECT id FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                    .ok_or(ToolError::NotFound)?;
+                    let rows = sqlx::query(
+                        "SELECT reason, detail, ip, referee_email, status, created_at \
+                         FROM referral_fraud_flags WHERE campaign_id = $1 \
+                         ORDER BY created_at DESC LIMIT $2",
+                    )
+                    .bind(cid)
+                    .bind(limit)
+                    .fetch_all(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let items: Vec<Value> = rows
+                        .iter()
+                        .map(|r| {
+                            json!({
+                                "reason": r.get::<String, _>("reason"),
+                                "detail": r.get::<String, _>("detail"),
+                                "ip": r.get::<Option<String>, _>("ip"),
+                                "referee_email": r.get::<Option<String>, _>("referee_email"),
+                                "status": r.get::<String, _>("status"),
+                                "at": r.get::<DateTime<Utc>, _>("created_at"),
+                            })
+                        })
+                        .collect();
+                    Ok(json!({ "count": items.len(), "items": items }))
+                })
+            },
+        );
+    }
+
+    // incentiveswift_get_leaderboard ─────────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_leaderboard",
+                "Real standings for one campaign: the members with points, ranked by balance, with their lifetime points and badge count. A member appears only after points have actually landed.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "campaign": { "type": "string" },
+                    "limit": { "type": "number" }
+                },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let limit = ctx.limit(args.get("limit"), 10, 100);
+                    let cid: Uuid = sqlx::query_scalar(
+                        "SELECT id FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                    .ok_or(ToolError::NotFound)?;
+                    let standings = crate::referral_engine::leaderboard(&pool, cid, limit)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    Ok(json!({ "count": standings.len(), "standings": standings }))
+                })
+            },
+        );
+    }
+
+    // incentiveswift_list_badges ─────────────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_list_badges",
+                "List the badge RULES in one campaign (points, referrals, checkins or streak, with a threshold) and how many members each has been awarded to. Badges are awarded by the rule, never tagged on by hand.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "campaign": { "type": "string" } },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let cid: Uuid = sqlx::query_scalar(
+                        "SELECT id FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                    .ok_or(ToolError::NotFound)?;
+                    let _ = crate::referral_engine::ensure_default_badges(&pool, account, cid).await;
+                    let rows = sqlx::query(
+                        "SELECT b.name, b.key, b.description, b.rule_kind, b.threshold, b.color, \
+                                (SELECT COUNT(*) FROM member_badges mb WHERE mb.badge_id = b.id) AS awarded \
+                         FROM loyalty_badges b \
+                         WHERE b.account_id = $1 AND b.is_active = true \
+                           AND (b.campaign_id = $2 OR b.campaign_id IS NULL) \
+                         ORDER BY b.threshold, b.name",
+                    )
+                    .bind(account)
+                    .bind(cid)
+                    .fetch_all(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let items: Vec<Value> = rows
+                        .iter()
+                        .map(|r| {
+                            json!({
+                                "name": r.get::<String, _>("name"),
+                                "key": r.get::<String, _>("key"),
+                                "description": r.get::<String, _>("description"),
+                                "rule_kind": r.get::<String, _>("rule_kind"),
+                                "threshold": r.get::<i32, _>("threshold"),
+                                "color": r.get::<String, _>("color"),
+                                "awarded": r.get::<i64, _>("awarded"),
+                            })
+                        })
+                        .collect();
+                    Ok(json!({
+                        "count": items.len(),
+                        "items": items,
+                        "rule_kinds": crate::referral_engine::RULE_KINDS,
+                    }))
+                })
+            },
+        );
+    }
+
+    // incentiveswift_set_referral_ladder ─────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_set_referral_ladder",
+                "Change what a referral pays in one campaign. Writes the double-sided reward, the milestone (every N joined friends), the hourly fraud ceiling and the same-IP rule. Refuses a campaign that is not linked to a loyalty programme, because the ladder lives on that programme.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "campaign": { "type": "string" },
+                    "referrer_points": { "type": "number" },
+                    "referee_points": { "type": "number" },
+                    "milestone_count": { "type": "number" },
+                    "milestone_bonus": { "type": "number" },
+                    "velocity_per_hour": { "type": "number" },
+                    "block_same_ip": { "type": "boolean" }
+                },
+                "required": ["campaign", "referrer_points", "referee_points"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let n = |key: &str| -> Result<i32, ToolError> {
+                        args.get(key)
+                            .and_then(Value::as_i64)
+                            .ok_or_else(|| ToolError::Invalid(format!("{key} is required")))
+                            .map(|v| v.clamp(0, 1_000_000) as i32)
+                    };
+                    let referrer = n("referrer_points")?;
+                    let referee = n("referee_points")?;
+                    let milestone_count = n("milestone_count").unwrap_or(0);
+                    let milestone_bonus = n("milestone_bonus").unwrap_or(0);
+                    let velocity = n("velocity_per_hour").unwrap_or(30);
+                    let block_same_ip = args
+                        .get("block_same_ip")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
+                    let row: Option<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
+                        "SELECT id, account_id, loyalty_program_id FROM campaigns \
+                         WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let (cid, _owner, program) =
+                        row.ok_or(ToolError::NotFound)?;
+                    let program_id = program.ok_or_else(|| {
+                        ToolError::Invalid(
+                            "this campaign has no loyalty programme, so it has no referral ladder to set — link a programme on the campaign first".into(),
+                        )
+                    })?;
+                    sqlx::query(
+                        "UPDATE loyalty_programs SET referral_points = $2, referral_referee_points = $3, \
+                                referral_milestone_count = $4, referral_milestone_bonus = $5, \
+                                referral_velocity_per_hour = $6, referral_block_same_ip = $7 \
+                         WHERE id = $1 AND account_id = $8",
+                    )
+                    .bind(program_id)
+                    .bind(referrer)
+                    .bind(referee)
+                    .bind(milestone_count)
+                    .bind(milestone_bonus)
+                    .bind(velocity)
+                    .bind(block_same_ip)
+                    .bind(account)
+                    .execute(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    Ok(json!({
+                        "campaign_id": cid,
+                        "referrer_points": referrer,
+                        "referee_points": referee,
+                        "milestone_count": milestone_count,
+                        "milestone_bonus": milestone_bonus,
+                        "velocity_per_hour": velocity,
+                        "block_same_ip": block_same_ip,
+                    }))
+                })
+            },
+        );
+    }
+
+    // ── VIP levels, member standing, badge rules, abuse clearing, white-label embeds ──────────
+    // (kanban t_9fb638ee, David's 2026-12-02 items 1–4.) The console has these controls; a
+    // customer's own key could not reach any of them. Every tool scopes the campaign by
+    // `account_id(&ctx)` first.
+
+    // incentiveswift_get_vip_tiers ───────────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_vip_tiers",
+                "List the VIP levels a member can stand on in one campaign, with the multiplier each level applies to every point earned and how many members are on it. This is the ladder the check-in engine actually uses, not a description of one. `campaign` takes the id or the slug.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "campaign": { "type": "string" } },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+                        "SELECT id, loyalty_program_id FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let (cid, program) = row.ok_or(ToolError::NotFound)?;
+                    let Some(program_id) = program else {
+                        return Ok(json!({
+                            "campaign_id": cid,
+                            "enabled": false,
+                            "tiers": [],
+                            "guide": "A VIP level multiplies every point a member earns. This campaign has no loyalty programme linked, so no member stands on a level yet."
+                        }));
+                    };
+                    let enabled: bool = sqlx::query_scalar(
+                        "SELECT COALESCE(tiers_enabled, false) FROM loyalty_programs WHERE id = $1 AND account_id = $2",
+                    )
+                    .bind(program_id)
+                    .bind(account)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                    .unwrap_or(false);
+                    let rows = sqlx::query(
+                        "SELECT t.name, t.min_points, t.multiplier::float8 AS multiplier, \
+                                (SELECT COUNT(*) FROM loyalty_members lm WHERE lm.program_id = t.loyalty_program_id AND lm.tier_id = t.id) AS members \
+                           FROM loyalty_tiers t WHERE t.loyalty_program_id = $1 ORDER BY t.min_points",
+                    )
+                    .bind(program_id)
+                    .fetch_all(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let tiers: Vec<Value> = rows.iter().map(|r| json!({
+                        "name": r.get::<String, _>("name"),
+                        "min_points": r.get::<i64, _>("min_points"),
+                        "multiplier": r.get::<f64, _>("multiplier"),
+                        "members": r.get::<i64, _>("members"),
+                    })).collect();
+                    Ok(json!({
+                        "campaign_id": cid,
+                        "enabled": enabled,
+                        "tiers": tiers,
+                        "guide": "A VIP level multiplies every point a member earns: the multiplier is applied to each check-in award, and the streak bonus is paid on top."
+                    }))
+                })
+            },
+        );
+    }
+
+    // incentiveswift_get_member_standing ─────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_member_standing",
+                "One member's real standing in a campaign: points, lifetime points, VIP level and the multiplier applied to what they earn, consecutive-day streak, check-ins, badges earned, and the next level with the points it needs. `member` takes the contact id or the member's email address.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "campaign": { "type": "string" },
+                    "member": { "type": "string" }
+                },
+                "required": ["campaign", "member"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let member = ctx.str_arg(&args, "member")?.trim().to_string();
+                    let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+                        "SELECT id, loyalty_program_id FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let (cid, program) = row.ok_or(ToolError::NotFound)?;
+                    let standing = sqlx::query(
+                        "SELECT cpb.contact_id, cpb.points_balance, cpb.lifetime_points, \
+                                COALESCE(lm.current_streak, 0) AS streak, \
+                                (SELECT COUNT(*) FROM loyalty_checkins lc WHERE lc.member_id = lm.id) AS checkins, \
+                                t.name AS tier_name, t.multiplier::float8 AS multiplier, \
+                                lm.tier_id \
+                           FROM campaign_points_balance cpb \
+                           LEFT JOIN contacts c ON c.id = cpb.contact_id \
+                           LEFT JOIN loyalty_members lm ON lm.contact_id = cpb.contact_id AND lm.program_id = $3 \
+                           LEFT JOIN loyalty_tiers t ON t.id = lm.tier_id \
+                          WHERE cpb.campaign_id = $1 AND (cpb.contact_id::text = $2 OR lower(COALESCE(c.email, '')) = lower($2)) \
+                          LIMIT 1",
+                    )
+                    .bind(cid)
+                    .bind(&member)
+                    .bind(program)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                    .ok_or(ToolError::NotFound)?;
+                    let contact_id: Uuid = standing.get("contact_id");
+                    let points: i32 = standing.get("points_balance");
+                    let badges: i64 = sqlx::query_scalar(
+                        "SELECT COUNT(*) FROM member_badges mb WHERE mb.contact_id = $1 AND (mb.campaign_id = $2 OR mb.campaign_id IS NULL)",
+                    )
+                    .bind(contact_id)
+                    .bind(cid)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap_or(0);
+                    let next = if let Some(program_id) = program {
+                        sqlx::query(
+                            "SELECT name, min_points, multiplier::float8 AS multiplier FROM loyalty_tiers \
+                              WHERE loyalty_program_id = $1 AND min_points > $2 ORDER BY min_points LIMIT 1",
+                        )
+                        .bind(program_id)
+                        .bind(points)
+                        .fetch_optional(&pool)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                        .map(|r| json!({
+                            "name": r.get::<String, _>("name"),
+                            "needs_points": r.get::<i64, _>("min_points"),
+                            "points_away": r.get::<i64, _>("min_points") - points as i64,
+                            "multiplier": r.get::<f64, _>("multiplier"),
+                        }))
+                    } else {
+                        None
+                    };
+                    let tier_name: Option<String> = standing.get("tier_name");
+                    let multiplier: Option<f64> = standing.get("multiplier");
+                    Ok(json!({
+                        "campaign_id": cid,
+                        "contact_id": contact_id,
+                        "points": points,
+                        "lifetime_points": standing.get::<i32, _>("lifetime_points"),
+                        "vip_level": tier_name,
+                        "multiplier": multiplier.unwrap_or(1.0),
+                        "streak_days": standing.get::<i32, _>("streak"),
+                        "checkins": standing.get::<i64, _>("checkins"),
+                        "badges": badges,
+                        "next_level": next,
+                        "guide": "A member on a VIP level earns that level's multiplier on every check-in; a streak bonus is paid on top for consecutive days."
+                    }))
+                })
+            },
+        );
+    }
+
+    // incentiveswift_create_badge ────────────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_create_badge",
+                "Create a badge RULE on a campaign: when a member's points, lifetime points, joined-friend count, check-in count or streak reaches the threshold, the badge is awarded by the engine. Never a manual tag. rule_kind is one of points, lifetime_points, referrals, checkins, streak.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "campaign": { "type": "string" },
+                    "key": { "type": "string" },
+                    "name": { "type": "string" },
+                    "rule_kind": { "type": "string" },
+                    "threshold": { "type": "number" },
+                    "description": { "type": "string" },
+                    "color": { "type": "string" }
+                },
+                "required": ["campaign", "key", "name", "rule_kind", "threshold"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let key = ctx.str_arg(&args, "key")?.trim().to_string();
+                    let name = ctx.str_arg(&args, "name")?.trim().to_string();
+                    let rule_kind = ctx.str_arg(&args, "rule_kind")?.trim().to_string();
+                    let threshold = args
+                        .get("threshold")
+                        .and_then(Value::as_i64)
+                        .ok_or_else(|| ToolError::Invalid("threshold is required".into()))?;
+                    let description = args
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let color = args
+                        .get("color")
+                        .and_then(Value::as_str)
+                        .unwrap_or("#4f46e5")
+                        .trim()
+                        .to_string();
+                    if key.is_empty() || key.len() > 64
+                        || !key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+                    {
+                        return Err(ToolError::Invalid(
+                            "key must be 1-64 characters of a-z, 0-9 or _".into(),
+                        ));
+                    }
+                    if name.is_empty() || name.chars().count() > 60 {
+                        return Err(ToolError::Invalid("name must be 1-60 characters".into()));
+                    }
+                    if !crate::referral_engine::RULE_KINDS.contains(&rule_kind.as_str()) {
+                        return Err(ToolError::Invalid(format!(
+                            "rule_kind must be one of {}",
+                            crate::referral_engine::RULE_KINDS.join(", ")
+                        )));
+                    }
+                    if !(1..=1_000_000).contains(&threshold) {
+                        return Err(ToolError::Invalid(
+                            "threshold must be between 1 and 1000000".into(),
+                        ));
+                    }
+                    let cid: Uuid = sqlx::query_scalar(
+                        "SELECT id FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                    .ok_or(ToolError::NotFound)?;
+                    let id = Uuid::new_v4();
+                    let res = sqlx::query(
+                        "INSERT INTO loyalty_badges \
+                         (id, account_id, campaign_id, key, name, description, rule_kind, threshold, color) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                    )
+                    .bind(id)
+                    .bind(account)
+                    .bind(cid)
+                    .bind(&key)
+                    .bind(&name)
+                    .bind(&description)
+                    .bind(&rule_kind)
+                    .bind(threshold as i32)
+                    .bind(&color)
+                    .execute(&pool)
+                    .await;
+                    if let Err(e) = res {
+                        if e.to_string().contains("loyalty_badges_scope_key") {
+                            return Err(ToolError::Invalid(
+                                "a badge with that key already exists on this campaign".into(),
+                            ));
+                        }
+                        return Err(ToolError::Unavailable(e.to_string()));
+                    }
+                    Ok(json!({
+                        "id": id,
+                        "campaign_id": cid,
+                        "key": key,
+                        "rule": format!("{rule_kind} >= {threshold}"),
+                        "message": "Badge created. It is awarded by its rule from now on."
+                    }))
+                })
+            },
+        );
+    }
+
+    // incentiveswift_clear_referral_fraud ────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_clear_referral_fraud",
+                "Clear an OPEN refused-referral flag after review. Clearing records that an operator looked at it; it never pays the points the abuse rule refused.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "campaign": { "type": "string" },
+                    "flag_id": { "type": "string" }
+                },
+                "required": ["campaign", "flag_id"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let flag_id = ctx.str_arg(&args, "flag_id")?.trim().to_string();
+                    let flag_id = Uuid::parse_str(&flag_id).map_err(|_| ToolError::NotFound)?;
+                    let cid: Uuid = sqlx::query_scalar(
+                        "SELECT id FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                    .ok_or(ToolError::NotFound)?;
+                    let res = sqlx::query(
+                        "UPDATE referral_fraud_flags SET status = 'cleared', cleared_at = now() \
+                         WHERE id = $1 AND campaign_id = $2 AND status = 'open'",
+                    )
+                    .bind(flag_id)
+                    .bind(cid)
+                    .execute(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    if res.rows_affected() == 0 {
+                        return Err(ToolError::NotFound);
+                    }
+                    Ok(json!({
+                        "id": flag_id,
+                        "status": "cleared",
+                        "message": "Flag cleared. The refused reward was not paid and stays unpaid."
+                    }))
+                })
+            },
+        );
+    }
+
+    // incentiveswift_get_widget_snippet ──────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_widget_snippet",
+                "The paste-able white-label embeds for one campaign, built from the workspace's OWN brand: the standings leaderboard (one script tag) and the play page. The snippet names the customer, never this software — no vendor string appears in it or in the markup it produces.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "campaign": { "type": "string" } },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let row: Option<(Uuid, String, String)> = sqlx::query_as(
+                        "SELECT id, name, slug FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let (cid, name, slug) = row.ok_or(ToolError::NotFound)?;
+                    let brand = crate::branding::load(&pool, account).await;
+                    let brand_name = brand
+                        .as_ref()
+                        .map(|b| b.brand_name.trim().to_string())
+                        .filter(|n| !n.is_empty())
+                        .unwrap_or_else(|| name.clone());
+                    let color = brand
+                        .as_ref()
+                        .map(|b| b.effective_color().to_string())
+                        .unwrap_or_else(|| crate::branding::DEFAULT_BRAND_COLOR.to_string());
+                    let logo = brand.as_ref().map(|b| b.logo_url.clone()).unwrap_or_default();
+                    let origin = "https://app.incentiveswift.com";
+                    Ok(json!({
+                        "campaign_id": cid,
+                        "brand": {
+                            "name": brand_name,
+                            "color": color,
+                            "logo_url": logo,
+                            "configured": brand.is_some(),
+                        },
+                        "snippets": {
+                            "standings": format!("<!-- {brand_name} leaderboard -->\n<script src=\"{origin}/api/v1/widget/leaderboard/{slug}\" async></script>"),
+                            "play": format!("<!-- {brand_name} -->\n<iframe src=\"{origin}/play/{slug}\" width=\"100%\" height=\"600\" frameborder=\"0\" style=\"border:none;border-radius:12px\" allow=\"geolocation\"></iframe>"),
+                        },
+                        "guide": "The widget carries YOUR name, logo and colour, and no software brand of ours. Set the name, logo and colour on the Settings screen."
+                    }))
+                })
+            },
+        );
+    }
     reg
 }
 

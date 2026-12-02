@@ -96,14 +96,14 @@ pub struct UpdateSurfaceConfigInput {
 /// stay readable: __HASH__, __SLUG__, __ORIGIN__, __LABEL__, __TITLE__, __CSS__.
 const WIDGET_RUNTIME_JS: &str = r#"(function () {
   var HASH = __HASH__, SLUG = __SLUG__, ORIGIN = __ORIGIN__, LABEL = __LABEL__, TITLE = __TITLE__;
-  var CSS = __CSS__;
+  var CSS = __CSS__, BRAND = __BRAND__;
   function boot() {
-    if (window.__incentiveswiftWidget) { return; }
-    window.__incentiveswiftWidget = true;
+    if (window.__brandWidget) { return; }
+    window.__brandWidget = true;
     if (!document.body) { return; }
 
     var style = document.createElement('style');
-    style.setAttribute('data-incentiveswift-theme', HASH);
+    style.setAttribute('data-brand-theme', HASH);
     style.appendChild(document.createTextNode(CSS));
     document.head.appendChild(style);
 
@@ -124,8 +124,8 @@ const WIDGET_RUNTIME_JS: &str = r#"(function () {
 
     var trigger = document.createElement('button');
     trigger.type = 'button';
-    trigger.id = 'incentiveswift-widget-trigger';
-    trigger.setAttribute('data-incentiveswift-widget', HASH);
+    trigger.id = 'brand-widget-trigger-' + HASH;
+    trigger.setAttribute('data-brand-widget', HASH);
     trigger.setAttribute('aria-label', TITLE);
     trigger.textContent = LABEL;
     trigger.setAttribute('style', 'position:fixed;right:20px;bottom:20px;z-index:2147483000;cursor:pointer;' +
@@ -136,12 +136,12 @@ const WIDGET_RUNTIME_JS: &str = r#"(function () {
     var overlay = null;
     function build() {
       overlay = document.createElement('div');
-      overlay.id = 'incentiveswift-widget-overlay';
+      overlay.id = 'brand-widget-overlay-' + HASH;
       overlay.setAttribute('data-is-theme', HASH);
       overlay.setAttribute('style', 'position:fixed;inset:0;z-index:2147483001;display:flex;' +
         'align-items:center;justify-content:center;padding:16px;background:rgba(15,21,48,.72)');
       var frame = document.createElement('iframe');
-      frame.setAttribute('data-incentiveswift-widget-frame', HASH);
+      frame.setAttribute('data-brand-widget-frame', HASH);
       frame.setAttribute('title', TITLE);
       frame.setAttribute('allow', 'geolocation');
       frame.src = playUrl();
@@ -149,7 +149,7 @@ const WIDGET_RUNTIME_JS: &str = r#"(function () {
         'border-radius:var(--is-radius,12px);background:var(--is-bg,#ffffff)');
       var close = document.createElement('button');
       close.type = 'button';
-      close.setAttribute('data-incentiveswift-widget-close', HASH);
+      close.setAttribute('data-brand-widget-close', HASH);
       close.setAttribute('aria-label', 'Close');
       close.textContent = '✕';
       close.setAttribute('style', 'position:absolute;top:14px;right:18px;cursor:pointer;border:0;' +
@@ -194,7 +194,7 @@ pub struct WidgetJsQuery {
 /// Loopback keeps `http` and its own host so a local probe stays honest about what it measured;
 /// anything else is `https`, because TLS terminates upstream (Cloudflare -> nginx) and the
 /// origin only ever sees plain http.
-fn public_origin(headers: &HeaderMap) -> String {
+pub(crate) fn public_origin(headers: &HeaderMap) -> String {
     let host = headers
         .get("x-forwarded-host")
         .or_else(|| headers.get(header::HOST))
@@ -217,6 +217,121 @@ fn public_origin(headers: &HeaderMap) -> String {
     format!("https://{}", app_host)
 }
 
+/// The white-label STANDINGS widget (kanban t_9fb638ee, David's 2026-12-02 item 4). A one-line
+/// `<script src="/api/v1/widget/leaderboard/<slug>">` renders the workspace's own leaderboard card:
+/// their name, their logo, their colour. Nothing in the markup or the CSS names this software.
+///
+/// Placeholder: __DATA__ (a JSON object: campaign, brand, standings).
+const LEADERBOARD_WIDGET_JS: &str = r#"(function () {
+  var DATA = __DATA__;
+  var script = document.currentScript;
+  if (!script || !script.parentNode) { return; }
+  var brand = DATA.brand || {};
+  var color = brand.color || '#4f46e5';
+  var root = document.createElement('div');
+  root.setAttribute('data-brand-standings', DATA.campaign.slug);
+  root.setAttribute('style', 'font:14px/1.45 Inter,system-ui,sans-serif;border:1px solid #e2e8f0;' +
+    'border-radius:12px;overflow:hidden;max-width:520px;background:#fff;color:#0f172a');
+
+  var head = document.createElement('div');
+  head.setAttribute('style', 'display:flex;align-items:center;gap:9px;padding:12px 16px;' +
+    'background:' + color + ';color:#fff;font-weight:600');
+  if (brand.logo) {
+    var img = document.createElement('img');
+    img.src = brand.logo;
+    img.alt = brand.name || '';
+    img.setAttribute('style', 'height:24px;width:auto;display:block;border-radius:4px');
+    head.appendChild(img);
+  }
+  var title = document.createElement('span');
+  var owner = brand.name || DATA.campaign.name;
+  title.textContent = owner + ' — ' + DATA.campaign.name;
+  if (brand.name && brand.name !== DATA.campaign.name) {
+    title.textContent = brand.name + ' — ' + DATA.campaign.name;
+  } else {
+    title.textContent = DATA.campaign.name;
+  }
+  head.appendChild(title);
+  root.appendChild(head);
+
+  var body = document.createElement('div');
+  body.setAttribute('style', 'padding:6px 0');
+  if (!DATA.standings.length) {
+    var empty = document.createElement('div');
+    empty.textContent = 'No standings yet — the first points scored appear here.';
+    empty.setAttribute('style', 'padding:14px 16px;color:#64748b');
+    body.appendChild(empty);
+  }
+  DATA.standings.forEach(function (row, i) {
+    var line = document.createElement('div');
+    line.setAttribute('style', 'display:flex;align-items:center;gap:10px;padding:8px 16px;' +
+      (i % 2 ? 'background:#f8fafc;' : ''));
+    var rank = document.createElement('span');
+    rank.textContent = String(row.rank || i + 1);
+    rank.setAttribute('style', 'width:22px;color:#64748b;font-variant-numeric:tabular-nums');
+    var nm = document.createElement('span');
+    nm.textContent = row.name || 'Member';
+    nm.setAttribute('style', 'flex:1;font-weight:600');
+    var pts = document.createElement('span');
+    pts.textContent = (row.points || 0) + ' pts';
+    pts.setAttribute('style', 'color:' + color + ';font-weight:700;font-variant-numeric:tabular-nums');
+    var bd = document.createElement('span');
+    bd.textContent = row.badges ? '\u2605 ' + row.badges : '';
+    bd.setAttribute('style', 'color:#b45309;font-size:12px;min-width:34px;text-align:right');
+    line.appendChild(rank); line.appendChild(nm); line.appendChild(pts); line.appendChild(bd);
+    body.appendChild(line);
+  });
+  root.appendChild(body);
+  script.parentNode.insertBefore(root, script);
+})();
+"#;
+
+/// GET /api/v1/widget/leaderboard/{slug} — the workspace's branded standings card as JavaScript.
+pub async fn get_leaderboard_widget(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<Response, AppError> {
+    let row = sqlx::query(
+        "SELECT id, account_id, name FROM campaigns WHERE slug = $1 AND status = 'active'",
+    )
+    .bind(&slug)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Campaign not found".to_string()))?;
+    let campaign_id: Uuid = row.get("id");
+    let account_id: Uuid = row.get("account_id");
+    let name: String = row.get("name");
+
+    let standings = crate::referral_engine::leaderboard(&state.db, campaign_id, 10).await?;
+    // The public projection drops the contact id: the card names a member, never identifies one.
+    let standings: Vec<Value> = standings
+        .into_iter()
+        .map(|mut s| {
+            if let Some(obj) = s.as_object_mut() {
+                obj.remove("contact_id");
+                obj.remove("lifetime_points");
+            }
+            s
+        })
+        .collect();
+    let brand = crate::branding::load(&state.db, account_id).await;
+    let data = json!({
+        "campaign": { "slug": slug, "name": name },
+        "brand": brand.map(|b| json!({
+            "name": b.brand_name,
+            "logo": b.logo_url,
+            "color": b.effective_color(),
+        })),
+        "standings": standings,
+    });
+    let js = LEADERBOARD_WIDGET_JS.replace("__DATA__", &data.to_string());
+    Ok((
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        js,
+    )
+        .into_response())
+}
+
 /// GET /api/v1/widget/{hash}
 /// Serves the embeddable widget runtime as JavaScript — what an embed can execute.
 /// `?format=json` returns the same snippet as JSON, the payload this route served before.
@@ -236,8 +351,11 @@ pub async fn get_widget_js(
     .ok_or_else(|| AppError::NotFound("Widget snippet not found".to_string()))?;
 
     // Resolve the campaign's theme (and label) so the runtime brands itself live.
+    // The workspace's OWN brand (kanban t_9fb638ee, David's 2026-12-02 item 4): name, colour and
+    // logo from `tenant_settings.email_branding`, the same store the mailers and the play page read.
+    // A tenant with nothing configured gets the campaign name and no logo — never a vendor string.
     let campaign = sqlx::query(
-        r#"SELECT name, slug, config, COALESCE(surface_config, '{}'::jsonb) AS surface_config
+        r#"SELECT name, slug, account_id, config, COALESCE(surface_config, '{}'::jsonb) AS surface_config
            FROM campaigns WHERE id = $1"#,
     )
     .bind(snippet.campaign_id)
@@ -254,7 +372,16 @@ pub async fn get_widget_js(
         .and_then(|v| v.as_str())
         .unwrap_or("Enter now")
         .to_string();
-    let runtime = widget_runtime_js(&hash, &slug, &name, &label, &theme, &headers);
+    let brand = crate::branding::load(&state.db, campaign.get::<Uuid, _>("account_id")).await;
+    let runtime = widget_runtime_js(
+        &hash,
+        &slug,
+        &name,
+        &label,
+        &theme,
+        brand.as_ref(),
+        &headers,
+    );
 
     if query.format.as_deref() == Some("json") {
         return Ok(Json(json!({
@@ -282,10 +409,22 @@ fn widget_runtime_js(
     name: &str,
     label: &str,
     theme: &Value,
+    brand: Option<&crate::branding::Branding>,
     headers: &HeaderMap,
 ) -> String {
     let js_str = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string());
     let css = crate::theme::js_string_literal(&crate::theme::theme_css(theme));
+    // The WHITE-LABEL half (David's 2026-12-02 item 4): the widget shows the workspace's own name,
+    // logo and colour, and no vendor string of any kind. An unbranded tenant gets `{}` and the
+    // runtime renders exactly the button it rendered before — the brand block is additive.
+    let brand_json = match brand {
+        Some(b) => json!({
+            "name": b.brand_name,
+            "logo": b.logo_url,
+            "color": b.effective_color(),
+        }),
+        None => json!({}),
+    };
     WIDGET_RUNTIME_JS
         .replace("__HASH__", &js_str(hash))
         .replace("__SLUG__", &js_str(slug))
@@ -293,6 +432,7 @@ fn widget_runtime_js(
         .replace("__LABEL__", &js_str(label))
         .replace("__TITLE__", &js_str(name))
         .replace("__CSS__", &format!("'{}'", css))
+        .replace("__BRAND__", &brand_json.to_string())
 }
 
 /// Resolve a campaign the caller's own account owns, or 404 — never leak another tenant's
@@ -857,7 +997,7 @@ pub async fn get_embed_view(
     // Build embed HTML snippet with campaign config + injected theme CSS vars.
     let embed_html = format!(
         r#"<div id="is-embed-{}" data-campaign="{}" data-type="{}" data-is-theme></div>
-<style data-incentiveswift-theme="{}">{}</style>
+<style data-brand-theme="{}">{}</style>
 <script src="/api/v1/widget/{}/config" async></script>"#,
         &cid.to_string()[..8],
         slug,
@@ -953,7 +1093,7 @@ pub async fn get_campaign_embed(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let campaign = sqlx::query(
-        r#"SELECT id, name, slug, type, config, surface_config, created_at
+        r#"SELECT id, name, slug, type, account_id, config, surface_config, created_at
            FROM campaigns WHERE slug = $1"#,
     )
     .bind(&slug)
@@ -965,6 +1105,14 @@ pub async fn get_campaign_embed(
     let name: String = campaign.get("name");
     let slug_str: String = campaign.get("slug");
     let campaign_type: String = campaign.get("type");
+    // The paste-able snippet names the CUSTOMER, not this software (item 4). Falls back to the
+    // campaign's own name when the workspace has not configured a brand.
+    let brand = crate::branding::load(&state.db, campaign.get::<Uuid, _>("account_id")).await;
+    let snippet_owner = brand
+        .as_ref()
+        .map(|b| b.brand_name.clone())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| name.clone());
     let config: Value = campaign.get("config");
     let surface_config: Value = campaign.get("surface_config");
     let theme = crate::theme::resolve_theme(&surface_config);
@@ -992,8 +1140,8 @@ pub async fn get_campaign_embed(
         )
     });
     let embed_code = format!(
-        r##"<!-- IncentiveSwift Campaign: {} -->
-<style data-incentiveswift-theme="{}">{}</style>
+        r##"<!-- {} -->
+<style data-brand-theme="{}">{}</style>
 <iframe src="{}/play/{}" width="100%" height="600" frameborder="0" style="border:none;border-radius:var(--is-radius,12px);" allow="geolocation" data-is-theme></iframe>
 <script>
 (function(){{
@@ -1006,12 +1154,12 @@ pub async fn get_campaign_embed(
   msg.referrer = document.referrer || '';
   msg.page_url = window.location.href;
   iframe.addEventListener('load', function(){{
-    iframe.contentWindow.postMessage({{type:'incentiveswift:source',data:msg}}, '*');
+    iframe.contentWindow.postMessage({{type:'swift:source',data:msg}}, '*');
   }});
 }})();
 </script>
 "##,
-        esc_html(&name),
+        esc_html(&snippet_owner),
         slug_str,
         theme_css,
         origin,

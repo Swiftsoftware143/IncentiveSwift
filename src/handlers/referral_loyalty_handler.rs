@@ -269,41 +269,6 @@ pub async fn get_leaderboard(
     })))
 }
 
-/// GET /api/v1/public/campaigns/{slug}/leaderboard — the embeddable widget's read. Public by
-/// design, and deliberately narrow: shortened names, points, badge count, the workspace's own
-/// brand. No contact id, no address, no account id.
-pub async fn public_leaderboard(
-    State(state): State<AppState>,
-    Path(slug): Path<String>,
-) -> Result<Json<Value>, AppError> {
-    let row = sqlx::query(
-        "SELECT id, account_id, name FROM campaigns WHERE slug = $1 AND status = 'active'",
-    )
-    .bind(&slug)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Campaign not found".to_string()))?;
-    let campaign_id: Uuid = row.get("id");
-    let account_id: Uuid = row.get("account_id");
-    let name: String = row.get("name");
-
-    let standings = referral_engine::leaderboard(&state.db, campaign_id, 10).await?;
-    let brand = crate::branding::load(&state.db, account_id).await;
-    Ok(Json(json!({
-        "campaign": name,
-        "standings": standings.into_iter().map(|mut s| {
-            // The public projection drops the contact id entirely.
-            if let Some(obj) = s.as_object_mut() { obj.remove("contact_id"); }
-            s
-        }).collect::<Vec<_>>(),
-        "brand": brand.map(|b| json!({
-            "name": b.brand_name,
-            "color": b.effective_color(),
-            "logo_url": b.logo_url,
-        })),
-    })))
-}
-
 async fn active_badges(
     state: &AppState,
     account_id: Uuid,
@@ -523,5 +488,134 @@ pub async fn delete_badge(
     Ok(Json(json!({
         "id": badge_id,
         "message": "Badge retired. Members who already earned it keep it.",
+    })))
+}
+
+// ── VIP levels: what a member's standing actually CHANGES ──────────────────────────────────────
+// David's item 2 (kanban t_9fb638ee): "points, VIP levels and streaks that actually change what a
+// member gets". The behaviour already existed in `mechanics::loyalty_checkin` — a member's tier
+// multiplier is applied to every check-in award and the streak bonus is paid — but nothing the
+// READER could see tied a rung to the multiplier, so an owner had to trust a form. This route is
+// that read: every rung, the multiplier it applies, and how many members stand on it.
+
+/// GET /api/v1/campaigns/{ident}/vip-tiers
+pub async fn get_vip_tiers(
+    State(state): State<AppState>,
+    Path(ident): Path<String>,
+    user: AuthenticatedUser,
+) -> Result<Json<Value>, AppError> {
+    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
+    let guide = "A VIP level multiplies every point a member earns: a member standing on a row \
+                 gets its multiplier applied to each check-in, and the streak bonus is paid on top. \
+                 Edit the levels and their multipliers on the Loyalty Programs screen.";
+    let Some(program_id) = campaign.loyalty_program_id else {
+        return Ok(Json(json!({
+            "enabled": false,
+            "tiers": [],
+            "guide": guide,
+            "note": "This campaign has no loyalty programme linked, so no member stands on a level.",
+        })));
+    };
+    let enabled: Option<bool> = sqlx::query_scalar(
+        "SELECT COALESCE(tiers_enabled, false) FROM loyalty_programs \
+         WHERE id = $1 AND account_id = $2",
+    )
+    .bind(program_id)
+    .bind(campaign.account_id)
+    .fetch_optional(&state.db)
+    .await?;
+    let enabled = enabled.unwrap_or(false);
+
+    let rows = sqlx::query(
+        "SELECT t.id::text AS id, t.name, t.min_points, t.color, t.multiplier::float8 AS multiplier, \
+                (SELECT COUNT(*) FROM loyalty_members lm \
+                  WHERE lm.program_id = t.loyalty_program_id AND lm.tier_id = t.id) AS members \
+           FROM loyalty_tiers t WHERE t.loyalty_program_id = $1 ORDER BY t.min_points, t.name",
+    )
+    .bind(program_id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let tiers: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!({
+                "id": r.get::<String, _>("id"),
+                "name": r.get::<String, _>("name"),
+                "min_points": r.get::<i64, _>("min_points"),
+                "color": r.get::<String, _>("color"),
+                "multiplier": r.get::<f64, _>("multiplier"),
+                "members": r.get::<i64, _>("members"),
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "enabled": enabled,
+        "program_id": program_id,
+        "tiers": tiers,
+        "guide": guide,
+    })))
+}
+
+// ── The white-label widget: the workspace's own name, logo and colour ──────────────────────────
+
+/// GET /api/v1/campaigns/{ident}/widget — the paste-able embeds, built from the workspace's OWN
+/// brand (kanban t_9fb638ee item 4). The standings widget is a single `<script>` tag; the campaign
+/// widget is the play page. Neither snippet, nor the markup it produces, carries a vendor string:
+/// the header names the tenant, and an unbranded tenant gets the campaign's own name.
+pub async fn get_widget_snippet(
+    State(state): State<AppState>,
+    Path(ident): Path<String>,
+    headers: axum::http::HeaderMap,
+    user: AuthenticatedUser,
+) -> Result<Json<Value>, AppError> {
+    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
+    let brand = crate::branding::load(&state.db, campaign.account_id).await;
+    let origin = super::surface_handler::public_origin(&headers);
+    let brand_name = brand
+        .as_ref()
+        .map(|b| b.brand_name.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| campaign.name.clone());
+    let brand_color = brand
+        .as_ref()
+        .map(|b| b.effective_color().to_string())
+        .unwrap_or_else(|| crate::branding::DEFAULT_BRAND_COLOR.to_string());
+    let logo = brand
+        .as_ref()
+        .map(|b| b.logo_url.clone())
+        .unwrap_or_default();
+
+    let standings = format!(
+        "<!-- {name} leaderboard -->\n<script src=\"{origin}/api/v1/widget/leaderboard/{slug}\" async></script>",
+        name = brand_name,
+        slug = campaign.slug
+    );
+    let play = format!(
+        "<!-- {name} -->\n<iframe src=\"{origin}/play/{slug}\" width=\"100%\" height=\"600\" frameborder=\"0\" style=\"border:none;border-radius:12px\" allow=\"geolocation\"></iframe>",
+        name = brand_name,
+        slug = campaign.slug
+    );
+
+    Ok(Json(json!({
+        "brand": {
+            "name": brand_name,
+            "color": brand_color,
+            "logo_url": logo,
+            "configured": brand.is_some(),
+        },
+        "snippets": {
+            "standings": standings,
+            "play": play,
+        },
+        "urls": {
+            "standings_script": format!("{origin}/api/v1/widget/leaderboard/{}", campaign.slug),
+            "play": format!("{origin}/play/{}", campaign.slug),
+        },
+        "guide": "The widget carries YOUR name, logo and colour, and no software brand of ours. \
+                  Paste the standings snippet wherever members should see the leaderboard; the play \
+                  snippet is the campaign itself. Set the name, logo and colour on the Settings screen.",
+        "vendor_strings": [],
     })))
 }
