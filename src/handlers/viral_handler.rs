@@ -78,7 +78,14 @@ pub struct ReferralStatsQuery {
 #[derive(Deserialize)]
 pub struct VerifyEarnBody {
     pub channel_id: String,
-    pub contact_id: String,
+    /// Preferred identity: the contact id the participant's own card already carries.
+    #[serde(default)]
+    pub contact_id: Option<String>,
+    /// Fallback identity for a participant who has not played yet but has typed their email into
+    /// the campaign's form. Resolved to a contact of THIS campaign's account, never another's.
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
     pub answer: Option<String>,
 }
 
@@ -628,6 +635,71 @@ pub async fn update_earn_channel(
 // Public: verify and complete an earn action (for 2-step verification)
 // ---------------------------------------------------------------------------
 
+#[derive(Deserialize)]
+pub struct PublicActionsQuery {
+    pub contact_id: Option<String>,
+}
+
+/// GET /api/v1/play/{slug}/actions — PUBLIC.
+///
+/// The participant half of the viral engine. Until this route existed, `earn_channels` had an API
+/// an operator could write and a click-through route a link could hit, but no surface ever told a
+/// participant which actions their campaign offers or how many points they hold: a "do these five
+/// things" campaign was unplayable. The response deliberately omits `expected_answer` — that is
+/// the proof the participant must find, not something to hand back with the list.
+pub async fn public_campaign_actions(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Query(q): Query<PublicActionsQuery>,
+) -> Result<Json<Value>, AppError> {
+    let campaign = campaigns::get_campaign_by_slug(&state.db, &slug).await?;
+    let channels = viral::list_campaign_earn_channels(&state.db, &campaign.id).await?;
+    let actions: Vec<Value> = channels
+        .into_iter()
+        .filter(|c| c.is_active)
+        .map(|c| {
+            json!({
+                "id": c.id,
+                "channel_code": c.channel_code,
+                "label": c.label,
+                "description": c.description,
+                "points": c.points_per_click,
+                "max_clicks_per_contact": c.max_clicks_per_contact,
+                "redirect_url": c.redirect_url,
+                "verification_type": c.verification_type,
+                "verification_label": c.verification_label,
+            })
+        })
+        .collect();
+
+    // The participant's own standing. A malformed id is treated as "not signed in yet" rather
+    // than a 400: this route is read by a public page whose first paint happens before the
+    // visitor has given an address.
+    let contact_id = q
+        .contact_id
+        .as_deref()
+        .and_then(|s| Uuid::parse_str(s).ok());
+    let (balance, lifetime): (i32, i32) = match contact_id {
+        Some(cid) => sqlx::query_as(
+            "SELECT COALESCE(points_balance, 0), COALESCE(lifetime_points, 0) \
+                 FROM campaign_points_balance WHERE campaign_id = $1 AND contact_id = $2",
+        )
+        .bind(campaign.id)
+        .bind(cid)
+        .fetch_optional(&state.db)
+        .await?
+        .unwrap_or((0, 0)),
+        None => (0, 0),
+    };
+
+    Ok(Json(json!({
+        "campaign": { "id": campaign.id, "slug": campaign.slug, "name": campaign.name },
+        "actions": actions,
+        "points_balance": balance,
+        "lifetime_points": lifetime,
+    })))
+}
+
 pub async fn verify_earn_action(
     State(state): State<AppState>,
     Path(slug): Path<String>,
@@ -636,8 +708,41 @@ pub async fn verify_earn_action(
     let campaign = campaigns::get_campaign_by_slug(&state.db, &slug).await?;
     let channel_id = Uuid::parse_str(&body.channel_id)
         .map_err(|_| AppError::BadRequest("Invalid channel ID".to_string()))?;
-    let contact_id = Uuid::parse_str(&body.contact_id)
-        .map_err(|_| AppError::BadRequest("Invalid contact ID".to_string()))?;
+    // Resolve the participant. A contact id wins; otherwise the email the play form carries is
+    // resolved to a contact linked to THIS campaign's account (`contact_tenants`) — never a global
+    // email lookup, or one business could award points to another business's contact.
+    let contact_id: Uuid = match body
+        .contact_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Uuid::parse_str(raw)
+            .map_err(|_| AppError::BadRequest("Invalid contact ID".to_string()))?,
+        None => {
+            let email = body.email.as_deref().map(str::trim).unwrap_or("");
+            if email.is_empty() {
+                return Err(AppError::BadRequest(
+                    "Enter the email you used for this campaign, then press the action again."
+                        .to_string(),
+                ));
+            }
+            sqlx::query_scalar::<_, Uuid>(
+                "SELECT c.id FROM contacts c JOIN contact_tenants ct ON ct.contact_id = c.id \
+                 WHERE lower(c.email) = lower($1) AND ct.account_id = $2 LIMIT 1",
+            )
+            .bind(email)
+            .bind(campaign.account_id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| {
+                AppError::NotFound(
+                    "We do not have that email for this campaign yet — enter it in the form and play once."
+                        .to_string(),
+                )
+            })?
+        }
+    };
 
     // Fetch the earn channel
     let channel = sqlx::query_as::<_, crate::db::viral::EarnChannel>(

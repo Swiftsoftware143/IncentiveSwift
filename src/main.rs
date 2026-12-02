@@ -1428,6 +1428,17 @@ async fn main() -> anyhow::Result<()> {
             "/api/v1/play/:id/dashboard",
             get(handlers::surface_handler::get_loyalty_dashboard),
         )
+        // The participant half of the viral engine. Both are PUBLIC and take the campaign slug:
+        // the play page lists a campaign's active actions with the visitor's own points, and
+        // completes one (auto / answer / manual) without an operator session.
+        .route(
+            "/api/v1/play/:id/actions",
+            get(handlers::viral_handler::public_campaign_actions),
+        )
+        .route(
+            "/api/v1/play/:id/earn/verify",
+            post(handlers::viral_handler::verify_earn_action),
+        )
         .route(
             "/api/v1/embed/campaign/all",
             get(handlers::surface_handler::get_embed_campaign_list),

@@ -8340,6 +8340,181 @@ const PromoCodes = () => {
 // code (upper-cased by the server), description, points_reward (default 25), max_uses (blank =
 // unlimited), expires_at (blank = never). Operator-only: the handler is admin-level and its list is
 // not account-scoped, so only operators may see it.
+// ---- VIRAL ACTIONS & CODES (kanban: David 2026-12-02) ----
+// The backend has carried the whole viral engine since 2026-10-17 — earn_channels (click/visit
+// actions with points, caps and three verification modes), campaign_secret_codes (the "join the
+// group, type the code" proof) and their redemption logs — and NO screen ever read any of it. A
+// campaign could not be given a single action or a single code from the console, so the
+// participant-facing box on play.html could never be satisfied. One screen, one campaign picker,
+// both halves side by side: that is the whole point of this view.
+const ViralActions = () => {
+  const blankAction = () => ({ label: '', description: '', points_per_click: 25, max_clicks_per_contact: 1, redirect_url: '', verification_type: 'auto_approve_all', expected_answer: '', verification_label: '' });
+  const blankCode = () => ({ code: '', points: 50, max_uses: '' });
+  const st = viewState('viral', { campaigns: [], campaignId: '', channels: [], codes: [], msg: null, af: blankAction(), cf: blankCode(), openA: false, openC: false });
+  if (!st.af) st.af = blankAction();
+  if (!st.cf) st.cf = blankCode();
+  const cur = () => (st.campaigns || []).find(c => c.id === st.campaignId) || {};
+
+  const loadAll = async () => {
+    const c = cur();
+    if (!c || !c.slug) return;
+    try {
+      const [a, s] = await Promise.all([
+        API.get('/campaigns/' + encodeURIComponent(c.slug) + '/earn-channels'),
+        API.get('/campaigns/' + st.campaignId + '/secret-codes'),
+      ]);
+      st.channels = (a && (a.earn_channels || a)) || [];
+      const sp = (s && (s.data || s)) || {};
+      st.codes = sp.secret_codes || [];
+      renderApp();
+    } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
+  };
+  const loadCampaigns = async () => {
+    try {
+      const d = await API.get('/campaigns');
+      st.campaigns = (d && (d.campaigns || d)) || [];
+      if (!st.campaignId && st.campaigns[0]) st.campaignId = st.campaigns[0].id;
+      renderApp();
+      loadAll();
+    } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
+  };
+  if (!st._loaded) { st._loaded = true; loadCampaigns(); }
+
+  const createAction = async () => {
+    const c = cur(); const f = st.af;
+    const label = String(f.label || '').trim();
+    const url = String(f.redirect_url || '').trim();
+    if (!label) { st.msg = { kind: 'err', text: 'Give the action a name — that is what the participant clicks.' }; renderApp(); return; }
+    if (!url) { st.msg = { kind: 'err', text: 'Paste the link the participant must open (the group invite, the page, anything).' }; renderApp(); return; }
+    const body = {
+      channel_code: label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') + '-' + Math.random().toString(36).slice(2, 6),
+      label: label, description: String(f.description || ''), points_per_click: Number(f.points_per_click) || 0,
+      max_clicks_per_contact: Number(f.max_clicks_per_contact) || 0, redirect_url: url,
+      verification_type: f.verification_type || 'auto_approve_all',
+      expected_answer: f.verification_type === 'auto_approve_answer' ? String(f.expected_answer || '').trim() : '',
+      verification_label: String(f.verification_label || '').trim(),
+    };
+    try {
+      await API.post('/campaigns/' + encodeURIComponent(c.slug) + '/earn-channels', body);
+      st.msg = { kind: 'ok', text: 'Action "' + label + '" is live on the play page.' };
+      st.af = blankAction(); st.openA = false; await loadAll();
+    } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
+  };
+  const toggleAction = async (ch) => {
+    try { await API.patch('/campaigns/' + encodeURIComponent(cur().slug) + '/earn-channels/' + ch.id, { is_active: !ch.is_active }); await loadAll(); }
+    catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
+  };
+  const delAction = async (ch) => {
+    if (!confirm('Delete the action "' + ch.label + '"? Points already awarded stay.')) return;
+    try { await API.del('/campaigns/' + encodeURIComponent(cur().slug) + '/earn-channels/' + ch.id); await loadAll(); }
+    catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
+  };
+  const createCode = async () => {
+    const f = st.cf; const code = String(f.code || '').trim().toUpperCase();
+    if (!code) { st.msg = { kind: 'err', text: 'Type the code the participant will find in your group.' }; renderApp(); return; }
+    const body = { code: code, points: Number(f.points) || 0 };
+    if (String(f.max_uses).trim() !== '') body.max_uses = Number(f.max_uses);
+    try {
+      await API.post('/campaigns/' + st.campaignId + '/secret-codes', body);
+      st.msg = { kind: 'ok', text: 'Code ' + code + ' is live — a participant who types it earns ' + (Number(f.points) || 0) + ' points.' };
+      st.cf = blankCode(); st.openC = false; await loadAll();
+    } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
+  };
+  const toggleCode = async (c) => {
+    try { await API.patch('/campaigns/' + st.campaignId + '/secret-codes/' + c.id, { is_active: !c.is_active }); await loadAll(); }
+    catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
+  };
+  const delCode = async (c) => {
+    if (!confirm('Delete the code ' + c.code + '?')) return;
+    try { await API.del('/campaigns/' + st.campaignId + '/secret-codes/' + c.id); await loadAll(); }
+    catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
+  };
+
+  const vtype = { auto_approve_all: 'Opens the link — points immediately', auto_approve_answer: 'Must type the answer/code', manual_approve: 'Wait for your approval' };
+
+  return html`<div>
+    <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
+      <div>
+        <h2 class="text-xl font-bold">Actions & Codes</h2>
+        <p class="text-sm text-gray-500">The viral half: what a participant can do to earn points, and the code that proves they did it.</p>
+      </div>
+      <select class="border rounded px-3 py-1.5 text-sm" value=${st.campaignId} onChange=${e => { st.campaignId = e.target.value; st.channels = []; st.codes = []; loadAll(); }}>
+        ${(st.campaigns || []).map(c => html`<option value=${c.id}>${c.name}</option>`)}
+      </select>
+    </div>
+    ${st.msg ? html`<div class="mb-3 text-sm rounded px-3 py-2 ${st.msg.kind === 'ok' ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}">${st.msg.text}</div>` : null}
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="card p-4">
+        <div class="flex items-center justify-between mb-3">
+          <div><h3 class="font-semibold">Earn actions</h3><p class="text-xs text-gray-500">Open a link, join a group, visit a page — earn points.</p></div>
+          <button class="btn btn-sm" onClick=${() => { st.openA = !st.openA; renderApp(); }}>${st.openA ? 'Close' : '+ New action'}</button>
+        </div>
+        ${st.openA ? html`<div class="border rounded p-3 mb-3 bg-gray-50">
+          <div class="grid grid-cols-2 gap-2">
+            <input class="border rounded px-2 py-1.5 text-sm col-span-2" placeholder="Action name — e.g. Join our WhatsApp group" value=${st.af.label} onInput=${e => st.af.label = e.target.value} />
+            <input class="border rounded px-2 py-1.5 text-sm col-span-2" placeholder="Link to open — https://chat.whatsapp.com/..." value=${st.af.redirect_url} onInput=${e => st.af.redirect_url = e.target.value} />
+            <input class="border rounded px-2 py-1.5 text-sm" type="number" placeholder="Points" value=${st.af.points_per_click} onInput=${e => st.af.points_per_click = e.target.value} />
+            <input class="border rounded px-2 py-1.5 text-sm" type="number" placeholder="Max per person (0 = unlimited)" value=${st.af.max_clicks_per_contact} onInput=${e => st.af.max_clicks_per_contact = e.target.value} />
+            <select class="border rounded px-2 py-1.5 text-sm col-span-2" value=${st.af.verification_type} onChange=${e => { st.af.verification_type = e.target.value; renderApp(); }}>
+              ${Object.keys(vtype).map(k => html`<option value=${k}>${vtype[k]}</option>`)}
+            </select>
+            ${st.af.verification_type === 'auto_approve_answer' ? html`<input class="border rounded px-2 py-1.5 text-sm col-span-2" placeholder="The answer they must type (the code in the group)" value=${st.af.expected_answer} onInput=${e => st.af.expected_answer = e.target.value} />` : null}
+          </div>
+          <button class="btn btn-sm mt-2" onClick=${createAction}>Create action</button>
+        </div>` : null}
+        <table class="table w-full">
+          <thead><tr><th>Action</th><th>How</th><th>Points</th><th>Cap</th><th></th></tr></thead>
+          <tbody>
+            ${(st.channels || []).map(ch => html`<tr>
+              <td class="text-sm"><div class="font-medium">${ch.label}</div><div class="text-xs text-gray-400 break-all">${'/earn/' + ch.channel_code}</div></td>
+              <td class="text-xs">${vtype[ch.verification_type] || ch.verification_type}</td>
+              <td class="text-sm">${ch.points_per_click}</td>
+              <td class="text-sm">${ch.max_clicks_per_contact > 0 ? ch.max_clicks_per_contact : '∞'}</td>
+              <td class="text-right whitespace-nowrap">
+                <button class="text-xs underline mr-2" onClick=${() => toggleAction(ch)}>${ch.is_active ? 'Pause' : 'Activate'}</button>
+                <button class="text-xs text-red-600 underline" onClick=${() => delAction(ch)}>Delete</button>
+              </td>
+            </tr>`)}
+          </tbody>
+        </table>
+        ${!(st.channels || []).length ? html`<div class="text-center text-gray-400 py-6 text-sm">No actions yet — add the first one.</div>` : null}
+      </div>
+
+      <div class="card p-4">
+        <div class="flex items-center justify-between mb-3">
+          <div><h3 class="font-semibold">Secret codes</h3><p class="text-xs text-gray-500">The proof: put a code in your group, the participant types it here.</p></div>
+          <button class="btn btn-sm" onClick=${() => { st.openC = !st.openC; renderApp(); }}>${st.openC ? 'Close' : '+ New code'}</button>
+        </div>
+        ${st.openC ? html`<div class="border rounded p-3 mb-3 bg-gray-50">
+          <div class="grid grid-cols-3 gap-2">
+            <input class="border rounded px-2 py-1.5 text-sm" placeholder="CODE" value=${st.cf.code} onInput=${e => st.cf.code = e.target.value} />
+            <input class="border rounded px-2 py-1.5 text-sm" type="number" placeholder="Points" value=${st.cf.points} onInput=${e => st.cf.points = e.target.value} />
+            <input class="border rounded px-2 py-1.5 text-sm" type="number" placeholder="Max uses" value=${st.cf.max_uses} onInput=${e => st.cf.max_uses = e.target.value} />
+          </div>
+          <button class="btn btn-sm mt-2" onClick=${createCode}>Create code</button>
+        </div>` : null}
+        <table class="table w-full">
+          <thead><tr><th>Code</th><th>Points</th><th>Used</th><th>Status</th><th></th></tr></thead>
+          <tbody>
+            ${(st.codes || []).map(c => html`<tr>
+              <td class="font-mono text-sm">${c.code}</td>
+              <td class="text-sm">${c.points}</td>
+              <td class="text-sm">${c.uses_count}${c.max_uses ? ' / ' + c.max_uses : ''}</td>
+              <td class="text-xs">${c.is_active ? html`<span class="px-2 py-0.5 rounded bg-green-100 text-green-700">Active</span>` : html`<span class="px-2 py-0.5 rounded bg-gray-100 text-gray-600">Paused</span>`}</td>
+              <td class="text-right whitespace-nowrap">
+                <button class="text-xs underline mr-2" onClick=${() => toggleCode(c)}>${c.is_active ? 'Pause' : 'Activate'}</button>
+                <button class="text-xs text-red-600 underline" onClick=${() => delCode(c)}>Delete</button>
+              </td>
+            </tr>`)}
+          </tbody>
+        </table>
+        ${!(st.codes || []).length ? html`<div class="text-center text-gray-400 py-6 text-sm">No codes yet — add the first one.</div>` : null}
+      </div>
+    </div>
+  </div>`;
+};
+
 const LoyaltySecretCodes = () => {
   const blank = () => ({ code: '', description: '', points: 25, max_uses: '', expires_at: '' });
   const st = viewState('loyalty-secret-codes', { list: [], msg: null, form: blank() });
@@ -8437,6 +8612,7 @@ const LoyaltySecretCodes = () => {
     { id: 'analytics', label: 'Analytics', icon: '📈' },
     { id: 'profile', label: 'Profile', icon: '👤' },
     { id: 'campaigns', label: 'Campaigns', icon: '📢' },
+    { id: 'viral', label: 'Actions & Codes', icon: '⚡' },
     { id: 'promo-codes', label: 'Promo Codes', icon: '🎟' },
     { id: 'loyalty-secret-codes', label: 'Loyalty Secret Codes', icon: '💎', adminOnly: true },
     { id: 'prizes', label: 'Prize Pools', icon: '🎁' },
@@ -8468,7 +8644,7 @@ const LoyaltySecretCodes = () => {
     { id: 'mcp', label: 'MCP', icon: '🤖' },
   ].filter(item => !item.adminOnly || isAdmin);
 
-  const views = { workspaces: Workspaces, offers: Offers, dashboard: Dashboard, analytics: AnalyticsView, profile: ProfileView, 'call-logs': CallLogs, deals: Deals, 'knowledge-base': KnowledgeBase, portfolio: Portfolio, 'my-plan': MyPlan, plans: Plans, 'plan-tiers': PlanTiers, campaigns: Campaigns, 'promo-codes': PromoCodes, 'loyalty-secret-codes': LoyaltySecretCodes, prizes: PrizePools, wins: WinsRedemptions, entries: EntriesAnswers, loyalty: LoyaltyPrograms, integration: IntegrationCenter, 'payment-providers': PaymentProviders, 'email-provider': EmailProvider, tags: Tags, leads: LeadsView, contacts: ContactsView, 'api-keys': ApiKeysView, 'site-config': SiteConfigView, settings: SettingsView, 'email-templates': EmailTemplates, 'mail-compliance': MailCompliance, 'support-tickets': SupportTickets, reviews: Reviews, calendar: CalendarEvents, 'ops': OpsConsole, provisioning: ProvisioningView, feedback: Feedback, mcp: Mcp};
+  const views = { workspaces: Workspaces, offers: Offers, dashboard: Dashboard, analytics: AnalyticsView, profile: ProfileView, 'call-logs': CallLogs, deals: Deals, 'knowledge-base': KnowledgeBase, portfolio: Portfolio, 'my-plan': MyPlan, plans: Plans, 'plan-tiers': PlanTiers, campaigns: Campaigns, viral: ViralActions, 'promo-codes': PromoCodes, 'loyalty-secret-codes': LoyaltySecretCodes, prizes: PrizePools, wins: WinsRedemptions, entries: EntriesAnswers, loyalty: LoyaltyPrograms, integration: IntegrationCenter, 'payment-providers': PaymentProviders, 'email-provider': EmailProvider, tags: Tags, leads: LeadsView, contacts: ContactsView, 'api-keys': ApiKeysView, 'site-config': SiteConfigView, settings: SettingsView, 'email-templates': EmailTemplates, 'mail-compliance': MailCompliance, 'support-tickets': SupportTickets, reviews: Reviews, calendar: CalendarEvents, 'ops': OpsConsole, provisioning: ProvisioningView, feedback: Feedback, mcp: Mcp};
   const CurrentView = views[S.view] || Dashboard;
 
   // kanban t_4fcbe895 — the account's own face and TIER, where the FunnelSwift console shows them.

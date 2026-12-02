@@ -138,6 +138,15 @@ label.opt:hover{border-color:var(--brand)}
       <p class="hint">We'll credit the email you entered above.</p>
     </div>
 
+    <!-- Earn actions (viral engine). The operator half is the console's "Actions & Codes" screen;
+         this is where a participant sees what they can DO for points and completes one. Hidden
+         while the campaign has no active actions. -->
+    <div class="boardwrap" id="actionsWrap" style="display:none">
+      <h2>Earn more points</h2>
+      <div id="actionsList"></div>
+      <p class="boardnote" id="myPoints"></p>
+    </div>
+
     <!-- The campaign's points board. `GET /api/v1/campaigns/<slug>/leaderboard` is public and has
          existed since the viral mechanic shipped, but NO surface ever called it — the operator could
          pick "Leaderboard" in the campaign editor and the people playing saw nothing. Rendered here;
@@ -717,6 +726,75 @@ label.opt:hover{border-color:var(--brand)}
     return parts[0] + ' ' + parts[parts.length - 1].charAt(0).toUpperCase() + '.';
   }
 
+  // ---- Earn actions (viral engine) -----------------------------------------------------------
+  // The participant half of the operator console's "Actions & Codes" screen. Reads the PUBLIC
+  // GET /play/<slug>/actions; identity is the email already typed in the form (or the one this
+  // device played with), because points are credited to a contact of this campaign's account.
+  // A visitor with no email is told to enter one rather than silently earning nothing.
+  function actionEmail() {
+    var f = el('email');
+    var typed = f && f.value ? String(f.value).trim() : '';
+    if (typed) { return typed; }
+    try { return localStorage.getItem('iw_played_email') || ''; } catch (e) { return ''; }
+  }
+
+  function loadActions() {
+    if (!campaign || !campaign.slug) { return; }
+    fetch(api + '/play/' + encodeURIComponent(campaign.slug) + '/actions')
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        var wrap = el('actionsWrap'), list = el('actionsList');
+        if (!wrap || !list) { return; }
+        var acts = (d && d.actions) || [];
+        if (!acts.length) { wrap.style.display = 'none'; return; }
+        list.innerHTML = acts.map(function (a) {
+          return '<div class="boardrow" style="align-items:center;gap:10px">' +
+            '<span class="boardname" style="flex:1">' + escapeHtml(a.label || 'Action') +
+            '<div style="font-size:12px;color:#64748b;font-weight:400">' + escapeHtml(a.description || '') + '</div></span>' +
+            '<span class="boardpts">' + Number(a.points || 0) + ' pts</span>' +
+            '<button type="button" class="codeBtn" data-ch="' + escapeHtml(a.id) + '"' +
+            ' data-type="' + escapeHtml(a.verification_type || 'auto_approve_all') + '"' +
+            ' data-href="' + escapeHtml(a.redirect_url || '') + '"' +
+            ' data-label="' + escapeHtml(a.label || '') + '">Do it</button>' +
+            '</div>';
+        }).join('');
+        Array.prototype.forEach.call(list.querySelectorAll('button[data-ch]'), function (btn) {
+          btn.addEventListener('click', function () { completeAction(btn); });
+        });
+        wrap.style.display = 'block';
+      })
+      .catch(function () { /* an extra, never break the play page over it */ });
+  }
+
+  function completeAction(btn) {
+    var id = btn.getAttribute('data-ch');
+    var type = btn.getAttribute('data-type');
+    var href = btn.getAttribute('data-href');
+    var note = el('myPoints');
+    function say(msg, ok) { if (note) { note.textContent = msg; note.style.color = ok ? '#047857' : '#b91c1c'; } }
+    var email = actionEmail();
+    if (!email) { say('Enter your email in the form above first, then press the action again.', false); return; }
+    if (href) { try { window.open(href, '_blank', 'noopener'); } catch (e) { /* popup blocked: the link is still in the button */ } }
+    var payload = { channel_id: id, email: email };
+    if (type === 'auto_approve_answer') {
+      var ans = window.prompt('Type the code or answer you found, then press OK:');
+      if (ans === null) { return; }
+      payload.answer = ans;
+    }
+    btn.disabled = true;
+    fetch(api + '/play/' + encodeURIComponent(campaign.slug) + '/earn/verify', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        btn.disabled = false;
+        if (!res.ok) { say((res.d && (res.d.error || res.d.message)) || 'That action could not be verified.', false); return; }
+        say('✅ ' + (res.d.points_awarded || 0) + ' points earned — you now have ' + (res.d.new_balance || 0) + '.', true);
+        loadLeaderboard();
+      })
+      .catch(function () { btn.disabled = false; say('Could not reach the campaign service.', false); });
+  }
+
   function loadLeaderboard() {
     if (!campaign || !campaign.slug) { return; }
     fetch(api + '/campaigns/' + encodeURIComponent(campaign.slug) + '/leaderboard?limit=10')
@@ -849,6 +927,8 @@ label.opt:hover{border-color:var(--brand)}
       }
       // The points board, once the campaign is known (no campaign, no slug to ask about).
       loadLeaderboard();
+      // What a participant can DO to earn — the participant half of the operator's "Actions & Codes".
+      loadActions();
       // What this device's player already won, if anything.
       showLastWin();
     })
