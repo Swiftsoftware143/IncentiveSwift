@@ -120,6 +120,11 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // and reads no workspace: ONE row with a NULL tenant, the address the visitor typed and a
     // bounded message, at most three per address per hour.
     "/api/v1/public/support-request",
+    // --- the embeddable loyalty leaderboard (kanban t_9fb638ee) -------------------
+    // A business embeds this on its own site, where no IncentiveSwift credential exists. The
+    // handler is a deliberate projection: shortened names, points, badge counts and the
+    // workspace's own brand — never a contact id, an address or an account id.
+    "/api/v1/public/campaigns/:slug/leaderboard",
     // --- reading the ANSWER to that message (2026-11-06) ------------------------
     // The visitor who filed it is not signed in, so the answer cannot sit behind a session. The
     // reference (an unguessable uuid) plus the address they filed with ARE the credential;

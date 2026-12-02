@@ -635,7 +635,7 @@ pub async fn submit_quiz(
             &contact_id,
             "quiz",
             visitor_ip.as_deref(),
-            input.contact.email.as_deref(),
+            Some(input.contact.email.as_str()),
         )
         .await
         {

@@ -52,6 +52,7 @@ pub const SCHEMA: &integration_schema::AppSchema = &integration_schema::AppSchem
 pub mod account_mint;
 mod anti_fraud;
 pub mod billing;
+mod referral_engine;
 mod body_deadline;
 pub mod branding;
 mod campaign_clock;
@@ -898,6 +899,40 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/api/v1/campaigns/:slug/referral-stats",
             get(handlers::viral_handler::get_referral_stats),
+        )
+        // ── The referral ladder, its abuse flags, standings and rules-awarded badges ──────────
+        // (kanban t_9fb638ee, David's 2026-12-02 list items 1 and 3). All owner-scoped through
+        // `campaign_for_caller`; the single public read is the widget's standings projection.
+        .route(
+            "/api/v1/campaigns/:slug/referral-ladder",
+            get(handlers::referral_loyalty_handler::get_ladder)
+                .put(handlers::referral_loyalty_handler::put_ladder),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/referral-fraud",
+            get(handlers::referral_loyalty_handler::list_fraud),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/referral-fraud/:id/clear",
+            post(handlers::referral_loyalty_handler::clear_fraud),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/leaderboard",
+            get(handlers::referral_loyalty_handler::get_leaderboard),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/badges",
+            get(handlers::referral_loyalty_handler::get_badges)
+                .post(handlers::referral_loyalty_handler::create_badge),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/badges/:id",
+            put(handlers::referral_loyalty_handler::update_badge)
+                .delete(handlers::referral_loyalty_handler::delete_badge),
+        )
+        .route(
+            "/api/v1/public/campaigns/:slug/leaderboard",
+            get(handlers::referral_loyalty_handler::public_leaderboard),
         )
         .route(
             "/api/v1/campaigns/:slug/earn-channels",

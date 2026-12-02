@@ -47,6 +47,7 @@ pub mod mystery_handler;
 pub mod poll_handler;
 pub mod provider_keys_handler;
 pub mod quiz_handler;
+pub mod referral_loyalty_handler;
 pub mod score_reveal_handler;
 pub mod scratch_handler;
 pub mod secret_codes_handler;

@@ -1,0 +1,517 @@
+//! `referral_loyalty_handler` — the console/API faces of David's 2026-12-02 list, items 1–3
+//! (kanban t_9fb638ee).
+//!
+//! Every route here is scoped to a campaign the CALLER owns (`campaign_for_caller`), so a tenant
+//! cannot read or edit another tenant's ladder, flags, standings or badges. The one public route
+//! (`public_leaderboard`) is a deliberate, name-shortened projection of standings for the embeddable
+//! widget, and it never carries an address or a contact id.
+//!
+//! The rules themselves live in `crate::referral_engine`; this module only validates input, scopes
+//! the read and shapes the answer. Nothing here moves money.
+
+use crate::error::AppError;
+use crate::referral_engine::{self, RULE_KINDS};
+use crate::security::auth::AuthenticatedUser;
+use crate::state::AppState;
+use axum::{
+    extract::{Path, State},
+    Json,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::Row;
+use uuid::Uuid;
+
+const MAX_POINTS: i32 = 1_000_000;
+
+fn campaign_id_of(user: &AuthenticatedUser) -> Result<Uuid, AppError> {
+    Uuid::parse_str(&user.account_id).map_err(|_| AppError::BadRequest("Invalid account ID".into()))
+}
+
+// ── The referral ladder ────────────────────────────────────────────────────────────────────────
+
+/// GET /api/v1/campaigns/{ident}/referral-ladder
+pub async fn get_ladder(
+    State(state): State<AppState>,
+    Path(ident): Path<String>,
+    user: AuthenticatedUser,
+) -> Result<Json<Value>, AppError> {
+    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
+    let _ = referral_engine::ensure_default_badges(&state.db, campaign.account_id, campaign.id).await;
+    let camp = referral_engine::load_campaign(&state.db, campaign.id).await?;
+    let ladder = referral_engine::load_ladder(&state.db, &camp).await;
+
+    let counts = sqlx::query(
+        "SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE converted) AS converted, \
+                COUNT(*) FILTER (WHERE fraud_status = 'flagged') AS flagged \
+         FROM campaign_referrals WHERE campaign_id = $1",
+    )
+    .bind(campaign.id)
+    .fetch_one(&state.db)
+    .await?;
+
+    let paid = sqlx::query(
+        "SELECT COALESCE(SUM(points) FILTER (WHERE side = 'referrer'), 0) AS referrer_points, \
+                COALESCE(SUM(points) FILTER (WHERE side = 'referee'), 0) AS referee_points, \
+                COALESCE(SUM(points) FILTER (WHERE side = 'milestone'), 0) AS milestone_points \
+         FROM referral_reward_log WHERE campaign_id = $1",
+    )
+    .bind(campaign.id)
+    .fetch_one(&state.db)
+    .await?;
+
+    let recent = sqlx::query(
+        "SELECT side, points, detail, created_at FROM referral_reward_log \
+         WHERE campaign_id = $1 ORDER BY created_at DESC LIMIT 10",
+    )
+    .bind(campaign.id)
+    .fetch_all(&state.db)
+    .await?;
+
+    Ok(Json(json!({
+        "campaign_slug": campaign.slug,
+        "linked": campaign.loyalty_program_id.is_some(),
+        "ladder": {
+            "referrer_points": ladder.referrer_points,
+            "referee_points": ladder.referee_points,
+            "milestone_count": ladder.milestone_count,
+            "milestone_bonus": ladder.milestone_bonus,
+            "velocity_per_hour": ladder.velocity_per_hour,
+            "block_same_ip": ladder.block_same_ip,
+        },
+        "referrals": {
+            "total": counts.get::<i64, _>("total"),
+            "converted": counts.get::<i64, _>("converted"),
+            "flagged": counts.get::<i64, _>("flagged"),
+        },
+        "paid": {
+            "referrer_points": paid.get::<i64, _>("referrer_points"),
+            "referee_points": paid.get::<i64, _>("referee_points"),
+            "milestone_points": paid.get::<i64, _>("milestone_points"),
+        },
+        "recent_rewards": recent.into_iter().map(|r| json!({
+            "side": r.get::<String, _>("side"),
+            "points": r.get::<i32, _>("points"),
+            "detail": r.get::<String, _>("detail"),
+            "at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        })).collect::<Vec<_>>(),
+        "guide": "A referral pays twice: the person who shared the link and the friend who joined. \
+                  A milestone bonus lands every N joined friends, and the abuse rules refuse a \
+                  reward that comes from the same person or the same address.",
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LadderBody {
+    pub referrer_points: i32,
+    pub referee_points: i32,
+    #[serde(default)]
+    pub milestone_count: i32,
+    #[serde(default)]
+    pub milestone_bonus: i32,
+    #[serde(default = "default_velocity")]
+    pub velocity_per_hour: i32,
+    #[serde(default = "default_true")]
+    pub block_same_ip: bool,
+}
+
+fn default_velocity() -> i32 {
+    30
+}
+fn default_true() -> bool {
+    true
+}
+
+/// PUT /api/v1/campaigns/{ident}/referral-ladder
+pub async fn put_ladder(
+    State(state): State<AppState>,
+    Path(ident): Path<String>,
+    user: AuthenticatedUser,
+    Json(body): Json<LadderBody>,
+) -> Result<Json<Value>, AppError> {
+    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
+    let Some(program_id) = campaign.loyalty_program_id else {
+        return Err(AppError::BadRequest(
+            "This campaign has no loyalty programme linked, so there is no member balance to pay \
+             referral points into. Link one in the Loyalty programme card first."
+                .to_string(),
+        ));
+    };
+    if !(0..=MAX_POINTS).contains(&body.referrer_points)
+        || !(0..=MAX_POINTS).contains(&body.referee_points)
+        || !(0..=MAX_POINTS).contains(&body.milestone_bonus)
+    {
+        return Err(AppError::BadRequest(
+            "Referral points must be between 0 and 1000000.".to_string(),
+        ));
+    }
+    if body.milestone_count < 0 || body.milestone_count > 1_000 {
+        return Err(AppError::BadRequest(
+            "The milestone every-N must be between 0 and 1000 (0 turns it off).".to_string(),
+        ));
+    }
+    if body.velocity_per_hour < 1 || body.velocity_per_hour > 10_000 {
+        return Err(AppError::BadRequest(
+            "The hourly referral ceiling must be between 1 and 10000.".to_string(),
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE loyalty_programs SET referral_points = $2, referral_referee_points = $3, \
+                referral_milestone_count = $4, referral_milestone_bonus = $5, \
+                referral_velocity_per_hour = $6, referral_block_same_ip = $7 \
+         WHERE id = $1 AND account_id = $8",
+    )
+    .bind(program_id)
+    .bind(body.referrer_points)
+    .bind(body.referee_points)
+    .bind(body.milestone_count)
+    .bind(body.milestone_bonus)
+    .bind(body.velocity_per_hour)
+    .bind(body.block_same_ip)
+    .bind(campaign_id_of(&user)?)
+    .execute(&state.db)
+    .await?;
+
+    // Re-read and answer with what the server now holds, not what was sent.
+    get_ladder(State(state), Path(ident), user).await
+}
+
+// ── Fraud flags: the record of a refused reward ────────────────────────────────────────────────
+
+/// GET /api/v1/campaigns/{ident}/referral-fraud
+pub async fn list_fraud(
+    State(state): State<AppState>,
+    Path(ident): Path<String>,
+    user: AuthenticatedUser,
+) -> Result<Json<Value>, AppError> {
+    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
+    let rows = sqlx::query(
+        "SELECT id, reason, detail, ip, referee_email, status, created_at, cleared_at \
+         FROM referral_fraud_flags WHERE campaign_id = $1 ORDER BY created_at DESC LIMIT 100",
+    )
+    .bind(campaign.id)
+    .fetch_all(&state.db)
+    .await?;
+    let open = rows.iter().filter(|r| r.get::<String, _>("status") == "open").count();
+    Ok(Json(json!({
+        "campaign_slug": campaign.slug,
+        "open": open,
+        "flags": rows.into_iter().map(|r| json!({
+            "id": r.get::<Uuid, _>("id"),
+            "reason": r.get::<String, _>("reason"),
+            "detail": r.get::<String, _>("detail"),
+            "ip": r.get::<Option<String>, _>("ip"),
+            "referee_email": r.get::<Option<String>, _>("referee_email"),
+            "status": r.get::<String, _>("status"),
+            "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+            "cleared_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("cleared_at"),
+        })).collect::<Vec<_>>(),
+        "guide": "Each row is a referral reward that was REFUSED and why: the same person, the \
+                  same address, or too many referrals from one code in an hour. Clearing a row \
+                  records that you looked at it; it does not pay the points.",
+    })))
+}
+
+/// POST /api/v1/campaigns/{ident}/referral-fraud/{id}/clear
+pub async fn clear_fraud(
+    State(state): State<AppState>,
+    Path((ident, flag_id)): Path<(String, String)>,
+    user: AuthenticatedUser,
+) -> Result<Json<Value>, AppError> {
+    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
+    let flag_id = Uuid::parse_str(&flag_id)
+        .map_err(|_| AppError::NotFound("Referral flag not found".to_string()))?;
+    let res = sqlx::query(
+        "UPDATE referral_fraud_flags SET status = 'cleared', cleared_at = now() \
+         WHERE id = $1 AND campaign_id = $2 AND status = 'open'",
+    )
+    .bind(flag_id)
+    .bind(campaign.id)
+    .execute(&state.db)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(
+            "That referral flag is not open on this campaign.".to_string(),
+        ));
+    }
+    Ok(Json(json!({
+        "id": flag_id,
+        "status": "cleared",
+        "message": "Flag cleared. The refused reward was not paid and stays unpaid.",
+    })))
+}
+
+// ── Leaderboard ────────────────────────────────────────────────────────────────────────────────
+
+/// GET /api/v1/campaigns/{ident}/leaderboard
+pub async fn get_leaderboard(
+    State(state): State<AppState>,
+    Path(ident): Path<String>,
+    user: AuthenticatedUser,
+) -> Result<Json<Value>, AppError> {
+    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
+    let _ = referral_engine::ensure_default_badges(&state.db, campaign.account_id, campaign.id).await;
+    let standings = referral_engine::leaderboard(&state.db, campaign.id, 25).await?;
+    let badges = active_badges(&state, campaign.account_id, campaign.id).await?;
+    Ok(Json(json!({
+        "campaign_slug": campaign.slug,
+        "standings": standings,
+        "badges": badges,
+        "guide": "Standings are the real point balances in this campaign — a member appears here \
+                  only after points have actually landed. Badges are awarded by their rule; nobody \
+                  can tag one on by hand.",
+    })))
+}
+
+/// GET /api/v1/public/campaigns/{slug}/leaderboard — the embeddable widget's read. Public by
+/// design, and deliberately narrow: shortened names, points, badge count, the workspace's own
+/// brand. No contact id, no address, no account id.
+pub async fn public_leaderboard(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    let row = sqlx::query(
+        "SELECT id, account_id, name FROM campaigns WHERE slug = $1 AND status = 'active'",
+    )
+    .bind(&slug)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Campaign not found".to_string()))?;
+    let campaign_id: Uuid = row.get("id");
+    let account_id: Uuid = row.get("account_id");
+    let name: String = row.get("name");
+
+    let standings = referral_engine::leaderboard(&state.db, campaign_id, 10).await?;
+    let brand = crate::branding::load(&state.db, account_id).await;
+    Ok(Json(json!({
+        "campaign": name,
+        "standings": standings.into_iter().map(|mut s| {
+            // The public projection drops the contact id entirely.
+            if let Some(obj) = s.as_object_mut() { obj.remove("contact_id"); }
+            s
+        }).collect::<Vec<_>>(),
+        "brand": brand.map(|b| json!({
+            "name": b.brand_name,
+            "color": b.effective_color(),
+            "logo_url": b.logo_url,
+        })),
+    })))
+}
+
+async fn active_badges(
+    state: &AppState,
+    account_id: Uuid,
+    campaign_id: Uuid,
+) -> Result<Vec<Value>, AppError> {
+    let rows = sqlx::query(
+        "SELECT b.id, b.key, b.name, b.description, b.rule_kind, b.threshold, b.color, \
+                (SELECT COUNT(*) FROM member_badges mb WHERE mb.badge_id = b.id) AS awarded \
+         FROM loyalty_badges b \
+         WHERE b.account_id = $1 AND b.is_active = true AND (b.campaign_id = $2 OR b.campaign_id IS NULL) \
+         ORDER BY b.threshold, b.name",
+    )
+    .bind(account_id)
+    .bind(campaign_id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.get::<Uuid, _>("id"),
+                "key": r.get::<String, _>("key"),
+                "name": r.get::<String, _>("name"),
+                "description": r.get::<String, _>("description"),
+                "rule_kind": r.get::<String, _>("rule_kind"),
+                "threshold": r.get::<i32, _>("threshold"),
+                "color": r.get::<String, _>("color"),
+                "awarded": r.get::<i64, _>("awarded"),
+            })
+        })
+        .collect())
+}
+
+// ── Badges: definitions and the members who hold them ──────────────────────────────────────────
+
+/// GET /api/v1/campaigns/{ident}/badges
+pub async fn get_badges(
+    State(state): State<AppState>,
+    Path(ident): Path<String>,
+    user: AuthenticatedUser,
+) -> Result<Json<Value>, AppError> {
+    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
+    let _ = referral_engine::ensure_default_badges(&state.db, campaign.account_id, campaign.id).await;
+    let badges = active_badges(&state, campaign.account_id, campaign.id).await?;
+    let awarded = sqlx::query(
+        "SELECT mb.awarded_at, mb.reason, b.name, b.key \
+         FROM member_badges mb JOIN loyalty_badges b ON b.id = mb.badge_id \
+         WHERE mb.account_id = $1 AND (mb.campaign_id = $2 OR mb.campaign_id IS NULL) \
+         ORDER BY mb.awarded_at DESC LIMIT 25",
+    )
+    .bind(campaign.account_id)
+    .bind(campaign.id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(json!({
+        "campaign_slug": campaign.slug,
+        "badges": badges,
+        "recent_awards": awarded.into_iter().map(|r| json!({
+            "badge": r.get::<String, _>("name"),
+            "key": r.get::<String, _>("key"),
+            "reason": r.get::<String, _>("reason"),
+            "at": r.get::<chrono::DateTime<chrono::Utc>, _>("awarded_at"),
+        })).collect::<Vec<_>>(),
+        "rule_kinds": RULE_KINDS,
+        "guide": "A badge is a rule — points reached, friends joined, check-ins made, or a streak \
+                  length — and the engine awards it the moment a member's real totals satisfy it. \
+                  There is no manual tag.",
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BadgeBody {
+    pub key: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub rule_kind: String,
+    pub threshold: i32,
+    #[serde(default = "default_badge_color")]
+    pub color: String,
+}
+
+fn default_badge_color() -> String {
+    "#4f46e5".to_string()
+}
+
+fn validate_badge(body: &BadgeBody) -> Result<(), AppError> {
+    if body.key.trim().is_empty()
+        || body.key.len() > 40
+        || !body
+            .key
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    {
+        return Err(AppError::BadRequest(
+            "A badge key is lowercase letters, digits and underscores (max 40).".to_string(),
+        ));
+    }
+    if body.name.trim().is_empty() || body.name.len() > 60 {
+        return Err(AppError::BadRequest(
+            "A badge name is required (max 60 characters).".to_string(),
+        ));
+    }
+    if !RULE_KINDS.contains(&body.rule_kind.as_str()) {
+        return Err(AppError::BadRequest(format!(
+            "A badge rule is one of {}.",
+            RULE_KINDS.join(", ")
+        )));
+    }
+    if body.threshold < 1 || body.threshold > MAX_POINTS {
+        return Err(AppError::BadRequest(
+            "A badge threshold must be at least 1.".to_string(),
+        ));
+    }
+    if !crate::branding::is_hex_color(&body.color) {
+        return Err(AppError::BadRequest(
+            "A badge colour is a hex value such as #4f46e5.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// POST /api/v1/campaigns/{ident}/badges
+pub async fn create_badge(
+    State(state): State<AppState>,
+    Path(ident): Path<String>,
+    user: AuthenticatedUser,
+    Json(body): Json<BadgeBody>,
+) -> Result<Json<Value>, AppError> {
+    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
+    validate_badge(&body)?;
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO loyalty_badges \
+         (id, account_id, campaign_id, key, name, description, rule_kind, threshold, color) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    )
+    .bind(id)
+    .bind(campaign.account_id)
+    .bind(campaign.id)
+    .bind(body.key.trim())
+    .bind(body.name.trim())
+    .bind(body.description.trim())
+    .bind(&body.rule_kind)
+    .bind(body.threshold)
+    .bind(&body.color)
+    .execute(&state.db)
+    .await
+    .map_err(|e| {
+        if e.to_string().contains("loyalty_badges_scope_key") {
+            AppError::Duplicate("A badge with that key already exists on this campaign.".to_string())
+        } else {
+            AppError::from(e)
+        }
+    })?;
+    Ok(Json(json!({ "id": id, "message": "Badge created. It is awarded by its rule from now on." })))
+}
+
+/// PUT /api/v1/campaigns/{ident}/badges/{id}
+pub async fn update_badge(
+    State(state): State<AppState>,
+    Path((ident, badge_id)): Path<(String, String)>,
+    user: AuthenticatedUser,
+    Json(body): Json<BadgeBody>,
+) -> Result<Json<Value>, AppError> {
+    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
+    validate_badge(&body)?;
+    let badge_id = Uuid::parse_str(&badge_id)
+        .map_err(|_| AppError::NotFound("Badge not found".to_string()))?;
+    let res = sqlx::query(
+        "UPDATE loyalty_badges SET key = $3, name = $4, description = $5, rule_kind = $6, \
+                threshold = $7, color = $8, updated_at = now() \
+         WHERE id = $1 AND account_id = $2",
+    )
+    .bind(badge_id)
+    .bind(campaign.account_id)
+    .bind(body.key.trim())
+    .bind(body.name.trim())
+    .bind(body.description.trim())
+    .bind(&body.rule_kind)
+    .bind(body.threshold)
+    .bind(&body.color)
+    .execute(&state.db)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound("Badge not found.".to_string()));
+    }
+    Ok(Json(json!({ "id": badge_id, "message": "Badge updated." })))
+}
+
+/// DELETE /api/v1/campaigns/{ident}/badges/{id} — retires the definition; awards already held
+/// stay on the member's record (a badge is history, not a permission).
+pub async fn delete_badge(
+    State(state): State<AppState>,
+    Path((ident, badge_id)): Path<(String, String)>,
+    user: AuthenticatedUser,
+) -> Result<Json<Value>, AppError> {
+    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
+    let badge_id = Uuid::parse_str(&badge_id)
+        .map_err(|_| AppError::NotFound("Badge not found".to_string()))?;
+    let res = sqlx::query(
+        "UPDATE loyalty_badges SET is_active = false, updated_at = now() \
+         WHERE id = $1 AND account_id = $2",
+    )
+    .bind(badge_id)
+    .bind(campaign.account_id)
+    .execute(&state.db)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound("Badge not found.".to_string()));
+    }
+    Ok(Json(json!({
+        "id": badge_id,
+        "message": "Badge retired. Members who already earned it keep it.",
+    })))
+}
