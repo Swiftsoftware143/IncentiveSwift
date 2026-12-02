@@ -120,9 +120,22 @@ pub async fn load_campaign(
     pool: &sqlx::PgPool,
     campaign_id: Uuid,
 ) -> Result<CampaignRef, AppError> {
+    // Which programme pays this campaign's members. Three pointers have been written in this app's
+    // history: the campaign's own forward column (set at campaign creation), a programme that names
+    // the campaign (the console's programme form), and a campaign-less programme owned by the
+    // workspace (what "+ Add Program" actually creates — it sends no campaign_id). Reading only the
+    // forward column declared every console-made programme "not linked" and refused the ladder with
+    // a sentence telling the operator to link one, which no screen could do. Resolve all three,
+    // forward first.
     let row = sqlx::query(
-        "SELECT id, account_id, slug, COALESCE(config, '{}'::jsonb) AS config, loyalty_program_id \
-         FROM campaigns WHERE id = $1",
+        "SELECT c.id, c.account_id, c.slug, COALESCE(c.config, '{}'::jsonb) AS config, \
+                COALESCE(c.loyalty_program_id, \
+                    (SELECT lp.id FROM loyalty_programs lp WHERE lp.campaign_id = c.id \
+                      ORDER BY lp.created_at LIMIT 1), \
+                    (SELECT lp.id FROM loyalty_programs lp \
+                      WHERE lp.account_id = c.account_id AND lp.campaign_id IS NULL \
+                        AND lp.is_active = true ORDER BY lp.created_at LIMIT 1)) AS loyalty_program_id \
+         FROM campaigns c WHERE c.id = $1",
     )
     .bind(campaign_id)
     .fetch_optional(pool)

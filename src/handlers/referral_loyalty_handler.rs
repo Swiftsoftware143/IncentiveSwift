@@ -71,7 +71,7 @@ pub async fn get_ladder(
 
     Ok(Json(json!({
         "campaign_slug": campaign.slug,
-        "linked": campaign.loyalty_program_id.is_some(),
+        "linked": camp.loyalty_program_id.is_some(),
         "ladder": {
             "referrer_points": ladder.referrer_points,
             "referee_points": ladder.referee_points,
@@ -131,7 +131,11 @@ pub async fn put_ladder(
     Json(body): Json<LadderBody>,
 ) -> Result<Json<Value>, AppError> {
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
-    let Some(program_id) = campaign.loyalty_program_id else {
+    // The programme is resolved by `load_campaign`, which knows all three link shapes. Reading only
+    // `campaigns.loyalty_program_id` here refused every campaign whose programme the console had
+    // created (those carry no forward pointer at all).
+    let camp = referral_engine::load_campaign(&state.db, campaign.id).await?;
+    let Some(program_id) = camp.loyalty_program_id else {
         return Err(AppError::BadRequest(
             "This campaign has no loyalty programme linked, so there is no member balance to pay \
              referral points into. Link one in the Loyalty programme card first."
@@ -505,10 +509,14 @@ pub async fn get_vip_tiers(
     user: AuthenticatedUser,
 ) -> Result<Json<Value>, AppError> {
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
+    // Same three-pointer resolution the ladder uses: a programme the console created carries no
+    // forward column, so reading only that column answered "no programme linked" on a workspace that
+    // plainly had one.
+    let camp = referral_engine::load_campaign(&state.db, campaign.id).await?;
     let guide = "A VIP level multiplies every point a member earns: a member standing on a row \
                  gets its multiplier applied to each check-in, and the streak bonus is paid on top. \
                  Edit the levels and their multipliers on the Loyalty Programs screen.";
-    let Some(program_id) = campaign.loyalty_program_id else {
+    let Some(program_id) = camp.loyalty_program_id else {
         return Ok(Json(json!({
             "enabled": false,
             "tiers": [],
