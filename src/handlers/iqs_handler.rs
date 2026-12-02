@@ -960,6 +960,86 @@ pub async fn submit_funnel(
         .execute(&state.db)
         .await?;
 
+    // 9b. Persist the collected tags on the contact.
+    //
+    // MEASURED 2026-12-01 on the served binary: a public submit answered 200 with
+    // `tags_applied:["probe_lead_capture"]` and left `contact_tags` EMPTY — the tag existed only
+    // in the HTTP response and in `iqs_submissions.tags_applied`, so nothing downstream (the CRM
+    // push, the console, a segment) could ever act on it. A classification an operator configured
+    // and never reaches the contact is the cosmetic-control failure this app is held to.
+    for tag in &collected_tags {
+        match crate::db::contacts::ensure_tag_named(&state.db, &funnel.account_id, tag).await {
+            Ok(tag_id) => {
+                if let Err(e) = crate::db::contacts::assign_contact_tag(
+                    &state.db,
+                    &funnel.account_id,
+                    &contact_id,
+                    &tag_id,
+                    "iqs_submission",
+                )
+                .await
+                {
+                    tracing::warn!(
+                        "iqs submission {}: could not assign tag {} to contact {}: {}",
+                        submission_id,
+                        tag,
+                        contact_id,
+                        e
+                    );
+                }
+            }
+            Err(e) => tracing::warn!(
+                "iqs submission {}: could not resolve tag {}: {}",
+                submission_id,
+                tag,
+                e
+            ),
+        }
+    }
+
+    // 9c. Land the capture as this app's lead record.
+    //
+    // In this app a lead IS an entry of a campaign (`src/features.rs`: the `leads` table is a
+    // phantom stub with zero writers and is expected to stay empty). Before this arm, an IQS
+    // submission wrote only `iqs_submissions`: the capture never appeared in `/api/v1/leads`,
+    // in a dashboard count, or in any usage meter, even though the public page had told the
+    // respondent their answers were in. A funnel that a campaign owns therefore produces that
+    // campaign's entry here. A funnel nothing owns still captured a contact and its tags above —
+    // it simply has no campaign to be an entry of, which the console must show as unlinked.
+    let owning_campaign: Option<Uuid> = sqlx::query_scalar(
+        // `campaigns.iqs_funnel_id` is CHARACTER VARYING, not uuid: binding a Uuid here answers
+        // `operator does not exist: character varying = uuid` (500). Cast the bind, not the column.
+        "SELECT id FROM campaigns WHERE iqs_funnel_id = $1::text ORDER BY created_at LIMIT 1",
+    )
+    .bind(funnel.id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    let entry_id: Option<Uuid> = if let Some(campaign_id) = owning_campaign {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            r#"INSERT INTO entries (id, contact_id, campaign_id, answers, score, outcome, tags_applied)
+               VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7::text[])"#,
+        )
+        .bind(id)
+        .bind(contact_id)
+        .bind(campaign_id)
+        .bind(json!(answer_records))
+        .bind(total_score)
+        .bind(&outcome)
+        .bind(&collected_tags)
+        .execute(&state.db)
+        .await?;
+        Some(id)
+    } else {
+        tracing::warn!(
+            "iqs submission {}: funnel {} has no owning campaign, so the capture is a contact only",
+            submission_id,
+            funnel.id
+        );
+        None
+    };
+
     // 10. Push to CoreSwift (per-user connection + per-campaign list + field mapping)
     let iqs_answer_fields: Vec<IqsAnswerField> = answer_records
         .iter()
@@ -1002,6 +1082,10 @@ pub async fn submit_funnel(
             "tags_applied": collected_tags,
             "passed": percentage >= passing_score as f64,
             "classification": classification,
+            // The lead record this capture produced. `null` means the funnel has no owning
+            // campaign yet, so only the contact and its tags were written (see 9c above).
+            "entry_id": entry_id,
+            "linked": entry_id.is_some(),
         }
     })))
 }
