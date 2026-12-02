@@ -519,3 +519,12 @@ async function submitFeedback() {
     feedbackToast('Could not send: ' + (e.message || 'please try again'), true);
   }
 }
+
+/* ── what a module may use ────────────────────────────────────────────────────────────────────
+   The split moved each screen into its own file, so the shell's session, registry and helpers are
+   the module contract. Exporting them HERE (not re-declaring per module) keeps ONE API object and
+   ONE S state: a second copy would give each module its own token and its own view state. */
+export {
+  API, S, _get, _patch, viewState, renderApp, setViewHash,
+  loadBuyRequests, feedbackToast, isOperatorSession, IMPERSONATION_KEYS
+};
