@@ -52,7 +52,6 @@ pub const SCHEMA: &integration_schema::AppSchema = &integration_schema::AppSchem
 pub mod account_mint;
 mod anti_fraud;
 pub mod billing;
-mod referral_engine;
 mod body_deadline;
 pub mod branding;
 mod campaign_clock;
@@ -95,6 +94,7 @@ pub mod private_email;
 /// (`X-Swift-Harness`, kanban t_4a744754) — see `probe_harness`.
 pub mod probe_harness;
 mod probe_sweep;
+mod referral_engine;
 mod secret_box;
 pub mod security;
 mod smtp;

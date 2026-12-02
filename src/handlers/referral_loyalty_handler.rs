@@ -37,7 +37,8 @@ pub async fn get_ladder(
     user: AuthenticatedUser,
 ) -> Result<Json<Value>, AppError> {
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
-    let _ = referral_engine::ensure_default_badges(&state.db, campaign.account_id, campaign.id).await;
+    let _ =
+        referral_engine::ensure_default_badges(&state.db, campaign.account_id, campaign.id).await;
     let camp = referral_engine::load_campaign(&state.db, campaign.id).await?;
     let ladder = referral_engine::load_ladder(&state.db, &camp).await;
 
@@ -193,7 +194,10 @@ pub async fn list_fraud(
     .bind(campaign.id)
     .fetch_all(&state.db)
     .await?;
-    let open = rows.iter().filter(|r| r.get::<String, _>("status") == "open").count();
+    let open = rows
+        .iter()
+        .filter(|r| r.get::<String, _>("status") == "open")
+        .count();
     Ok(Json(json!({
         "campaign_slug": campaign.slug,
         "open": open,
@@ -251,7 +255,8 @@ pub async fn get_leaderboard(
     user: AuthenticatedUser,
 ) -> Result<Json<Value>, AppError> {
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
-    let _ = referral_engine::ensure_default_badges(&state.db, campaign.account_id, campaign.id).await;
+    let _ =
+        referral_engine::ensure_default_badges(&state.db, campaign.account_id, campaign.id).await;
     let standings = referral_engine::leaderboard(&state.db, campaign.id, 25).await?;
     let badges = active_badges(&state, campaign.account_id, campaign.id).await?;
     Ok(Json(json!({
@@ -341,7 +346,8 @@ pub async fn get_badges(
     user: AuthenticatedUser,
 ) -> Result<Json<Value>, AppError> {
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &ident, &user).await?;
-    let _ = referral_engine::ensure_default_badges(&state.db, campaign.account_id, campaign.id).await;
+    let _ =
+        referral_engine::ensure_default_badges(&state.db, campaign.account_id, campaign.id).await;
     let badges = active_badges(&state, campaign.account_id, campaign.id).await?;
     let awarded = sqlx::query(
         "SELECT mb.awarded_at, mb.reason, b.name, b.key \
@@ -449,12 +455,16 @@ pub async fn create_badge(
     .await
     .map_err(|e| {
         if e.to_string().contains("loyalty_badges_scope_key") {
-            AppError::Duplicate("A badge with that key already exists on this campaign.".to_string())
+            AppError::Duplicate(
+                "A badge with that key already exists on this campaign.".to_string(),
+            )
         } else {
             AppError::from(e)
         }
     })?;
-    Ok(Json(json!({ "id": id, "message": "Badge created. It is awarded by its rule from now on." })))
+    Ok(Json(
+        json!({ "id": id, "message": "Badge created. It is awarded by its rule from now on." }),
+    ))
 }
 
 /// PUT /api/v1/campaigns/{ident}/badges/{id}

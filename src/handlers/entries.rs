@@ -93,6 +93,10 @@ pub async fn create_entry(
         website: body.contact.website.clone(),
         business_name: body.contact.business_name.clone(),
     };
+    // Copied here, before it is moved into the entry payload: the referral fraud rules judge the
+    // FRIEND'S address, and must still see what the visitor actually sent. (`ip_address` does not
+    // exist yet at this point — it is captured below, right after the header extract.)
+    let fraud_email = body.contact.email.clone();
     let contact_id = contacts::upsert_contact(
         &state.db,
         &contact_input,
@@ -217,6 +221,7 @@ pub async fn create_entry(
 
     // 6. Create entry
     let (user_agent, ip_address) = extract_source_headers(&headers);
+    let fraud_ip = ip_address.clone();
 
     let answers_json = match (&personality, body.answers.clone()) {
         // The row (and therefore every webhook / CRM push built from it) carries the result the
@@ -536,8 +541,10 @@ pub async fn create_entry(
             &contact_id,
             "entry",
             // The friend's own IP + address: the fraud rules judge THESE, not the referrer's.
-            ip_address.as_deref(),
-            body.contact.email.as_deref(),
+            // Cloned for the call only: both values were moved into the entry/delivery payload
+            // above, and the fraud rules must still see what the visitor actually sent.
+            fraud_ip.as_deref(),
+            fraud_email.as_deref(),
         )
         .await
         {

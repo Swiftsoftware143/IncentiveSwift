@@ -116,7 +116,10 @@ impl CreditOutcome {
     }
 }
 
-pub async fn load_campaign(pool: &sqlx::PgPool, campaign_id: Uuid) -> Result<CampaignRef, AppError> {
+pub async fn load_campaign(
+    pool: &sqlx::PgPool,
+    campaign_id: Uuid,
+) -> Result<CampaignRef, AppError> {
     let row = sqlx::query(
         "SELECT id, account_id, slug, COALESCE(config, '{}'::jsonb) AS config, loyalty_program_id \
          FROM campaigns WHERE id = $1",
@@ -237,7 +240,11 @@ pub async fn credit(state: &AppState, input: Credit<'_>) -> Result<CreditOutcome
     // 3. Same IP as the code owner's own last entry in this campaign.
     if ladder.block_same_ip {
         if let (Some(ip), true) = (input.ip.map(str::trim), input.ip.is_some()) {
-            if !ip.is_empty() && referrer_last_ip(&state.db, camp.id, referrer).await.as_deref() == Some(ip)
+            if !ip.is_empty()
+                && referrer_last_ip(&state.db, camp.id, referrer)
+                    .await
+                    .as_deref()
+                    == Some(ip)
             {
                 record_flag(
                     state,
@@ -370,7 +377,8 @@ pub async fn credit(state: &AppState, input: Credit<'_>) -> Result<CreditOutcome
 
     // The campaign's own points-milestone engine already runs off the balance; keep that behaviour
     // for the referrer (an award can legitimately cross a threshold).
-    if let Ok(points) = crate::db::viral::get_campaign_points(&state.db, &camp.id, &referrer).await {
+    if let Ok(points) = crate::db::viral::get_campaign_points(&state.db, &camp.id, &referrer).await
+    {
         let _ = crate::mechanics::milestone_engine::check_milestones(
             state, &camp.id, &referrer, points,
         )
@@ -402,7 +410,11 @@ async fn same_contact_email(pool: &sqlx::PgPool, contact_id: Uuid, email: &str) 
     }
 }
 
-async fn referrer_last_ip(pool: &sqlx::PgPool, campaign_id: Uuid, referrer: Uuid) -> Option<String> {
+async fn referrer_last_ip(
+    pool: &sqlx::PgPool,
+    campaign_id: Uuid,
+    referrer: Uuid,
+) -> Option<String> {
     let row = sqlx::query(
         "SELECT ip_address FROM entries \
          WHERE campaign_id = $1 AND contact_id = $2 AND ip_address IS NOT NULL \
@@ -528,11 +540,46 @@ pub const RULE_KINDS: [&str; 5] = [
 /// Default definitions seeded for a campaign that has none, so "leaderboard and badges" is real on
 /// day one instead of an empty table an owner must discover and fill.
 pub const DEFAULT_BADGES: [(&str, &str, &str, &str, i32, &str); 5] = [
-    ("first_points", "First Points", "Earned the first point in this campaign", "points", 1, "#0ea5e9"),
-    ("century", "Century", "Reached 100 points", "points", 100, "#8b5cf6"),
-    ("connector", "Connector", "Brought 3 friends who joined", "referrals", 3, "#f59e0b"),
-    ("regular", "Regular", "Checked in 10 times", "checkins", 10, "#10b981"),
-    ("streak_7", "Seven-Day Streak", "Seven check-ins in a row", "streak", 7, "#ef4444"),
+    (
+        "first_points",
+        "First Points",
+        "Earned the first point in this campaign",
+        "points",
+        1,
+        "#0ea5e9",
+    ),
+    (
+        "century",
+        "Century",
+        "Reached 100 points",
+        "points",
+        100,
+        "#8b5cf6",
+    ),
+    (
+        "connector",
+        "Connector",
+        "Brought 3 friends who joined",
+        "referrals",
+        3,
+        "#f59e0b",
+    ),
+    (
+        "regular",
+        "Regular",
+        "Checked in 10 times",
+        "checkins",
+        10,
+        "#10b981",
+    ),
+    (
+        "streak_7",
+        "Seven-Day Streak",
+        "Seven check-ins in a row",
+        "streak",
+        7,
+        "#ef4444",
+    ),
 ];
 
 /// Seed the defaults for a campaign that has no badge definitions yet. Idempotent through the
@@ -622,7 +669,10 @@ pub async fn member_totals(
     .flatten();
 
     MemberTotals {
-        points: row.as_ref().map(|r| r.get::<i32, _>("points") as i64).unwrap_or(0),
+        points: row
+            .as_ref()
+            .map(|r| r.get::<i32, _>("points") as i64)
+            .unwrap_or(0),
         lifetime_points: row
             .as_ref()
             .map(|r| r.get::<i32, _>("lifetime_points") as i64)
