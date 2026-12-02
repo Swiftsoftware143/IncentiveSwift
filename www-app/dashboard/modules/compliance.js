@@ -140,7 +140,7 @@ function dnmRelease(id, addr) {
   if (!id) { dnmMsg('That entry has no id, so it cannot be released.', 'e'); return; }
   if (!confirm('Allow mail to ' + (addr || 'this address') + ' again?')) return;
   dnmMsg('Releasing\u2026', 'i');
-  fetch(window.location.origin + '/api/compliance/suppressions/' + encodeURIComponent(id), {
+  fetch('/api/compliance/suppressions/' + encodeURIComponent(id), {
     method: 'DELETE', headers: dnmAuth()
   })
     .then(function (r) {

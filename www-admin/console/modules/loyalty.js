@@ -786,7 +786,7 @@ const settingsTab = html`<div>
 
     <h3 class="text-lg font-bold mb-3">B2B Supplier Milestone Points</h3>
     <div class="card p-0 overflow-hidden">
-      <table class="table"><thead><tr><th>Program</th><th>Contract Sign</th><th>Review</th><th>Referral</th><th>Onboarding</th><th>Community</th><th>Monthly Cap</th><th>Active</th></tr></thead>
+      <table class="table"><thead><tr><th>Program</th><th>Contract Sign</th><th>Review</th><th>Referral</th><th>Onboarding</th><th>Community</th><th>Monthly Cap</th><th>Active</th><th></th></tr></thead>
         <tbody>${(st.supConfig||[]).map(s => html`<tr>
           <td class="font-medium">${s.program_id||'Global'}</td>
           <td>${s.contract_sign_points} ZC</td>
@@ -796,6 +796,10 @@ const settingsTab = html`<div>
           <td>${s.community_contribution_points} ZC</td>
           <td>${s.max_monthly_earn} ZC</td>
           <td><span class="badge ${s.is_active?'badge-green':'badge-red'}">${s.is_active?'Active':'Off'}</span></td>
+          <td><button class="text-blue-600 text-sm" onClick=${async () => {
+            try { await API.put('/admin/clearinghouse/supplier-config/' + s.id, { is_active: !s.is_active }); await loadSettings(); }
+            catch(e) { alert('Could not save: ' + e.message); }
+          }}>${s.is_active?'Turn off':'Turn on'}</button></td>
         </tr>`)}</tbody></table>
     </div>
   </div>`;

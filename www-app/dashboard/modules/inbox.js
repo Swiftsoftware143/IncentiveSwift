@@ -151,6 +151,7 @@ function inboxLoadBoxes() {
       el.innerHTML = INBOX.boxes.map(function (b) {
         return '<div style="display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid #eef2f7">'
           + '<div><strong>' + esc(b.email_address) + '</strong> <span style="color:#64748b;margin-left:8px">' + esc(b.status || '') + '</span></div>'
+          + '<button class="btn btn-sm" style="background:#64748b" onclick="inboxRemoveBox(\'' + String(b.id) + '\',\'' + esc(b.email_address).replace(/'/g, "\\'") + '\')">Remove</button>'
           + '</div>';
       }).join('');
     }
@@ -158,6 +159,19 @@ function inboxLoadBoxes() {
     var el = document.getElementById('inboxBoxes');
     if (el) el.innerHTML = '<div style="color:#b91c1c">' + esc(e.message) + '</div>';
   });
+}
+
+// DELETE /api/v1/private-email/boxes/:id — retire one address. Mail already received stays in the
+// inbox (messages carry their own rows); this removes the ADDRESS so nothing new lands on it.
+function inboxRemoveBox(id, addr) {
+  if (!id) return;
+  if (!confirm('Stop receiving on ' + (addr || 'this address') + '? Mail already received stays in the inbox.')) return;
+  apiCall('/api/v1/private-email/boxes/' + encodeURIComponent(id), { method: 'DELETE' })
+    .then(function () { inboxLoadBoxes(); })
+    .catch(function (e) {
+      var el = document.getElementById('inboxBoxes');
+      if (el) el.innerHTML = '<div style="color:#b91c1c">' + esc(e.message) + '</div>';
+    });
 }
 
 function inboxRenderRecent() {

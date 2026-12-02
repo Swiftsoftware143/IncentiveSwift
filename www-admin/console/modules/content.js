@@ -7,7 +7,7 @@
 import { API, html, renderApp, viewState, register } from '../core.js';
 
 const EmailTemplates = () => {
-  const st = viewState('emailtemplates', { list: [], showModal: false, editItem: null, mode: 'html', types: [] });
+  const st = viewState('emailtemplates', { list: [], showModal: false, editItem: null, mode: 'html', types: [], defaults: [] });
   const load = async () => { try { const data = await API.get('/email-templates'); st.list = Array.isArray(data) ? data : (data.items || []); renderApp(); } catch(e) { console.error(e); } };
   // The Type picker's vocabulary comes from the API, never from a list typed here (kanban
   // t_0eed3151): `GET /api/v1/email-templates/types` serves
@@ -15,7 +15,12 @@ const EmailTemplates = () => {
   // gates `POST`/`PUT` server-side, so the picker cannot offer a type the API would refuse and
   // cannot omit one the API accepts.
   const loadTypes = async () => { try { const d = await API.get('/email-templates/types'); st.types = (d && d.types) || []; renderApp(); } catch(e) { console.error(e); } };
-  if (!st._loaded) { st._loaded = true; load(); loadTypes(); }
+  // GET /api/v1/admin/campaign-email-defaults — the shared copy every NEW campaign is seeded from.
+  // It had no caller anywhere: an operator could edit a default (PUT .../:family/:trigger) but could
+  // not SEE the set being edited. Read-only here on purpose: the write door is the one that names
+  // its family and trigger, so this screen cannot write a row it cannot identify.
+  const loadDefaults = async () => { try { const d = await API.get('/admin/campaign-email-defaults'); st.defaults = (d && d.defaults) || []; renderApp(); } catch(e) { st.defaults = []; } };
+  if (!st._loaded) { st._loaded = true; load(); loadTypes(); loadDefaults(); }
   const show = (item) => { st.editItem = item || {}; st.formSeeded = false; st.showModal = true; renderApp(); };
   const hide = () => { st.showModal = false; renderApp(); };
   const save = async (data) => {
@@ -57,6 +62,18 @@ const EmailTemplates = () => {
             </div>`}
       </div>`)}
       ${!st.list.length ? html`<div class="text-center text-gray-400 py-8">No email templates yet</div>` : null}
+    </div>
+    <div class="card p-3 mt-6">
+      <h3 class="font-semibold text-sm mb-1">Campaign email defaults</h3>
+      <p class="text-xs text-gray-500 mb-3">The copy a NEW campaign starts from, one row per family and trigger. Editing a default changes what every future campaign is seeded with; campaigns that already exist keep their own copy.</p>
+      ${!(st.defaults||[]).length ? html`<div class="text-xs text-gray-400">No defaults are set on this deployment.</div>` : html`<table class="table"><thead><tr><th>Family</th><th>Trigger</th><th>Name</th><th>Subject</th><th>Active</th></tr></thead>
+        <tbody>${(st.defaults||[]).map(d => html`<tr>
+          <td class="text-xs">${d.family||''}</td>
+          <td class="text-xs">${d.trigger_event||''}</td>
+          <td class="font-medium text-sm">${d.name||''}</td>
+          <td class="text-xs text-gray-500">${d.subject||''}</td>
+          <td><span class="badge ${d.is_active?'badge-green':'badge-red'}">${d.is_active?'On':'Off'}</span></td>
+        </tr>`)}</tbody></table>`}
     </div>
     ${st.showModal ? EmailTemplateModal({ st, show, hide, save, MERGE_FIELDS, TYPES: st.types }) : null}
   </div>`;
