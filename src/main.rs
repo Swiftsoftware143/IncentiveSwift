@@ -56,6 +56,7 @@ mod body_deadline;
 pub mod branding;
 mod campaign_clock;
 mod campaign_emails;
+mod campaign_gallery;
 mod campaign_rules;
 pub mod compliance;
 mod compliance_events;
@@ -975,6 +976,20 @@ async fn main() -> anyhow::Result<()> {
             put(crate::campaign_emails::update_campaign_email),
         )
         // Official rules & eligibility (public page + operator editor).
+        // Judged contests: public gallery + vote, operator tally + settings.
+        .route(
+            "/api/v1/campaigns/:slug/gallery",
+            get(crate::campaign_gallery::get_gallery).put(crate::campaign_gallery::put_settings),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/gallery/results",
+            get(crate::campaign_gallery::results),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/gallery/:entry_id/vote",
+            post(crate::campaign_gallery::cast_vote),
+        )
+        .route("/gallery/:slug", get(crate::campaign_gallery::gallery_page))
         .route(
             "/api/v1/campaigns/:slug/rules",
             get(crate::campaign_rules::get_rules).put(crate::campaign_rules::put_rules),

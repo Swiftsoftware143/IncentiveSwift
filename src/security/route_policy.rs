@@ -162,6 +162,9 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     "/api/v1/iqs/assets/:id",
     // --- participant / player surfaces (the campaign's own audience) -------------
     "/api/v1/play/:id",
+    "/api/v1/campaigns/:slug/gallery",
+    "/api/v1/campaigns/:slug/gallery/:entry_id/vote",
+    "/gallery/:slug",
     "/api/v1/campaigns/:slug/rules",
     "/rules/:slug",
     "/api/v1/play/:id/dashboard",

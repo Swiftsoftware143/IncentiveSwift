@@ -15,6 +15,7 @@ const MODULES = [
   './modules/dashboard.js',
   './modules/campaigns.js',
   './modules/rules.js',
+  './modules/gallery.js',
   './modules/rewards.js',
   './modules/loyalty.js',
   './modules/referral-ladder.js',
