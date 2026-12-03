@@ -65,13 +65,16 @@ PGPASS = up.password or ""
 def psql_env(db):
     env = dict(os.environ)
     env.update({"PGHOST": PGHOST, "PGPORT": str(PGPORT), "PGUSER": PGUSER,
-                "PGPASSWORD": PGPASS, "PGDATABASE": db})
+                "PGPASSWORD": PGPASS, "PGDATABASE": db,
+                # Bounded probe sessions (kanban t_6c93f4c9): a lock wait fails fast instead of
+                # spinning for days, and no statement outlives the probe.
+                "PGOPTIONS": "-c lock_timeout=15s -c statement_timeout=600s"})
     return env
 
 
 def psql(db, sql):
     r = subprocess.run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-c", sql],
-                       env=psql_env(db), capture_output=True, text=True)
+                       env=psql_env(db), capture_output=True, text=True, timeout=600)
     if r.returncode != 0:
         die(f"psql failed: {r.stderr.strip()}\nSQL: {sql}")
     return r.stdout
@@ -79,7 +82,7 @@ def psql(db, sql):
 
 def psql_val(db, sql):
     r = subprocess.run(["psql", "-X", "-t", "-A", "-q", "-v", "ON_ERROR_STOP=1", "-c", sql],
-                       env=psql_env(db), capture_output=True, text=True)
+                       env=psql_env(db), capture_output=True, text=True, timeout=600)
     if r.returncode != 0:
         die(f"psql_val failed: {r.stderr.strip()}\nSQL: {sql}")
     return r.stdout.strip()
@@ -127,12 +130,12 @@ threading.Thread(target=stub_serve, daemon=True).start()
 time.sleep(0.4)
 
 # scratch DB (schema + data from the live dump; a probe DB, never the live one)
-subprocess.run(["createdb", PROBE], env=psql_env("postgres"), capture_output=True, text=True)
-dump = subprocess.run(["pg_dump", "-x", "-O", LIVE_DB], env=psql_env(LIVE_DB), capture_output=True)
+subprocess.run(["createdb", PROBE], env=psql_env("postgres"), capture_output=True, text=True, timeout=120)
+dump = subprocess.run(["pg_dump", "-x", "-O", LIVE_DB], env=psql_env(LIVE_DB), capture_output=True, timeout=900)
 if dump.returncode != 0:
     die(f"pg_dump failed: {dump.stderr.decode()}")
 load = subprocess.run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", PROBE],
-                      env=psql_env(PROBE), input=dump.stdout, capture_output=True)
+                      env=psql_env(PROBE), input=dump.stdout, capture_output=True, timeout=900)
 if load.returncode != 0:
     die(f"psql load failed: {load.stderr.decode()}")
 psql(PROBE, "DELETE FROM admin_settings WHERE key = 'email';")
@@ -373,7 +376,7 @@ try:
     proc.wait(timeout=10)
 except Exception:
     proc.kill()
-subprocess.run(["dropdb", PROBE], env=psql_env("postgres"), capture_output=True, text=True)
+subprocess.run(["dropdb", PROBE], env=psql_env("postgres"), capture_output=True, text=True, timeout=120)
 
 fails = [n for (n, ok, _) in results if not ok]
 print("")

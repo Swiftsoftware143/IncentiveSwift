@@ -62,6 +62,10 @@ def psql_env(db):
             "PGUSER": PGUSER,
             "PGPASSWORD": PGPASS,
             "PGDATABASE": db,
+            # Bounded probe sessions (kanban t_6c93f4c9): a lock wait fails fast instead of
+            # spinning for days (`dropdb` / `createdb` are libpq clients and honour these), and
+            # no statement outlives the probe.
+            "PGOPTIONS": "-c lock_timeout=15s -c statement_timeout=600s",
         }
     )
     return env
@@ -73,6 +77,7 @@ def psql(db, sql):
         env=psql_env(db),
         capture_output=True,
         text=True,
+        timeout=600,
     )
     if r.returncode != 0:
         die(f"psql failed: {r.stderr.strip()}\nSQL: {sql}")
@@ -85,6 +90,7 @@ def psql_val(db, sql):
         env=psql_env(db),
         capture_output=True,
         text=True,
+        timeout=600,
     )
     if r.returncode != 0:
         die(f"psql_val failed: {r.stderr.strip()}\nSQL: {sql}")
@@ -142,10 +148,10 @@ time.sleep(0.4)
 # scratch DB
 # ---------------------------------------------------------------------------
 subprocess.run(
-    ["createdb", PROBE], env=psql_env("postgres"), capture_output=True, text=True
+    ["createdb", PROBE], env=psql_env("postgres"), capture_output=True, text=True, timeout=120
 )
 dump = subprocess.run(
-    ["pg_dump", "-x", "-O", LIVE_DB], env=psql_env(LIVE_DB), capture_output=True
+    ["pg_dump", "-x", "-O", LIVE_DB], env=psql_env(LIVE_DB), capture_output=True, timeout=900
 )
 if dump.returncode != 0:
     die(f"pg_dump failed: {dump.stderr.decode()}")
@@ -154,6 +160,7 @@ load = subprocess.run(
     env=psql_env(PROBE),
     input=dump.stdout,
     capture_output=True,
+    timeout=900,
 )
 if load.returncode != 0:
     die(f"psql load failed: {load.stderr.decode()}")
@@ -480,7 +487,7 @@ try:
     proc.wait(timeout=10)
 except Exception:
     proc.kill()
-subprocess.run(["dropdb", PROBE], env=psql_env("postgres"), capture_output=True, text=True)
+subprocess.run(["dropdb", PROBE], env=psql_env("postgres"), capture_output=True, text=True, timeout=120)
 
 print("=" * 60)
 all_ok = all(r[1] for r in results)
