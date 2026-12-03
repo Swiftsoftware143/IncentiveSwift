@@ -55,6 +55,12 @@
   // switches tabs in JS WITHOUT touching the path or the hash, so path/hash matching alone could
   // never follow it — the guide would sit on the first tab forever.
   var forcedKey = null;
+  /* kanban t_0b60f14d — a host that has just signed out sets this (window.inlineGuideHide). Hiding
+     the button once is not enough: the SPA keeps its screen in the URL hash, so the very next
+     updateGuide() (mutation observer, hashchange) resolves the LAST screen's entry again and puts
+     the help panel back over the sign-in form. The flag is what makes "signed out" sticky, and only
+     inlineGuidePage() — the host saying a session is on a screen — clears it. */
+  var hostHidden = false;
 
   function getCurrentEntry() {
     var pages = window.appGuidePages || {};
@@ -176,6 +182,7 @@
 
   function updateGuide() {
     createWidget();
+    if (hostHidden) { toggle.style.display = 'none'; panel.classList.remove('open'); return; }
     var entry = getCurrentEntry();
     var key = getPageKey();
     var closed = getClosed()[key];
@@ -229,7 +236,20 @@
 
   // ── host hooks ────────────────────────────────────────────────
   // Let the page tell the guide which screen is open, and let it refresh on demand.
-  window.inlineGuidePage = function (key) { forcedKey = key; updateGuide(); };
+  window.inlineGuidePage = function (key) { hostHidden = false; forcedKey = key; updateGuide(); };
+  /* kanban t_0b60f14d — the SIGNED-OUT console now renders a real sign-in form (before this card it
+     painted the operator shell, so a guide floating over it described screens a stranger could not
+     see). The owner's rule: the inline guide appears only once a session exists. A fresh signed-out
+     load already resolves no entry and hides itself, but the console swaps shell -> form in place,
+     so a guide opened on the dashboard would sit over the next person's login on a shared machine.
+     This is the host's way to end it: forcedKey cleared, button hidden, panel closed. The page
+     reopens it by calling inlineGuidePage() again after sign-in. */
+  window.inlineGuideHide = function () {
+    hostHidden = true;
+    forcedKey = null;
+    if (toggle) toggle.style.display = 'none';
+    if (panel) panel.classList.remove('open');
+  };
   window.updateInlineGuide = updateGuide;
 
   // ── init ──────────────────────────────────────────────────────

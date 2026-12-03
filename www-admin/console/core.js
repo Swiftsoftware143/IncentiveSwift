@@ -236,6 +236,21 @@ const registeredNav = () => REG.nav.slice().sort((a, b) => (a.order || 0) - (b.o
 
 
 const App = () => {
+  // kanban t_0b60f14d — NO SESSION MEANS THE SIGN-IN DOOR, NOT THE SHELL.
+  // LoginView was defined and its own comment promised it "whenever there is no token", but App
+  // rendered the sidebar + the current screen unconditionally, so a visitor with no session got the
+  // operator shell — sidebar header "Account —" over a dashboard whose every read answered 401 —
+  // and NO way in (measured in real Chromium on admin.incentiveswift.com/: hasLoginForm=false,
+  // sidebar=1; the head auth guard returns early on the root path and /login.html is a 301 there).
+  // The console is the right door for BOTH of its mounts, so this is the branch rather than a
+  // redirect: its session lives in sessionStorage 'is_token' on THIS origin, and a hop to the app's
+  // sign-in page would mint the session on the OTHER origin, bounce back signed out and loop. The
+  // login endpoint is /api/v1/auth/login on both origins — the same door the app uses — so the
+  // role the token carries still decides what this console then shows (isAdmin below).
+  // It also completes the 401 funnel above: that handler drops the token and calls renderApp, which
+  // now lands on this form with the "session ended" sentence instead of a shell of failing reads.
+  if (!API.token) return html`<${LoginView} />`;
+
   // The registry is filled by the modules ./app.js imports before this first render.
   // Operator-only nav lines (`adminOnly`) are hidden for a tenant session. `isAdmin` was the
   // monolith's own local; in the shell it is derived from the ONE role rule above.
@@ -360,9 +375,20 @@ const adoptGuideFooter = () => {
 const renderApp = () => {
   render(html`<${App} />`, document.getElementById('app'));
   adoptGuideFooter();
+  // kanban t_0b60f14d — the Feedback bubble is console chrome and it is dead before sign-in
+  // (openFeedbackModal refuses with "Sign in to send feedback"). It is created once at module eval
+  // and lives in document.body, outside #app, so the sign-in branch in App cannot remove it: drive
+  // its visibility from the one render loop instead, or it floats over the login card.
+  const fab = document.getElementById('feedbackFab');
+  if (fab) fab.style.display = API.token ? 'flex' : 'none';
   // Keep the inline guide on the screen the operator/tenant is looking at (the widget cannot follow a
-  // preact SPA by path/hash). Only when signed in, so the sign-in form shows no screen's guide.
-  if (window.inlineGuidePage && API.token && S.view) window.inlineGuidePage(S.view);
+  // preact SPA by path/hash). Only when signed in, so the sign-in form shows no screen's guide —
+  // and the sign-out path (this card's logout, the 401 funnel, or the sidebar's own Logout) tells
+  // the widget to close, because the panel it opened over the dashboard would otherwise stay
+  // floating over the next person's sign-in on a shared machine (owner's rule: inline help only
+  // once a session exists).
+  if (API.token && S.view && window.inlineGuidePage) window.inlineGuidePage(S.view);
+  else if (!API.token && window.inlineGuideHide) window.inlineGuideHide();
 };
 // kanban t_c9182c26 -- the 402 upgrade overlay is built with an inline onclick, which a module
 // shell evaluates in GLOBAL scope and cannot see S/renderApp from. One window helper is the fix
