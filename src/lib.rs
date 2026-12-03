@@ -54,6 +54,7 @@ pub mod billing;
 pub mod body_deadline;
 pub mod campaign_clock;
 pub mod campaign_emails;
+pub mod campaign_rules;
 pub mod referral_engine;
 
 pub mod branding;

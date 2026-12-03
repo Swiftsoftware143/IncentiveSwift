@@ -182,6 +182,9 @@ pub struct AnswerBody {
 #[derive(Deserialize)]
 pub struct SubmitBody {
     pub contact: ContactBody,
+    /// The entrant's age confirmation, enforced when the campaign's rules set a minimum age.
+    #[serde(default)]
+    pub age_confirmed: Option<bool>,
     pub answers: Vec<AnswerBody>,
     pub source: Option<Value>,
 }
@@ -724,6 +727,24 @@ pub async fn submit_funnel(
     .bind(funnel.id)
     .fetch_all(&state.db)
     .await?;
+
+    // 1a. ELIGIBILITY (campaign_rules): the funnel's owning campaign may set a minimum age.
+    //     Enforced BEFORE any write, and refused loudly — a gate that logs and continues is not a gate.
+    let owning_campaign: Option<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT id FROM campaigns WHERE iqs_funnel_id = $1::text ORDER BY created_at LIMIT 1",
+    )
+    .bind(funnel.id)
+    .fetch_optional(&state.db)
+    .await?;
+    if let Some(cid) = owning_campaign {
+        crate::campaign_rules::enforce_age_gate(
+            &state,
+            cid,
+            body.age_confirmed.unwrap_or(false),
+            &headers,
+        )
+        .await?;
+    }
 
     let question_map: std::collections::HashMap<Uuid, IqsQuestion> =
         questions.into_iter().map(|q| (q.id, q)).collect();

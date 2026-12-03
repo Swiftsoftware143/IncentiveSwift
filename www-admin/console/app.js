@@ -14,6 +14,7 @@ import { boot } from './core.js';
 const MODULES = [
   './modules/dashboard.js',
   './modules/campaigns.js',
+  './modules/rules.js',
   './modules/rewards.js',
   './modules/loyalty.js',
   './modules/referral-ladder.js',

@@ -56,6 +56,7 @@ mod body_deadline;
 pub mod branding;
 mod campaign_clock;
 mod campaign_emails;
+mod campaign_rules;
 pub mod compliance;
 mod compliance_events;
 mod config;
@@ -973,6 +974,12 @@ async fn main() -> anyhow::Result<()> {
             "/api/v1/campaigns/:slug/emails/:id",
             put(crate::campaign_emails::update_campaign_email),
         )
+        // Official rules & eligibility (public page + operator editor).
+        .route(
+            "/api/v1/campaigns/:slug/rules",
+            get(crate::campaign_rules::get_rules).put(crate::campaign_rules::put_rules),
+        )
+        .route("/rules/:slug", get(crate::campaign_rules::rules_page))
         .route(
             "/api/v1/campaigns/:slug/schedule",
             put(crate::campaign_clock::set_schedule),

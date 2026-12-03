@@ -162,6 +162,8 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     "/api/v1/iqs/assets/:id",
     // --- participant / player surfaces (the campaign's own audience) -------------
     "/api/v1/play/:id",
+    "/api/v1/campaigns/:slug/rules",
+    "/rules/:slug",
     "/api/v1/play/:id/dashboard",
     // The viral earn half: the play page lists a campaign's actions and completes one. PUBLIC by
     // design — a participant has no operator session. Both handlers scope to the campaign's own
