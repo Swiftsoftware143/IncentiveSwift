@@ -20,6 +20,17 @@ import htm from '../vendor/htm.js';
 export { h, render, useState, useEffect };
 export const html = htm.bind(h);
 
+/* kanban t_2ec2fdf9 — the Admin Guide door lives in the SERVED SHELL, not only in JS.
+   index.html carries #console-nav-footer > a#admin-guide-link href="/admin-guide.html" as real bytes,
+   so publish-admin-consoles.sh's marker guard finds a door instead of a comment ("Inline guide
+   content … /admin-guide.html" used to be the only match) and the served admin index proves the
+   operator's guide is reachable. This module DETACHES that node at boot — it must never paint on the
+   sign-in screen, which has no sidebar — keeps the reference, and adoptGuideFooter() re-appends it
+   into the sidebar slot after every render, so exactly ONE link exists and it is the same node the
+   page bytes carry. */
+const GUIDE_FOOTER_NODE = document.getElementById('console-nav-footer');
+if (GUIDE_FOOTER_NODE && GUIDE_FOOTER_NODE.parentNode) GUIDE_FOOTER_NODE.parentNode.removeChild(GUIDE_FOOTER_NODE);
+
 const showUpgradePrompt = (msg) => {
   const div = document.createElement('div');
   div.className = 'upgrade-overlay';
@@ -275,13 +286,18 @@ const App = () => {
             : null}
         </button>`)}
       </div>
-      ${/* Admin Guide entry point (kanban t_15f0bf7d, fleet standard t_c504d969): the admin guide is
-            served on THIS console's own origin at /admin-guide.html and nothing linked it, so the
-            document the operator needs was reachable only by typing its URL. Offered on the same
-            condition as the admin-only nav entries above, because it is the operator reference.
-            NOTE htm/preact: this MUST be an html`` child, not a bare string - a string child renders
-            as TEXT and the anchor would show up as markup. */
-        isAdmin ? html`<a class="nav-item" id="admin-guide-link" href="/admin-guide.html" target="_blank" rel="noopener" style="text-decoration:none" title="IncentiveSwift Admin Guide - running the software: accounts, campaigns, loyalty programs, tags, leads, API keys and settings">📖 <span class="nav-text">Admin Guide</span></a>` : ''}
+      ${/* Admin Guide entry point (kanban t_15f0bf7d, fleet standard t_c504d969, t_2ec2fdf9): the admin
+            guide is served on THIS console's own origin at /admin-guide.html and the operator needs a
+            door from the nav, not a URL to type. Offered on the same condition as the admin-only nav
+            entries, because it is the operator reference.
+            The link NODE comes from the served shell (#console-nav-footer in index.html) so the page
+            bytes carry the same door the nav paints; this is the slot adoptGuideFooter() appends it
+            into after each render. If an older served index.html without the node is ever served
+            against this module, the inline anchor below keeps the door present rather than dropping
+            it — one link either way, never two. NOTE htm/preact: these MUST be html`` children, not
+            bare strings - a string child renders as TEXT and the anchor shows up as markup. */
+        isAdmin && GUIDE_FOOTER_NODE ? html`<div id="console-nav-slot"></div>` : ''}
+      ${isAdmin && !GUIDE_FOOTER_NODE ? html`<a class="nav-item" id="admin-guide-link" href="/admin-guide.html" target="_blank" rel="noopener" style="text-decoration:none" title="IncentiveSwift Admin Guide - running the software: accounts, campaigns, loyalty programs, tags, leads, API keys and settings">📖 <span class="nav-text">Admin Guide</span></a>` : ''}
       ${/* Updates + Roadmap footer links (kanban B209, t_2b4e36f9): the ONE canonical URL fleet-wide.
             Shown to every signed-in user, not only operators — a customer sees where the product is going. */
         html`<div style="margin-top:8px;border-top:1px solid #f1f5f9;padding-top:6px;display:flex;flex-direction:column;gap:2px">
@@ -329,8 +345,21 @@ async function loadBuyRequests(force) {
   } catch (e) { /* not a platform operator, or the queue is unreadable: no badge, never a false zero */ }
 }
 
+/* kanban t_2ec2fdf9 — hand the served shell's Admin Guide node to the sidebar after each render.
+   The slot only exists for an operator session (the nav renders it under the same `isAdmin`
+   condition), so a signed-out page and a tenant console leave the node detached and paint no door.
+   appendChild MOVES an attached node, so re-running this can never produce a second copy. */
+const adoptGuideFooter = () => {
+  const slot = document.getElementById('console-nav-slot');
+  if (!slot || !GUIDE_FOOTER_NODE) return;          // signed out / tenant, or an older served shell
+  if (GUIDE_FOOTER_NODE.parentNode === slot) return; // already adopted by this same slot
+  GUIDE_FOOTER_NODE.hidden = false;
+  slot.appendChild(GUIDE_FOOTER_NODE);
+};
+
 const renderApp = () => {
   render(html`<${App} />`, document.getElementById('app'));
+  adoptGuideFooter();
   // Keep the inline guide on the screen the operator/tenant is looking at (the widget cannot follow a
   // preact SPA by path/hash). Only when signed in, so the sign-in form shows no screen's guide.
   if (window.inlineGuidePage && API.token && S.view) window.inlineGuidePage(S.view);

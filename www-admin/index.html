@@ -58,6 +58,15 @@ html[data-theme="dark"] body{background:var(--surface-0);color:var(--ink)}html[d
 </style>
 </head>
 <body class="min-h-screen">
+<!-- Fleet guide-path standard (kanban t_06354530, t_2ec2fdf9) — this console's OWN admin guide,
+     served on this origin at /admin-guide.html. The markup lives HERE, in the served shell bytes, so
+     the admin index carries the door as a REAL anchor (a grep for the entry point finds an href that
+     names a door, not a comment) and no operator has to type the URL to reach the guide.
+     console/core.js detaches this node once at boot and re-appends it into the sidebar footer on every
+     render, so exactly ONE link is visible, it never paints on the sign-in screen (which has no
+     sidebar), and the page bytes are the same link the nav renders. `hidden` is on the node so it
+     cannot flash before the module runs; the shell un-hides it when it adopts it. -->
+<div id="console-nav-footer" hidden><a id="admin-guide-link" class="nav-item" href="/admin-guide.html" target="_blank" rel="noopener" style="text-decoration:none" title="IncentiveSwift Admin Guide - running the software: accounts, campaigns, loyalty programs, tags, leads, API keys and settings">📖 <span class="nav-text">Admin Guide</span></a></div>
 <div id="app" class="flex min-h-screen"></div>
 
 <script>
