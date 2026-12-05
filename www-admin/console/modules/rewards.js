@@ -352,7 +352,7 @@ const WinsRedemptions = () => {
             </td>
             <td class="px-2 py-2">
               <code style="font-size:12px">${w.redemption_code || '—'}</code>
-              ${w.redemption_code ? html`<button class="btn btn-sm btn-outline" style="margin-left:6px;padding:0 6px" onClick=${() => copy(w.redemption_code)}>copy</button>` : null}
+              ${w.redemption_code ? html`<button class="btn btn-sm btn-outline" style="margin-left:6px;padding:0 6px" onClick=${() => copy(w.redemption_code)}>Copy</button>` : null}
             </td>
             <td class="px-2 py-2">
               ${w.redeemed

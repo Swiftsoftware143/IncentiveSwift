@@ -29,7 +29,7 @@ const Tags = () => {
       <div><h2 class="text-xl font-bold">Tags</h2><p class="text-sm text-gray-500">Organize campaigns and leads</p></div>
       <input class="border rounded px-3 py-1.5 text-sm w-48" placeholder="Search..." value=${st.search} onInput=${e => { st.search = e.target.value; renderApp(); }} />
     </div>
-    <button class="bg-blue-600 text-white px-4 py-2 rounded text-sm mb-4" onClick=${() => show()}>+ Add Tag</button>
+    <button class="bg-blue-600 text-white px-4 py-2 rounded text-sm mb-4" onClick=${() => show()}>+ New Tag</button>
     <div class="grid grid-cols-2 md:grid-cols-3 gap-3">
       ${filtered.map(tag => html`<div class="card p-3 flex items-center justify-between">
         <div class="flex items-center gap-2">
@@ -41,7 +41,7 @@ const Tags = () => {
           <button class="text-red-600 text-xs" onClick=${() => remove(tag.id)}>Del</button>
         </div>
       </div>`)}
-      ${!filtered.length ? html`<div class="col-span-3 text-center text-gray-400 py-8">No tags yet</div>` : null}
+      ${!filtered.length ? html`<div class="col-span-3 text-center text-gray-400 py-8">No tags yet — press <b>+ New Tag</b> above to create your first one.</div>` : null}
     </div>
     ${st.showModal ? TagModal({ st, show, hide, save }) : null}
   </div>`;
@@ -362,7 +362,7 @@ const Reviews = () => {
   return html`<div>
     <div class="flex items-center justify-between mb-4">
       <div><h2 class="text-xl font-bold">Reviews & Ratings</h2><p class="text-sm text-gray-500">Customer reviews</p></div>
-      <button class="bg-blue-600 text-white px-4 py-2 rounded text-sm" onClick=${openNew}>+ New Review</button>
+      <button class="btn btn-sm" onClick=${openNew}>+ New Review</button>
     </div>
     <div class="grid grid-cols-3 gap-4 mb-4">
       <div class="stat-card"><div class="stat-value">${st.count}</div><div class="stat-label">Total Reviews</div></div>
@@ -382,7 +382,7 @@ const Reviews = () => {
             <button class="text-red-600 text-sm" onClick=${() => remove(r.id)}>Delete</button>
           </td>
         </tr>`)}
-        ${!st.list.length ? html`<tr><td colspan="6" class="text-center text-gray-400 py-8">No reviews yet</td></tr>` : null}
+        ${!st.list.length ? html`<tr><td colspan="6" class="text-center text-gray-400 py-8">No reviews yet — a review appears here once a customer leaves one after their visit.</td></tr>` : null}
         </tbody></table>
     </div>
     ${st.showModal ? html`<div class="fixed inset-0 bg-black bg-opacity-30 flex items-center justify-center z-50" onClick=${() => { st.showModal=false; renderApp(); }}>
@@ -421,8 +421,8 @@ const CalendarEvents = () => {
   const past = sorted.filter(e => e.status==='completed' || new Date(e.starts_at) < new Date());
   return html`<div>
     <div class="flex items-center justify-between mb-4">
-      <div><h2 class="text-xl font-bold">Calendar Events</h2><p class="text-sm text-gray-500">Schedule and track events</p></div>
-      <button class="bg-blue-600 text-white px-4 py-2 rounded text-sm" onClick=${openNew}>+ New Event</button>
+      <div><h2 class="text-xl font-bold">Calendar</h2><p class="text-sm text-gray-500">Schedule and track events</p></div>
+      <button class="btn btn-sm" onClick=${openNew}>+ New Event</button>
     </div>
     <div class="grid grid-cols-3 gap-4 mb-4">
       <div class="stat-card"><div class="stat-value">${upcoming.length}</div><div class="stat-label">Upcoming</div></div>
@@ -444,7 +444,7 @@ const CalendarEvents = () => {
             <button class="text-red-600 text-sm" onClick=${() => remove(e.id)}>Delete</button>
           </td>
         </tr>`)}
-        ${!sorted.length ? html`<tr><td colspan="6" class="text-center text-gray-400 py-8">No events yet</td></tr>` : null}
+        ${!sorted.length ? html`<tr><td colspan="6" class="text-center text-gray-400 py-8">No events yet — press <b>+ New Event</b> above to schedule your first one.</td></tr>` : null}
         </tbody></table>
     </div>
     ${st.showModal ? html`<div class="fixed inset-0 bg-black bg-opacity-30 flex items-center justify-center z-50" onClick=${() => { st.showModal=false; renderApp(); }}>

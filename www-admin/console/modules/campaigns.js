@@ -168,9 +168,9 @@ const Campaigns = () => {
   };
   const hide = () => { st.showModal = false; renderApp(); };
   const save = async (data) => {
-    try { if(st.editItem && st.editItem.id) await API.put('/campaigns/' + (st.editItem.slug || st.editItem.id), data); else await API.post('/campaigns', data); st.showModal = false; load(); } catch(e){ alert(e.message); }
+    try { if(st.editItem && st.editItem.id) await API.put('/campaigns/' + (st.editItem.slug || st.editItem.id), data); else await API.post('/campaigns', data); st.showModal = false; load(); } catch(e){ const cf2 = viewState('campaign_form', {}); cf2.formErr = 'The campaign could not be saved — ' + e.message; renderApp(); }
   };
-  const remove = async (id) => { if(!confirm('Delete?')) return; await API.del('/campaigns/' + id); load(); };
+  const remove = async (id) => { if(!confirm('Delete this campaign? Its play link stops working for customers; wins already recorded are kept.')) return; await API.del('/campaigns/' + id); load(); };
 
   // ── Embed producer (kanban t_bf1978d6) ─────────────────────────────────────────────────
   // The served public guide §Embedding Campaigns promises this on the campaign detail view:
@@ -642,14 +642,14 @@ const Campaigns = () => {
   const needsQuizQuestions = (c) => c.type === 'quiz' && c.question_count === 0;
 
   return html`<div>
-    <div class="flex items-center justify-between mb-4"><h2 class="text-xl font-bold">Campaigns</h2><div class="flex gap-2 items-center"><input class="input" style="width:240px" placeholder="Search..." value=${st.search || ''} onInput=${e => { st.search = e.target.value; renderApp(); }} /><button class="btn btn-sm btn-green" onClick=${() => { show(null); }}>+ Add Campaign</button></div></div>
+    <div class="flex items-center justify-between mb-4"><h2 class="text-xl font-bold">Campaigns</h2><div class="flex gap-2 items-center"><input class="input" style="width:240px" placeholder="Search..." value=${st.search || ''} onInput=${e => { st.search = e.target.value; renderApp(); }} /><button class="btn btn-sm btn-blue" id="campaignAddButton" onClick=${() => { show(null); }}>+ New Campaign</button></div></div>
     ${st.cloneMsg && html`<div class="text-xs mb-3" style="color:#15803d" id="cloneSaved">✓ ${st.cloneMsg}</div>`}
     ${st.cloneErr && html`<div class="text-xs mb-3 text-red-500" id="cloneErr">${st.cloneErr}</div>`}${st.statusMsg && html`<div class="text-xs mb-3" style="color:#15803d" id="campaignStatusMsg">\u2713 ${st.statusMsg}</div>`}${st.statusErr && html`<div class="text-xs mb-3 text-red-500" id="campaignStatusErr">${st.statusErr}</div>`}
     <div class="card p-0 overflow-hidden">
       <table class="table"><thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>${filtered.map(c => html`<tr>
           <td class="font-medium">${c.name}</td>
-          <td><span class="badge badge-blue">${c.type || '—'}</span>${needsPrizePool(c) && html` <span class="badge badge-yellow" data-needs-prize-pool=${c.slug} title="Nobody can play this campaign yet: the spin refuses because no prize pool is set. Open Prize Pools, add at least one prize, then share the link.">Needs a prize pool</span>`}${needsPersonalityQuestions(c) && html` <span class="badge badge-yellow" data-needs-personality-questions=${c.slug} title="Nobody can play this quiz yet: it has no questions. Edit the campaign, add questions to Config (each with two options), then share the link.">Needs questions</span>`}${needsQuizQuestions(c) && html` <span class="badge badge-yellow" data-needs-quiz-questions=${c.slug} title="Nobody can answer anything yet: this quiz has no questions, so a visitor presses the button and is told they did not win. Add questions on the campaign's Questions screen, then share the link.">Needs questions</span>`}</td>
+          <td><span class="badge badge-blue">${(MECHANICS.find(m => m.id === c.type) || {}).label || c.type || '—'}</span>${needsPrizePool(c) && html` <span class="badge badge-yellow" data-needs-prize-pool=${c.slug} title="Nobody can play this campaign yet: the spin refuses because no prize pool is set. Open Prize Pools, add at least one prize, then share the link.">Needs a prize pool</span>`}${needsPersonalityQuestions(c) && html` <span class="badge badge-yellow" data-needs-personality-questions=${c.slug} title="Nobody can play this quiz yet: it has no questions. Edit the campaign, add questions to Config (each with two options), then share the link.">Needs questions</span>`}${needsQuizQuestions(c) && html` <span class="badge badge-yellow" data-needs-quiz-questions=${c.slug} title="Nobody can answer anything yet: this quiz has no questions, so a visitor presses the button and is told they did not win. Add questions on the campaign's Questions screen, then share the link.">Needs questions</span>`}</td>
           <td><span class="badge ${c.status === 'active' ? 'badge-green' : 'badge-yellow'}" data-campaign-status=${c.slug} title=${c.status === 'active' ? 'Accepting entries — the shared link plays this campaign.' : 'Not accepting entries — a visitor is told to check back. Nothing is deleted.'}>${c.status === 'active' ? 'Live' : (c.status === 'paused' ? 'Paused' : 'Draft')}</span></td>
           <td>${c.status === 'active' ? html`<button class="btn btn-sm btn-outline" data-pause-slug=${c.slug} title="Stop accepting entries. The shared link keeps working and tells visitors to check back; nothing is deleted." onClick=${() => setCampaignStatus(c, 'paused')}>Pause</button>` : html`<button class="btn btn-sm btn-green" data-publish-slug=${c.slug} title="Start accepting entries again. The shared link plays this campaign." onClick=${() => setCampaignStatus(c, 'active')}>Publish</button>`}<button class="btn btn-sm btn-outline" onClick=${() => { show(c); }}>Edit</button><button class="btn btn-sm btn-outline" data-clone-slug=${c.slug} onClick=${() => cloneCampaign(c)}>Clone</button><button class="btn btn-sm btn-outline" data-embed-slug=${c.slug} onClick=${() => openEmbed(c)}>Embed</button><button class="btn btn-sm btn-outline" data-fields-slug=${c.slug} onClick=${() => openFields(c)}>Fields</button><button class="btn btn-sm btn-outline" data-deliver-slug=${c.slug} onClick=${() => openDelivery(c)}>Delivery</button><button class="btn btn-sm btn-outline" data-links-slug=${c.slug} onClick=${() => openLinks(c)}>Connections</button><button class="btn btn-sm btn-outline" data-boost-slug=${c.slug} onClick=${() => openBoost(c)}>Marketing Boost</button>${c.type === 'raffle' && html`<button class="btn btn-sm btn-outline" data-draw-slug=${c.slug} onClick=${() => openDraw(c)}>Draw winner</button>`}<button class="btn btn-sm btn-red" onClick=${() => remove(c.id)}>Delete</button></td>
         </tr>`)}
@@ -657,7 +657,7 @@ const Campaigns = () => {
       </tbody></table>
     </div>
     ${st.showModal && html`<div class="modal" onClick=${e => e.target === e.currentTarget && (hide())}>
-      <div class="modal-content" style="max-width:760px"><h3 class="text-lg font-bold mb-4">${st.editItem && st.editItem.id ? 'Edit' : 'Add'} Campaign</h3>
+      <div class="modal-content" style="max-width:760px"><h3 class="text-lg font-bold mb-4">${st.editItem && st.editItem.id ? 'Edit' : 'New'} Campaign</h3>
         ${(() => {
           const isEdit = !!(st.editItem && st.editItem.id);
           // The draft lives in the SHARED state object, seeded ON OPEN — never in per-render
@@ -678,7 +678,8 @@ const Campaigns = () => {
           const setType = (t) => { cf.type = t; if (!isEdit) { cf.config = JSON.stringify(MECHANIC_DEFAULT_CONFIG[t] || {}, null, 2); } renderApp(); };
           const doSave = () => {
             let parsed = {};
-            try { parsed = cf.config && cf.config.trim() ? JSON.parse(cf.config) : {}; } catch(err) { alert('Config JSON is invalid: ' + err.message); return; }
+            if (!cf.name || !cf.name.trim()) { cf.formErr = 'Give this campaign a name so your customers can recognise it.'; renderApp(); return; }
+            try { parsed = cf.config && cf.config.trim() ? JSON.parse(cf.config) : {}; } catch(err) { cf.formErr = 'The Config JSON is not valid — ' + err.message; renderApp(); return; }
             const payload = isEdit ? { name: cf.name, config: parsed } : { name: cf.name, type: cf.type, tag_namespace: cf.tag_namespace || (cf.name || 'campaign').toLowerCase().replace(/[^a-z0-9]+/g, '_'), config: parsed };
             save(payload);
           };
@@ -730,7 +731,7 @@ const Campaigns = () => {
           const radiusPx = parseInt(theme.border_radius, 10) || 12;
           const colorField = (key, label) => html`<div><label class="text-xs font-medium block mb-1 text-gray-500">${label}</label><input type="color" value=${theme[key] || ''} onInput=${e => setTheme(key, e.target.value)} class="input" style="height:36px;padding:3px;width:100%;cursor:pointer" /></div>`;
           return html`<div class="space-y-3">
-            <div><label class="text-sm font-medium block mb-1">Name</label><input class="input" value=${cf.name} onInput=${e => { cf.name = e.target.value; }} /></div>
+            <div><label class="text-sm font-medium block mb-1" for="campaignName">Name</label><input class="input" id="campaignName" name="name" placeholder="e.g. Summer Giveaway" aria-describedby="campaignFormError" value=${cf.name} onInput=${e => { cf.name = e.target.value; cf.formErr = ''; }} />${cf.formErr ? html`<div class="text-red-500 text-xs mt-1" id="campaignFormError" role="alert">${cf.formErr}</div>` : null}</div>
             <div class="grid grid-cols-2 gap-3">
               <div><label class="text-sm font-medium block mb-1">Mechanic Type</label>
                 <select class="input" value=${cf.type} onChange=${e => setType(e.target.value)} disabled=${isEdit}>

@@ -1247,7 +1247,7 @@ const ReferralGrowth = () => {
   function pick(slug) { st.slug = slug; st.board = null; st.wl = null; st.msg = ''; renderApp(); loadAll(); }
   return html`<div>
     <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
-      <h1 class="text-2xl font-bold">Referrals & standings</h1>
+      <h1 class="text-2xl font-bold">Referrals &amp; Badges</h1>
       <select class="input" value=${st.slug} onChange=${e => pick(e.target.value)}>
         ${st.campaigns.map(c => html`<option value=${c.slug}>${c.name}</option>`)}
       </select>

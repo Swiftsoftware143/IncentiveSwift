@@ -516,6 +516,15 @@ async fn verify_legacy_api_credential(
 // ```
 const OPERATOR_ONLY_PATHS: &[&str] = &["/api/v1/portfolio-companies", "/api/v1/email-templates"];
 
+/// Routes that CARRY the `/api/v1/admin/` prefix for historical reasons but whose rows belong to
+/// the CALLER's account: `surface_handler::{list,register,remove,verify}_domain` all resolve the
+/// row owner with `resolve_owner_account_id` and filter `custom_domains` by it, and the console's
+/// Domains screen is the tenant's own management console (see modules/hosting.js' header). Gating
+/// these by ROLE locked every customer out of their own domains — measured 2026-12-05 on a
+/// `company_admin` session: opening Domains answered `403 Admin role required` and the screen
+/// showed a load failure. Ownership, not role, is the boundary here.
+const TENANT_OWNED_ADMIN_PATHS: &[&str] = &["/api/v1/admin/domains"];
+
 /// Is `path` on an operator-only surface?
 ///
 /// Segment match (`exact` or `exact/...`), not a string prefix: `/api/v1/email-templatesX` is a
@@ -528,6 +537,13 @@ const OPERATOR_ONLY_PATHS: &[&str] = &["/api/v1/portfolio-companies", "/api/v1/e
 /// path as the self-serve upgrade listing. The console's `plans` SCREEN is still operator-only:
 /// its list and CRUD all go through `/api/v1/admin/plans`, which this guard already refuses.
 pub fn is_admin_surface(path: &str) -> bool {
+    // The tenant-owned exception runs FIRST: the `/admin/` prefix below would otherwise swallow it.
+    if TENANT_OWNED_ADMIN_PATHS.iter().any(|base| {
+        path.strip_prefix(base)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    }) {
+        return false;
+    }
     if path == "/api/v1/admin" || path.starts_with("/api/v1/admin/") {
         return true;
     }
@@ -836,6 +852,8 @@ mod tests {
             "/api/v1/admin/site",
             "/api/v1/admin",
             "/api/v1/admin/",
+            // segment match: only the EXACT tenant-owned path is excepted
+            "/api/v1/admin/domainsX",
             // the console's `adminOnly` screens outside the /admin prefix (measured live).
             // The id segments are arbitrary on purpose: the guard matches a path SEGMENT, so the
             // suffix is what is under test — and the deploy gate forbids UUID literals in src/.
@@ -867,6 +885,12 @@ mod tests {
             "/api/v1/email-templatesX",
             "/api/v1/portfolio-companies-archive",
             "/api/v1/administrators",
+            // Tenant-owned rows behind a historical `/admin/` prefix: every handler resolves the
+            // caller's owner account and filters by it, so ownership — not role — is the boundary.
+            // The Domains screen shipped unusable (403 for its own tenant) until this exception.
+            "/api/v1/admin/domains",
+            "/api/v1/admin/domains/0a1b2c3d",
+            "/api/v1/admin/domains/0a1b2c3d/verify",
         ] {
             assert!(!is_admin_surface(p), "{p} must stay reachable");
         }

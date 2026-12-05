@@ -911,7 +911,7 @@ label.opt:hover{border-color:var(--brand)}
       if (res.data.company && res.data.company.name) { el('businessName').textContent = 'by ' + res.data.company.name; }
       document.title = campaign.name + ' — Play';
       el('campaignName').textContent = campaign.name;
-      el('mechanicPill').textContent = (campaign.type || 'campaign').replace(/_/g, ' ');
+      el('mechanicPill').textContent = (function (s) { return s.charAt(0).toUpperCase() + s.slice(1); })((campaign.type || 'campaign').replace(/_/g, ' '));
       el('btn').textContent = labelFor(campaign.type);
       if (campaign.type === 'raffle') { el('consentRow').style.display = 'flex'; }
       el('loading').style.display = 'none';
