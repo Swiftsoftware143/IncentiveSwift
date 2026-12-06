@@ -49,7 +49,7 @@ const RulesView = () => {
   return html`<div>
     <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
       <div>
-        <h2 class="text-xl font-bold">Rules &amp; eligibility</h2>
+        <h2 class="text-xl font-bold">Rules & eligibility</h2>
         <p class="text-sm text-gray-500">The official rules page is generated from these fields — and a minimum age here is enforced on every capture door, not just printed.</p>
       </div>
       <select class="border rounded px-3 py-1.5 text-sm" value=${st.slug} onChange=${e => { st.slug = e.target.value; loadOne(); }}>

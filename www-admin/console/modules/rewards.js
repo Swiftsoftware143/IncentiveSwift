@@ -302,7 +302,7 @@ const WinsRedemptions = () => {
 
   return html`<div>
     <div class="flex items-center justify-between mb-4">
-      <h2 class="text-xl font-bold">🏆 Wins & Redemptions</h2>
+      <h2 class="text-xl font-bold">Wins & Redemptions</h2>
       <button class="btn btn-sm btn-outline" onClick=${() => load(st.slug, st.filter)}>Reload</button>
     </div>
 
@@ -448,7 +448,7 @@ const EntriesAnswers = () => {
 
   return html`<div>
     <div class="flex items-center justify-between mb-4">
-      <h2 class="text-xl font-bold">📝 Entries & Answers</h2>
+      <h2 class="text-xl font-bold">Entries & Answers</h2>
       <button class="btn btn-sm btn-outline" onClick=${() => load(st.slug)}>Reload</button>
     </div>
 

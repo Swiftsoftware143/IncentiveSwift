@@ -69,7 +69,7 @@ const GalleryView = () => {
           </tr>`)}
         </tbody>
       </table>
-      ${!(st.results || []).length ? html`<div class="text-center text-gray-400 py-6 text-sm">No entries in this campaign yet.</div>` : null}
+      ${!(st.results || []).length ? html`<div class="text-center text-gray-400 py-6 text-sm">No entries in this campaign yet — entries appear here as people take part.</div>` : null}
     </div>
   </div>`;
 };

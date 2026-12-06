@@ -144,7 +144,7 @@ const LeadsView = () => {
           </tr>`)}
         </tbody>
       </table>
-      ${!filtered.length ? html`<div class="text-center text-gray-400 py-8">No leads yet${st.campaignId ? ' for this campaign' : ''}</div>` : null}
+      ${!filtered.length ? html`<div class="text-center text-gray-400 py-8">No leads yet${st.campaignId ? ' for this campaign' : ''}. Share a campaign link and leads show up here.</div>` : null}
     </div>
   </div>`;
 };

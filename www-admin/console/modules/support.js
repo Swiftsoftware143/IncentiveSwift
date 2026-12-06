@@ -114,7 +114,7 @@ const SupportTickets = () => {
           <td class="text-sm text-gray-500">${t.updated_at ? new Date(t.updated_at).toLocaleString() : '—'}</td>
           <td><button class="text-red-600 text-sm mr-2" onClick=${e => { e.stopPropagation(); remove(t.id); }}>Delete</button></td>
         </tr>`)}
-        ${!filtered.length ? html`<tr><td colspan="7" class="text-center text-gray-400 py-8">${st.filter==='plan' ? 'No plan requests right now. A customer who presses "Request the plan" on their Plan & billing screen files one here.' : 'No tickets in this view'}</td></tr>` : null}
+        ${!filtered.length ? html`<tr><td colspan="7" class="text-center text-gray-400 py-8">${st.filter==='plan' ? 'No plan requests right now. A customer who presses "Request the plan" on their Plan & billing screen files one here.' : 'No tickets in this view. Open one with + New Ticket, or change the filter above.'}</td></tr>` : null}
         </tbody></table>
     </div>
 
