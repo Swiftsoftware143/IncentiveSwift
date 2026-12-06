@@ -18,7 +18,7 @@ const MCP_ENTITY_SPECS = [
   ['incentiveswift_tags', 'tags'],
   ['incentiveswift_tickets', 'support tickets'],
   ['incentiveswift_inbound_messages', 'inbound messages'],
-  ['incentiveswift_loyalty_programs', 'loyalty programmes'],
+  ['incentiveswift_loyalty_programs', 'loyalty programs'],
   ['incentiveswift_loyalty_tiers', 'loyalty tiers'],
   ['incentiveswift_credit_transactions', 'credit transactions'],
   ['incentiveswift_pending_emails', 'pending emails'],
@@ -35,7 +35,7 @@ const MCP_ENTITY_DESCRIPTIONS = {
   incentiveswift_tags: 'Tags — name and colour.',
   incentiveswift_tickets: 'Support tickets — subject, category and status.',
   incentiveswift_inbound_messages: 'Inbound messages — sending number, campaign and whether they came in or went out.',
-  incentiveswift_loyalty_programs: 'Loyalty programmes — name, description and whether each is active.',
+  incentiveswift_loyalty_programs: 'Loyalty programs — name, description and whether each is active.',
   incentiveswift_loyalty_tiers: 'Loyalty tiers — name, perks and the minimum points that unlock each one.',
   incentiveswift_credit_transactions: 'Credit transactions — the action, a description and the amount.',
   incentiveswift_pending_emails: 'Outgoing email still waiting — template type, recipient and status.',
@@ -64,7 +64,7 @@ const MCP_EXAMPLE_GROUPS = [
     'Which contacts have the most entries?',
     'Show me my campaigns and which ones are active.',
     'Which referral codes have converted?',
-    'List my loyalty programmes.',
+    'List my loyalty programs.',
   ], more: [
     'Which contacts joined in the last 30 days?',
     'Which tags am I using?',
@@ -72,7 +72,7 @@ const MCP_EXAMPLE_GROUPS = [
   { title: 'LOOK AT YOUR LOYALTY PROGRAMME', prompts: [
     'Show me my loyalty tiers and their minimum points.',
     'What perks does each tier include?',
-    'Which programme is active right now?',
+    'Which program is active right now?',
     'Show me recent credit transactions.',
     'Which members earned credits this week?',
   ], more: [
@@ -89,7 +89,7 @@ const MCP_EXAMPLE_GROUPS = [
     'Which tickets are about billing?',
   ] },
   { title: 'LET AI HELP', prompts: [
-    'Summarise how my loyalty programme is doing.',
+    'Summarise how my loyalty program is doing.',
     'Which campaign brought the most entries?',
     'Which contacts are most engaged?',
     'Give me every contact and the business they work for.',
@@ -192,7 +192,7 @@ const Mcp = () => {
   const giveIdeas = () => {
     const goal = String(st.goal || '').toLowerCase();
     let ideas;
-    if (/loyal|tier|reward|point|credit/.test(goal)) ideas = ['Show me my loyalty tiers and their minimum points.', 'Which members earned credits this week?', 'Summarise how my loyalty programme is doing.'];
+    if (/loyal|tier|reward|point|credit/.test(goal)) ideas = ['Show me my loyalty tiers and their minimum points.', 'Which members earned credits this week?', 'Summarise how my loyalty program is doing.'];
     else if (/campaign|promo|draw|giveaway/.test(goal)) ideas = ['Show me my campaigns and which ones are active.', 'Which campaign brought the most entries?'];
     else if (/referr|affiliate/.test(goal)) ideas = ['Which referral codes have converted?', 'Which campaign brought the most referrals?'];
     else if (/contact|member|lead|customer/.test(goal)) ideas = ['Show me my contacts.', 'Which contacts have the most entries?', 'Find the contact with the email jane@example.com.'];
@@ -209,7 +209,7 @@ const Mcp = () => {
     switch (i) {
       case 0: return html`
         ${p(html`Your AI app (Claude, ChatGPT, Cursor, an agent) connects to <code>${MCP_ENDPOINT}</code> and authenticates with this account's API key. Every request is scoped to <b>your</b> account — another account's rows are refused at the database, not by instruction.`)}
-        ${p('The connection is read-only: the service can read your contacts, campaigns, referrals, tags, loyalty programmes, loyalty tiers, credit transactions, support tickets, inbound messages, pending emails and leads. It cannot change anything.')}`;
+        ${p('The connection is read-only: the service can read your contacts, campaigns, referrals, tags, loyalty programs, loyalty tiers, credit transactions, support tickets, inbound messages, pending emails and leads. It cannot change anything.')}`;
       case 1: return html`
         ${p('The key is this account\u2019s API key, shown by prefix on the card above. View shows it with one click — no password, and every view is recorded — and Copy puts it on your clipboard without showing it. To replace the key, use the API Keys screen. Treat it like a password — anyone holding it can read this account.')}
         ${p('If your client lists no tools at all, the key is almost always the cause: replace it on the API Keys screen and paste the new one.')}`;
@@ -233,7 +233,7 @@ const Mcp = () => {
   return html`<div class="max-w-3xl">
     <div style="font-size:12px;color:#94a3b8;margin-bottom:6px">IncentiveSwift AI › Connect</div>
     <h2 class="text-xl font-bold mb-1">Connect AI with IncentiveSwift</h2>
-    <p class="text-sm text-gray-500 mb-5">Ask Claude or ChatGPT about your loyalty programmes, contacts, campaigns and support tickets — and have it do the reading for you.</p>
+    <p class="text-sm text-gray-500 mb-5">Ask Claude or ChatGPT about your loyalty programs, contacts, campaigns and support tickets — and have it do the reading for you.</p>
 
     <div class="card" id="mcp-key-card" style="margin-bottom:16px">
       <h3 class="font-semibold text-gray-700 mb-1">Your API key</h3>
@@ -328,8 +328,8 @@ const Mcp = () => {
     ${card('', html`
       ${label('WHAT IT WILL NOT DO')}
       <ul style="margin:0;padding-left:20px;color:#475569;font-size:13px;line-height:1.8">
-        <li>It cannot delete anything — not a contact, a campaign, a loyalty programme or a ticket. Deleting stays in the app.</li>
-        <li>It cannot add or change anything either: it cannot create a programme, award credits or edit a tier. Reading only.</li>
+        <li>It cannot delete anything — not a contact, a campaign, a loyalty program or a ticket. Deleting stays in the app.</li>
+        <li>It cannot add or change anything either: it cannot create a program, award credits or edit a tier. Reading only.</li>
         <li>It cannot send a message or an email, and it cannot run a campaign. Sending and launching happen in the app.</li>
       </ul>
     `)}
@@ -560,7 +560,7 @@ const PaymentProviderModal = ({ st, closeForm, submit, testKey }) => {
 // Operator Console, and nothing anywhere said whether a mail had actually left (David's rule: a
 // backend route with no UI is a defect). Five sibling consoles ship this screen; this one did not.
 //
-// The LAST SEND line is the answer to the question the programme asks — did the customer's mail leave?
+// The LAST SEND line is the answer to the question the program asks — did the customer's mail leave?
 // `configured` only says a provider is stored. `last_send` is written by the SEND FUNNEL
 // (`email::send_email_request`, the choke point every transactional type passes through) and by the
 // test button below, and is read back from `GET /api/v1/admin/email-settings`.

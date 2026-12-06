@@ -84,4 +84,16 @@ register({
   views: { rules: RulesView },
 });
 
+
+/* kanban t_0c713ce1 (UI audit 2026-12-05) — this screen had no inline guide entry, so the
+   widget had nothing to open on it (2 of 36 screens). Same shape as every other module. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {
+  'rules': {
+    title: 'Rules & eligibility',
+    desc: 'The official rules page is generated from the terms you set here — entry eligibility, the age and country limits, the prize and the closing date. Save once and the page an entrant reads is rebuilt from these fields; nothing on it is written by hand.',
+    actions: ['Set the eligibility and country limits', 'Name the prize and its value', 'Save, then open the entrant page to check the wording'],
+    guideHref: '/admin-guide.html#rules',
+  },
+});
+
 export { RulesView };

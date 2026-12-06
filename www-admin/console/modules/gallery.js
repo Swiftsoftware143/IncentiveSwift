@@ -79,4 +79,16 @@ register({
   views: { gallery: GalleryView },
 });
 
+
+/* kanban t_0c713ce1 (UI audit 2026-12-05) — this screen had no inline guide entry, so the
+   widget had nothing to open on it (2 of 36 screens). Same shape as every other module. */
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {
+  'gallery': {
+    title: 'Judged contests',
+    desc: 'Open a gallery so people vote on the entries, then read the results here. A judged contest is a campaign whose winner is chosen by votes rather than by the wheel: pick the campaign, publish the gallery, and the entry with the most votes is the one to award.',
+    actions: ['Pick the campaign to judge', 'Publish its gallery so people can vote', 'Read the results and award the winner'],
+    guideHref: '/admin-guide.html#gallery',
+  },
+});
+
 export { GalleryView };

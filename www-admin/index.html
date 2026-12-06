@@ -186,5 +186,9 @@ function wsToggleTheme(){wsApplyTheme(document.documentElement.getAttribute('dat
 function wsEnsureToggle(){if(document.getElementById('wsThemeToggle'))return;var b=document.createElement('button');b.type='button';b.id='wsThemeToggle';b.className='ws-theme-toggle';b.title='Switch day / night mode';b.setAttribute('aria-label','Switch day / night mode');b.onclick=wsToggleTheme;var i=document.createElement('span');i.id='wsThemeIcon';i.setAttribute('aria-hidden','true');i.textContent='🌙';var l=document.createElement('span');l.id='wsThemeLabel';l.textContent='Night mode';b.appendChild(i);b.appendChild(l);document.documentElement.appendChild(b);wsApplyTheme(document.documentElement.getAttribute('data-theme')||'light');}
 wsEnsureToggle();
 document.addEventListener('DOMContentLoaded',function(){try{wsEnsureToggle();}catch(e){}});</script>
+
+<!-- kanban t_0c713ce1 (UI audit 2026-12-05): accessible names for every labelled control.
+     Own file beside the shell (modularity gate: the console stays a shell). -->
+<script src="/admin/a11y-names.js?v=20261206a"></script>
 </body>
 </html>
