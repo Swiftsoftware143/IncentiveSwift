@@ -129,7 +129,7 @@ const ReferralFraudView = () => {
               <input class="input w-full text-xs mb-1" placeholder="Why are you clearing it? (saved with your name)"
                      data-fraud-note-input=${f.id} onInput=${e => typeNote(f.id, e.target.value)} />
               <div class="flex items-center gap-2">
-                <button class="btn btn-sm btn-green" data-fraud-confirm=${f.id}
+                <button class="btn btn-sm btn-blue" data-fraud-confirm=${f.id}
                         disabled=${st.busy === f.id}
                         onClick=${() => clearFlag(f.id)}>${st.busy === f.id ? 'Clearing…' : 'Record clear'}</button>
                 <button class="btn btn-sm btn-outline" data-fraud-cancel=${f.id}

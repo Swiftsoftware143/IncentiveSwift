@@ -393,7 +393,7 @@ const LoyaltyPrograms = () => {
   const programsTab = html`<div>
     <div class="flex items-center justify-between mb-4"><h2 class="text-xl font-bold">Loyalty Programs</h2><div class="flex gap-2 items-center"><input class="input" style="width:240px" placeholder="Search..." value=${st.search || ''} onInput=${e => { st.search = e.target.value; renderApp(); }} />${st.planGate && st.planGate.loyalty_enabled === false
           ? html`<button class="btn btn-sm btn-outline" data-ops="loyalty-add-blocked" title="Your plan does not include Loyalty — the create route refuses with the same sentence." onClick=${() => go('my-plan')}>Upgrade to add programmes</button>`
-          : html`<button class="btn btn-sm btn-green" onClick=${() => { show(null); }}>+ Add Program</button>`}</div></div>
+          : html`<button class="btn btn-sm btn-blue" onClick=${() => { show(null); }}>+ Add Program</button>`}</div></div>
     <div class="text-xs text-gray-500 mb-2">The check-in link is what your counter QR encodes — scanning it opens the customer check-in page and awards points to THIS programme. It works as soon as the programme is active. Linking the programme to a campaign (from the campaign editor) is optional: it adds that campaign's milestones and delivery to the same points.</div>
     <div class="card mb-4" data-redeem-guardrails>
       <div class="font-semibold">Redemption guardrails</div>
@@ -401,7 +401,7 @@ const LoyaltyPrograms = () => {
       ${st.redeemErr ? html`<div class="text-xs" style="color:#991b1b">Could not load the guardrails: ${st.redeemErr}</div>` : html`<div class="flex gap-3 items-end flex-wrap">
         <label class="text-xs">Cap — % of a bill<input id="redeem-cap" class="input" type="number" min="0" max="100" style="width:120px" value=${st.redeem ? st.redeem.redemption_cap_pct : ''} /></label>
         <label class="text-xs">Minimum credits per redemption<input id="redeem-min" class="input" type="number" min="0" style="width:170px" value=${st.redeem ? st.redeem.min_redemption_credits : ''} /></label>
-        <button class="btn btn-sm btn-green" onClick=${saveRedeemSettings}>Save guardrails</button>
+        <button class="btn btn-sm btn-blue" onClick=${saveRedeemSettings}>Save guardrails</button>
         <span id="redeem-msg" class="text-xs"></span>
       </div>`}
     </div>
@@ -426,7 +426,7 @@ const LoyaltyPrograms = () => {
     <div class="flex items-center justify-between mb-4"><h2 class="text-xl font-bold">Reward Tiers</h2>
       <div class="flex gap-2 items-center">
         ${(st.list && st.list.length > 0) ? html`<select id="tier-prog-select" class="input" style="width:240px" value=${tierProg() ? tierProg().id : ''} onChange=${e => selectTierProg(e.target.value)}>${st.list.map(p => html`<option value=${p.id}>${p.name}</option>`)}</select>` : ''}
-        <button id="tier-add-btn" class="btn btn-sm btn-green" onClick=${() => showTier(null)}>+ Add Tier</button>
+        <button id="tier-add-btn" class="btn btn-sm btn-blue" onClick=${() => showTier(null)}>+ Add Tier</button>
       </div>
     </div>
     ${tierProg() ? html`<div class="text-xs text-gray-500 mb-2">Tiers of <b>${tierProg().name}</b>. <b>Points required</b> is the balance a member must hold to reach the tier; <b>reward tag</b> is what the member is tagged with when the reward is approved.</div>` : html`<div class="text-xs text-gray-500 mb-2">Create a loyalty program first — every reward tier belongs to one.</div>`}
@@ -438,7 +438,7 @@ const LoyaltyPrograms = () => {
         </div>
         <div class="flex gap-2">
           <button class="btn btn-sm btn-outline" id="status-ladder-add" onClick=${() => addLadderRow()}>+ Add rung</button>
-          <button class="btn btn-sm btn-green" id="status-ladder-save" onClick=${() => saveStatusLadder()}>Save ladder</button>
+          <button class="btn btn-sm btn-blue" id="status-ladder-save" onClick=${() => saveStatusLadder()}>Save ladder</button>
         </div>
       </div>
       ${st.ladderErr ? html`<div class="text-sm mb-2" style="border-left:4px solid #dc2626;padding:8px 12px;color:#991b1b" data-ladder-err>Could not load or save the status ladder: ${st.ladderErr}</div>` : null}
@@ -525,7 +525,7 @@ const LoyaltyPrograms = () => {
           <td>${p.offer_type||'offer'}</td>
           <td>${p.offer_value||''}</td>
           <td><span class="badge ${p.status==='approved'?'badge-green':p.status==='pending'?'badge-yellow':'badge-red'}">${p.status||'pending'}</span></td>
-          <td>${p.status==='pending'?html`<button class="btn btn-sm btn-green" onClick=${async () => { await API.post('/admin/pledges/'+p.id+'/review',{status:'approved'}); loadPledges(); }}>Approve</button>`:''}</td>
+          <td>${p.status==='pending'?html`<button class="btn btn-sm btn-blue" onClick=${async () => { await API.post('/admin/pledges/'+p.id+'/review',{status:'approved'}); loadPledges(); }}>Approve</button>`:''}</td>
         </tr>`)}
         ${st.pledges.length===0 && html`<tr><td colspan="5" class="text-center text-gray-400 py-8">No pending pledges.</td></tr>`}
       </tbody></table>
@@ -1194,7 +1194,7 @@ const ledgerTab = html`<div>
             <div class="font-bold" data-ops="loyalty-plan-gate-title">Loyalty is not part of your ${tierLabel(st.planGate.plan_tier)} plan</div>
             <div class="text-sm text-gray-600">${st.planGate.message || 'Upgrade your plan to unlock Loyalty rewards.'} Your existing programmes keep working; creating a new one needs a plan that includes Loyalty.</div>
           </div>
-          <button class="btn btn-sm btn-green" data-ops="loyalty-plan-gate-upgrade" onClick=${() => go('my-plan')}>See plans</button>
+          <button class="btn btn-sm btn-blue" data-ops="loyalty-plan-gate-upgrade" onClick=${() => go('my-plan')}>See plans</button>
         </div>
       </div>`
     : html`<div class="text-xs text-gray-500 mb-3" data-ops="loyalty-plan-gate" data-plan-gate="included">Loyalty is included in your ${tierLabel(st.planGate.plan_tier)} plan.</div>`);

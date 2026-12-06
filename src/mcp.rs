@@ -261,25 +261,23 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                 Box::pin(async move {
                     let limit = ctx.limit(args.get("limit"), 25, 200);
                     let account = account_id(&ctx)?;
-                    let rows = sqlx::query(
-                        "SELECT id, name, slug, type, status, created_at FROM campaigns \
-                         WHERE account_id = $1 ORDER BY created_at DESC LIMIT $2",
-                    )
-                    .bind(account)
-                    .bind(limit)
-                    .fetch_all(&pool)
-                    .await
-                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                    let items: Vec<Value> = rows
-                        .iter()
-                        .map(|r| {
+                    // ONE implementation: the console's own list function, not a second SQL copy
+                    // (gate 3 — "no second implementation"). It has no limit of its own, so the
+                    // tool's cap is applied here.
+                    let campaigns = crate::db::campaigns::list_campaigns(&pool, &account)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let items: Vec<Value> = campaigns
+                        .into_iter()
+                        .take(limit as usize)
+                        .map(|c| {
                             json!({
-                                "id": r.get::<Uuid, _>("id"),
-                                "name": r.get::<String, _>("name"),
-                                "slug": r.get::<String, _>("slug"),
-                                "type": r.get::<String, _>("type"),
-                                "status": r.get::<String, _>("status"),
-                                "created_at": r.get::<DateTime<Utc>, _>("created_at"),
+                                "id": c.id,
+                                "name": c.name,
+                                "slug": c.slug,
+                                "type": c.r#type,
+                                "status": c.status,
+                                "created_at": c.created_at,
                             })
                         })
                         .collect();
@@ -1071,28 +1069,24 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                 Box::pin(async move {
                     let limit = ctx.limit(args.get("limit"), 25, 200);
                     let account = account_id(&ctx)?;
-                    // verification_token is deliberately NOT selected: it is a secret, never echoed.
-                    let rows = sqlx::query(
-                        "SELECT id, domain, target_type, verified_at, ssl_provisioned_at, \
-                                is_active, created_at \
-                         FROM custom_domains WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2",
-                    )
-                    .bind(account)
-                    .bind(limit)
-                    .fetch_all(&pool)
-                    .await
-                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    // ONE implementation: the shared read the Domains screen uses, including the
+                    // owner resolution — the old copy bound the session id and could see nothing.
+                    let rows = crate::db::domains::list_for_account(&pool, account)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
                     let items: Vec<Value> = rows
-                        .iter()
-                        .map(|r| {
+                        .into_iter()
+                        .take(limit as usize)
+                        .map(|d| {
                             json!({
-                                "id": r.get::<Uuid, _>("id"),
-                                "domain": r.get::<String, _>("domain"),
-                                "target_type": r.get::<String, _>("target_type"),
-                                "verified_at": r.get::<Option<DateTime<Utc>>, _>("verified_at"),
-                                "ssl_provisioned_at": r.get::<Option<DateTime<Utc>>, _>("ssl_provisioned_at"),
-                                "is_active": r.get::<bool, _>("is_active"),
-                                "created_at": r.get::<DateTime<Utc>, _>("created_at"),
+                                "id": d.id,
+                                "domain": d.domain,
+                                "target_type": d.target_type,
+                                // verification_token deliberately omitted: a secret is never echoed.
+                                "verified_at": d.verified_at,
+                                "ssl_provisioned_at": d.ssl_provisioned_at,
+                                "is_active": d.is_active,
+                                "created_at": d.created_at,
                             })
                         })
                         .collect();

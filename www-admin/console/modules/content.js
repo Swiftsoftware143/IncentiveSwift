@@ -290,7 +290,7 @@ const MailCompliance = () => {
         <div><label class="text-sm font-medium text-gray-600 block mb-1" for="dnm-address">Email address</label><input id="dnm-address" data-add-address class="input" type="email" style="width:260px" placeholder="customer@example.com" value=${st.newAddr || ''} onInput=${e => { st.newAddr = e.target.value; }} /></div>
         <div><label class="text-sm font-medium text-gray-600 block mb-1" for="dnm-class">Stop sending</label><select id="dnm-class" data-add-class class="input" style="width:190px" onChange=${e => { st.newClass = e.target.value; }}><option value="notification" selected=${(st.newClass || 'notification') === 'notification'}>Marketing and notices</option><option value="all" selected=${st.newClass === 'all'}>Everything, including account mail</option></select></div>
         <div><label class="text-sm font-medium text-gray-600 block mb-1" for="dnm-reason">Why (optional)</label><input id="dnm-reason" data-add-reason class="input" style="width:220px" placeholder="asked by phone" value=${st.newReason || ''} onInput=${e => { st.newReason = e.target.value; }} /></div>
-        <button type="button" class="btn btn-sm btn-green" data-add-submit disabled=${st.addBusy === true} onClick=${addAddress}>${st.addBusy === true ? 'Adding\u2026' : 'Add to list'}</button>
+        <button type="button" class="btn btn-sm btn-blue" data-add-submit disabled=${st.addBusy === true} onClick=${addAddress}>${st.addBusy === true ? 'Adding\u2026' : 'Add to list'}</button>
       </div>
       ${st.addErr ? html`<div class="text-sm" style="margin-top:8px;color:#991b1b" data-add-error>${st.addErr}</div>` : null}
     </div>

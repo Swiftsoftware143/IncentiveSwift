@@ -1239,15 +1239,8 @@ pub async fn list_domains(
     // falls back to the account's own id (kanban t_9a9ba67a).
     let tenant_id = resolve_owner_account_id(&state.db, user_id).await?;
 
-    let domains = sqlx::query_as::<_, CustomDomain>(
-        r#"SELECT id, tenant_id, domain, target_type, verification_token,
-                      verified_at, ssl_provisioned_at, is_active, created_at, updated_at
-               FROM custom_domains WHERE tenant_id = $1
-               ORDER BY created_at DESC"#,
-    )
-    .bind(tenant_id)
-    .fetch_all(&state.db)
-    .await?;
+    // ONE implementation, shared with the MCP tool (kanban t_0c713ce1, gate 3).
+    let domains = crate::db::domains::list_for_account(&state.db, tenant_id).await?;
 
     Ok(Json(json!({ "domains": domains })))
 }

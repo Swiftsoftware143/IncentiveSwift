@@ -173,7 +173,7 @@ const ReferralLadderView = () => {
           <div class="font-bold">Loyalty is not part of your ${tierLabel(st.gate.plan_tier)} plan</div>
           <div class="text-sm text-gray-600">${st.gate.message || 'The referral ladder is the Loyalty module’s own terms.'} A programme you already have keeps working — this app only gates <em>creating</em> one — but without a plan that includes Loyalty there is no new programme for a ladder to save into.</div>
         </div>
-        <button class="btn btn-sm btn-green" data-ladder-upgrade onClick=${() => go('my-plan')}>See plans</button>
+        <button class="btn btn-sm btn-blue" data-ladder-upgrade onClick=${() => go('my-plan')}>See plans</button>
       </div>
     </div>`}
 
@@ -222,7 +222,7 @@ const ReferralLadderView = () => {
         Refuse a reward when the friend joins from the same IP address as the sharer
       </label>
       <div class="flex items-center gap-3 flex-wrap">
-        <button class="btn btn-green" data-referral-ladder-save disabled=${st.busy || !linked}
+        <button class="btn btn-blue" data-referral-ladder-save disabled=${st.busy || !linked}
                 title=${linked ? '' : 'Link a loyalty programme first — a referral pays into a points balance.'}
                 onClick=${() => save()}>Save referral ladder</button>
         ${st.busy && html`<span class="text-xs text-gray-500">Saving…</span>`}

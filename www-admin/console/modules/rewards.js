@@ -81,7 +81,7 @@ const PrizePools = () => {
   return html`<div>
     <div class="flex items-center justify-between mb-4">
       <h2 class="text-xl font-bold">Prize Pools</h2>
-      ${st.pool && html`<button class="btn btn-sm btn-green" disabled=${st.saving} onClick=${save}>${st.saving ? 'Saving…' : 'Save prize pool'}</button>`}
+      ${st.pool && html`<button class="btn btn-sm btn-blue" disabled=${st.saving} onClick=${save}>${st.saving ? 'Saving…' : 'Save prize pool'}</button>`}
     </div>
 
     <div class="card mb-4">
@@ -230,7 +230,7 @@ const Offers = () => {
               <button class="btn btn-sm btn-outline" onClick=${() => open(o)}>Edit</button>
               ${o.active
                 ? html`<button class="btn btn-sm btn-red" style="margin-left:6px" onClick=${() => remove(o)}>Deactivate</button>`
-                : html`<button class="btn btn-sm btn-green" style="margin-left:6px" onClick=${() => setActive(o, true)}>Reactivate</button>`}
+                : html`<button class="btn btn-sm btn-blue" style="margin-left:6px" onClick=${() => setActive(o, true)}>Reactivate</button>`}
             </td>
           </tr>`)}
         </tbody>
@@ -314,8 +314,8 @@ const WinsRedemptions = () => {
           ${st.campaigns.map(c => html`<option value=${c.slug} selected=${c.slug === st.slug}>${c.name}</option>`)}
         </select>
         <span class="text-xs text-gray-300">|</span>
-        <button class="btn btn-sm ${st.filter === 'open' ? 'btn-green' : 'btn-outline'}" onClick=${() => setFilter('open')}>Outstanding</button>
-        <button class="btn btn-sm ${st.filter === 'redeemed' ? 'btn-green' : 'btn-outline'}" onClick=${() => setFilter('redeemed')}>Redeemed</button>
+        <button class="btn btn-sm ${st.filter === 'open' ? 'btn-blue' : 'btn-outline'}" onClick=${() => setFilter('open')}>Outstanding</button>
+        <button class="btn btn-sm ${st.filter === 'redeemed' ? 'btn-blue' : 'btn-outline'}" onClick=${() => setFilter('redeemed')}>Redeemed</button>
         <span class="text-xs text-gray-500 ml-2">${st.total} win${st.total === 1 ? '' : 's'} on this campaign · ${outstanding} outstanding on this page</span>
       </div>
       <div class="text-xs text-gray-500 mt-2">
@@ -362,7 +362,7 @@ const WinsRedemptions = () => {
             <td class="px-2 py-2" style="white-space:nowrap">
               ${w.redeemed
                 ? html`<span class="text-xs text-gray-400">honoured</span>`
-                : html`<button class="btn btn-sm btn-green" disabled=${st.busy === w.id} onClick=${() => redeem(w)}>${st.busy === w.id ? 'Saving…' : 'Mark redeemed'}</button>`}
+                : html`<button class="btn btn-sm btn-blue" disabled=${st.busy === w.id} onClick=${() => redeem(w)}>${st.busy === w.id ? 'Saving…' : 'Mark redeemed'}</button>`}
             </td>
           </tr>`)}
         </tbody>

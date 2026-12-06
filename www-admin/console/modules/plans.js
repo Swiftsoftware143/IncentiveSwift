@@ -101,7 +101,7 @@ const Plans = () => {
   };
 
   return html`<div>
-    <div class="flex items-center justify-between mb-4"><h2 class="text-xl font-bold">Plans</h2><div class="flex gap-2"><button class="btn btn-sm btn-outline" disabled=${st.payCheckBusy === true} onClick=${() => checkPages()}>${st.payCheckBusy === true ? 'Opening pages…' : 'Check payment pages'}</button><button class="btn btn-sm btn-green" onClick=${() => { show(null); }}>+ Add Plan</button></div></div>
+    <div class="flex items-center justify-between mb-4"><h2 class="text-xl font-bold">Plans</h2><div class="flex gap-2"><button class="btn btn-sm btn-outline" disabled=${st.payCheckBusy === true} onClick=${() => checkPages()}>${st.payCheckBusy === true ? 'Opening pages…' : 'Check payment pages'}</button><button class="btn btn-sm btn-blue" onClick=${() => { show(null); }}>+ Add Plan</button></div></div>
     ${st.payCheck ? html`<div class="card p-3 mb-4" data-pay-check-result="1" style=${'border-left:4px solid ' + ((st.payCheck.dead || 0) > 0 ? '#dc2626' : '#16a34a')}>
       <div class="font-bold text-base">${(st.payCheck.dead || 0) > 0 ? 'At least one payment page is dead' : ((st.payCheck.checked || 0) > 0 ? 'Every stored payment page opened' : 'No plan has a payment page yet')}</div>
       <div class="text-sm text-gray-600 mt-1">${st.payCheck.note || ''}</div>
@@ -147,7 +147,7 @@ const Plans = () => {
             <td class="text-gray-500">${q.amount ? '$' + Number(q.amount).toFixed(2) : '—'}</td>
             <td><span class="badge ${cls}">${label}</span></td>
             <td>${(q.status === 'provider_missing' && q.plan_id && q.account_id)
-              ? html`<button class="btn btn-sm btn-green" disabled=${st.busyReq === q.id} onClick=${() => give(q)}>${st.busyReq === q.id ? 'Switching…' : 'Give them ' + (q.plan_name || 'this plan')}</button>`
+              ? html`<button class="btn btn-sm btn-blue" disabled=${st.busyReq === q.id} onClick=${() => give(q)}>${st.busyReq === q.id ? 'Switching…' : 'Give them ' + (q.plan_name || 'this plan')}</button>`
               : html`<span class="text-xs text-gray-400">—</span>`}</td>
           </tr>`;
         })}</tbody></table>

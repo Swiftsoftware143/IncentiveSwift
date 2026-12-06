@@ -257,7 +257,7 @@ const BadgesView = () => {
           </div>
         </div>
         <div class="flex items-center gap-2 mt-3">
-          <button class="btn btn-green" data-badges-create-btn disabled=${st.busy === 'create'}
+          <button class="btn btn-blue" data-badges-create-btn disabled=${st.busy === 'create'}
                   onClick=${createBadge}>${st.busy === 'create' ? 'Creating…' : 'Add badge rule'}</button>
           <span class="text-xs text-gray-500">The rule is evaluated on real totals — points balance, lifetime points, joined friends, check-ins or streak.</span>
         </div>
