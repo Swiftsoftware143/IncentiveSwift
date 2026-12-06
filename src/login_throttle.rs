@@ -400,12 +400,12 @@ async fn try_lock(
     let prior: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM login_lockouts \
           WHERE door = $1 AND key_kind = $2 AND key_value = $3 \
-            AND locked_at > now() - make_interval(hours => $4::double precision)",
+            AND locked_at > now() - make_interval(hours => $4::int)",
     )
     .bind(door.as_str())
     .bind(key_kind)
     .bind(key_value)
-    .bind(OFFENCE_DECAY_HOURS as f64)
+    .bind(OFFENCE_DECAY_HOURS as i32)
     .fetch_one(&mut **tx)
     .await?;
 
@@ -497,12 +497,12 @@ async fn prune_opportunistically(pool: &PgPool) {
 
     for sql in [
         "DELETE FROM login_attempts \
-          WHERE last_attempt_at < now() - make_interval(hours => $1::double precision)",
+          WHERE last_attempt_at < now() - make_interval(hours => $1::int)",
         "DELETE FROM login_lockouts \
-          WHERE locked_at < now() - make_interval(hours => $1::double precision)",
+          WHERE locked_at < now() - make_interval(hours => $1::int)",
     ] {
         if let Err(e) = sqlx::query(sql)
-            .bind(ATTEMPT_RETENTION_HOURS as f64)
+            .bind(ATTEMPT_RETENTION_HOURS as i32)
             .execute(pool)
             .await
         {
