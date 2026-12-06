@@ -152,10 +152,10 @@ pub async fn register_business(
     // `X-Internal-Key` (a machine-to-machine call from a Multi-Directory site), not the served
     // signup, so it is not the anonymous door the marker exists for. Recording a marker here would
     // attribute a real directory partner's business account to fleet machinery.
-    sqlx::query(
+    let account_insert = sqlx::query(
         r#"INSERT INTO accounts (id, email, name, role, slug, credits_balance, credits_lifetime_used, created_at, plan_tier_id)
            VALUES ($1, $2, $3, 'company_admin', $4, 0, 0, $5,
-                   (SELECT id FROM plan_tiers WHERE slug = 'free' AND is_active = true AND price_monthly = 0 LIMIT 1))"#
+                   (SELECT id FROM plan_tiers WHERE slug = 'free' AND is_active = true AND price_monthly = 0 LIMIT 1))"#,
     )
     .bind(business_id)
     .bind(&email)
@@ -163,7 +163,25 @@ pub async fn register_business(
     .bind(&slug)
     .bind(now)
     .execute(&mut *tx)
-    .await?;
+    .await;
+    if let Err(e) = account_insert {
+        // ONE EMAIL = ONE ACCOUNT (kanban t_07261e69). The SELECT above adopts an existing account,
+        // so the normal repeat call never reaches this INSERT; a RACE (two directory pushes for one
+        // address at once) does, and `accounts_email_lower_key` then refuses the twin. Answer the
+        // shared sentence instead of a 500 — the caller's next call adopts the winner.
+        tx.rollback().await.ok();
+        if let sqlx::Error::Database(db_err) = &e {
+            if matches!(
+                db_err.constraint(),
+                Some("accounts_email_lower_key") | Some("accounts_email_key")
+            ) {
+                return Err(AppError::Conflict(
+                    crate::error::DUPLICATE_EMAIL_SENTENCE.to_string(),
+                ));
+            }
+        }
+        return Err(e.into());
+    }
 
     // Also create portfolio_company for directory integration tracking
     let pf_id = Uuid::new_v4();

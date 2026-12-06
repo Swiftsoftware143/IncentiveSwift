@@ -143,6 +143,21 @@ pub enum AppError {
 pub const PARTICIPANT_PLAN_REFUSAL: &str =
     "This campaign isn't accepting entries right now. Please contact the business directly.";
 
+/// The sentence a person reads when the address they signed up with ALREADY has an account
+/// (kanban t_07261e69).
+///
+/// One email = one account. Every door that can mint an account answers this instead of a bare
+/// 409: it says what happened, and it names both ways back in — signing in, or resetting the
+/// password — because a person retrying a signup that looked like it failed is exactly the person
+/// who does not know they already have an account. A structured 409 with no sentence reads as
+/// "the form is broken" and is what produced two workspaces for one human.
+///
+/// Shared deliberately: `account_mint::mint_account` (the served signup and the tag door), the
+/// portfolio-sync door, the internal business door and the signup page's 409 arm all answer the
+/// SAME words, so the customer can never be told two different things about one address.
+pub const DUPLICATE_EMAIL_SENTENCE: &str =
+    "You already have an account with this email. Sign in, or reset your password.";
+
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         // The paused-sign-in answer carries its retry budget in a header as well as in the

@@ -467,7 +467,7 @@ async fn deliver_credentials(
         // NOT marked with `probe_harness` on purpose (kanban t_4a744754): this is the paid-checkout
         // credential path (a provider-signed payment webhook), not the served, unauthenticated
         // signup — the only door the `X-Swift-Harness` marker belongs to.
-        sqlx::query(
+        let insert_result = sqlx::query(
             "INSERT INTO accounts (id, name, email, password_hash, slug, role, tenant_id, purchase_pin, plan_tier_id)
              VALUES ($1, $2, $3, $4, $5, 'company_admin', $6, '0000',
                      (SELECT id FROM plan_tiers WHERE slug = 'free' AND is_active = true AND price_monthly = 0 LIMIT 1))"
@@ -479,7 +479,49 @@ async fn deliver_credentials(
         .bind(&slug)
         .bind(account_id) // tenant_id = self
         .execute(&state.db)
-        .await?;
+        .await;
+        if let Err(e) = insert_result {
+            // ONE EMAIL = ONE ACCOUNT (kanban t_07261e69). The SELECT above finds an existing
+            // account, so only a RACE (two provider deliveries for one address at once, or a
+            // signup committing between the SELECT and this INSERT) reaches a duplicate here.
+            // A raw `?` turned `accounts_email_lower_key` into a 500 on a PAID checkout — the
+            // customer's card is charged and the webhook keeps retrying the same 500. The right
+            // answer for a payment door is not the refusal sentence but the account that already
+            // exists: adopt it, tell the buyer their purchase is confirmed, and stop.
+            if let sqlx::Error::Database(db_err) = &e {
+                if matches!(
+                    db_err.constraint(),
+                    Some("accounts_email_lower_key") | Some("accounts_email_key")
+                ) {
+                    if let Some(row) =
+                        sqlx::query("SELECT id, name FROM accounts WHERE lower(email) = $1")
+                            .bind(&email)
+                            .fetch_optional(&state.db)
+                            .await?
+                    {
+                        let existing_id: Uuid = row.try_get("id")?;
+                        let existing_name: String = row.try_get("name")?;
+                        if let Err(e) = email::send_purchase_confirmed_email(
+                            &state.db,
+                            existing_id,
+                            &email,
+                            &existing_name,
+                            plan_name,
+                        )
+                        .await
+                        {
+                            tracing::warn!(
+                                "Failed to send purchase confirmed email to {}: {}",
+                                email,
+                                e
+                            );
+                        }
+                        return Ok(());
+                    }
+                }
+            }
+            return Err(e.into());
+        }
 
         // Auto-generate purchase PIN: prefix "Z" + sequential number from account's tenant record
         let next_num: Option<i32> = sqlx::query_scalar(

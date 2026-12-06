@@ -174,7 +174,7 @@ pub(crate) async fn ensure_account(
     } else {
         email.to_string()
     };
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO accounts (id, name, email, plan_tier_id) VALUES ($1, $2, $3, \
          (SELECT id FROM plan_tiers WHERE is_active = true \
           ORDER BY price_monthly DESC NULLS LAST, sort_order DESC NULLS LAST, name LIMIT 1)) \
@@ -184,7 +184,33 @@ pub(crate) async fn ensure_account(
     .bind(name)
     .bind(&addr)
     .execute(db)
-    .await?;
+    .await;
+    if let Err(e) = inserted {
+        // ONE EMAIL = ONE ACCOUNT (kanban t_07261e69). The two id lookups above find the account
+        // this hub already holds for the company, but a push can carry an address whose account is
+        // NOT reachable by either id (an admin workspace re-keyed on the hub side, or two companies
+        // pushed with one login address). `accounts_email_lower_key` now refuses that twin, and a
+        // raw `?` turned it into a 500 on a sync the hub then retried forever. Adopt the existing
+        // account instead — this door never mints a second row for one address, and it does not
+        // touch the customer the address already belongs to.
+        if let sqlx::Error::Database(db_err) = &e {
+            if matches!(
+                db_err.constraint(),
+                Some("accounts_email_lower_key") | Some("accounts_email_key")
+            ) {
+                let adopted: Option<Uuid> = sqlx::query_scalar(
+                    "SELECT id FROM accounts WHERE lower(email) = lower($1) LIMIT 1",
+                )
+                .bind(&addr)
+                .fetch_optional(db)
+                .await?;
+                if let Some(id) = adopted {
+                    return Ok(id);
+                }
+            }
+        }
+        return Err(e.into());
+    }
     Ok(aid)
 }
 

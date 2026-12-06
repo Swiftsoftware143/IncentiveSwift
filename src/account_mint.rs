@@ -137,7 +137,7 @@ pub async fn mint_account(db: &PgPool, req: MintRequest<'_>) -> Result<MintedAcc
             .await?;
     if existing.is_some() {
         return Err(AppError::Conflict(
-            "An account with this email already exists".to_string(),
+            crate::error::DUPLICATE_EMAIL_SENTENCE.to_string(),
         ));
     }
 
@@ -162,10 +162,12 @@ pub async fn mint_account(db: &PgPool, req: MintRequest<'_>) -> Result<MintedAcc
 
     let mut tx = db.begin().await?;
 
-    // `accounts_email_key` is the real guard against a duplicate address; the SELECT at step 1 is
-    // only a fast path and cannot make the check atomic. Two racing signups for one address both
-    // pass it, so the loser must be told the truth — the same Conflict step 1 returns — instead of
-    // the 500 a raw `?` turned the unique violation into.
+    // `accounts_email_key` (UNIQUE(email)) and `accounts_email_lower_key` (UNIQUE(lower(email)))
+    // are the real guards against a duplicate address; the SELECT at step 1 is only a fast path
+    // and cannot make the check atomic. Two racing signups for one address both pass it, so the
+    // loser must be told the truth — the same Conflict step 1 returns — instead of the 500 a raw
+    // `?` turned the unique violation into. BOTH index names are matched: the lower() index is the
+    // one a mixed-case retry trips (Bob@x.com after bob@x.com), and it answers the same sentence.
     let account_insert = sqlx::query(
         r#"INSERT INTO accounts (id, name, email, password_hash, role, plan_tier_id, tenant_id, slug, purchase_pin, probe_harness)
            VALUES ($1, $2, $3, $4, 'company_admin', $5, $6, $7, '0000', $8)"#,
@@ -183,9 +185,12 @@ pub async fn mint_account(db: &PgPool, req: MintRequest<'_>) -> Result<MintedAcc
     if let Err(e) = account_insert {
         tx.rollback().await.ok();
         if let sqlx::Error::Database(db_err) = &e {
-            if db_err.constraint() == Some("accounts_email_key") {
+            if matches!(
+                db_err.constraint(),
+                Some("accounts_email_key") | Some("accounts_email_lower_key")
+            ) {
                 return Err(AppError::Conflict(
-                    "An account with this email already exists".to_string(),
+                    crate::error::DUPLICATE_EMAIL_SENTENCE.to_string(),
                 ));
             }
         }

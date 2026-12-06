@@ -74,6 +74,11 @@ body{font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,sans-serif
       <label>Work email</label>
       <input type="email" id="signup-email" placeholder="you@company.com" required aria-label="Work email">
     </div>
+    <!-- ONE EMAIL = ONE ACCOUNT (kanban t_07261e69). Said BEFORE the button, not only after a
+         refusal: the person who already has an account is the one this form must not double. -->
+    <p class="terms" style="text-align:left;font-size:12px;line-height:1.5;margin-bottom:14px">One email = one account. Already signed up with this address?
+      <a href="https://app.incentiveswift.com/login">Sign in</a> or
+      <a href="https://app.incentiveswift.com/forgot-password.html">reset your password</a> instead of creating a second account.</p>
     <button type="submit" id="signup-btn" class="submit-btn">Create free account</button>
   </form>
 
@@ -100,6 +105,13 @@ if (pickedLabel && pickedTier !== 'free') {
   planNote.style.display = 'block';
 }
 
+// ONE EMAIL = ONE ACCOUNT (kanban t_07261e69): the server's refusal sentence is rendered with
+// links, so the one escaper this page needs lives here.
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
 async function handleSignup(e) {
   e.preventDefault();
   const name = document.getElementById('signup-name').value.trim();
@@ -136,6 +148,20 @@ async function handleSignup(e) {
     const data = await res.json();
 
     if (!res.ok) {
+      // ONE EMAIL = ONE ACCOUNT (kanban t_07261e69). A taken address is a 409 with the server's
+      // sentence — render it WITH both ways in rather than a red line the person cannot act on.
+      if (res.status === 409) {
+        errDiv.innerHTML = '<div>' + escapeHtml(data.message || data.error || 'You already have an account with this email. Sign in, or reset your password.') + '</div>' +
+          '<div style="margin-top:8px">' +
+          '<a href="https://app.incentiveswift.com/login" style="color:var(--red);font-weight:700;text-decoration:underline">Sign in</a>' +
+          ' &nbsp;&middot;&nbsp; ' +
+          '<a href="https://app.incentiveswift.com/forgot-password.html?email=' + encodeURIComponent(email) + '" style="color:var(--red);font-weight:700;text-decoration:underline">Reset your password</a>' +
+          '</div>';
+        errDiv.style.display = 'block';
+        btn.disabled = false;
+        btn.textContent = 'Create free account';
+        return;
+      }
       throw new Error(data.message || data.error || 'Registration failed');
     }
 

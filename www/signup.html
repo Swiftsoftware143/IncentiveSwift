@@ -31,6 +31,9 @@ body{font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,sans-serif
 .submit-btn{width:100%;padding:16px;background:linear-gradient(135deg,var(--accent),#7c3aed);color:#fff;border:none;border-radius:8px;font-size:15px;font-weight:700;cursor:pointer;transition:all .3s}
 .submit-btn:hover{transform:translateY(-1px);box-shadow:0 8px 25px rgba(0,229,255,.2)}
 .submit-btn:disabled{opacity:.5;cursor:not-allowed;transform:none;box-shadow:none}
+.one-email-note{font-size:12px;color:var(--text2);margin:-8px 0 16px;line-height:1.5}
+.one-email-note a{color:var(--accent);text-decoration:none;font-weight:600}
+.one-email-note a:hover{text-decoration:underline}
 .error-msg{display:none;padding:12px;background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.3);border-radius:8px;color:var(--red);font-size:13px;margin-bottom:16px}
 .success-msg{display:none;padding:12px;background:rgba(52,211,153,.1);border:1px solid rgba(52,211,153,.3);border-radius:8px;color:var(--green);font-size:13px;margin-bottom:16px;text-align:center}
 .terms{text-align:center;font-size:11px;color:var(--text2);margin-top:16px}
@@ -81,6 +84,11 @@ body{font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,sans-serif
       <label>Work email</label>
       <input type="email" id="signup-email" placeholder="you@company.com" required aria-label="Work email">
     </div>
+    <!-- ONE EMAIL = ONE ACCOUNT (kanban t_07261e69). Said BEFORE the button, not only after a
+         refusal: the person who already has an account is the one this form must not double. -->
+    <p class="one-email-note">One email = one account. Already signed up with this address?
+      <a href="https://app.incentiveswift.com/login">Sign in</a> or
+      <a href="https://app.incentiveswift.com/forgot-password.html">reset your password</a> instead of creating a second account.</p>
     <button type="submit" id="signup-btn" class="submit-btn">Create free account</button>
   </form>
 
@@ -123,6 +131,17 @@ fetch('/api/v1/plans').then(function (r) { return r.ok ? r.json() : null; }).the
   if (changed) paintPickedTier();
 }).catch(function () { /* the static three still answer */ });
 
+// ONE EMAIL = ONE ACCOUNT (kanban t_07261e69): the fallback copy of the server's refusal sentence
+// (used only when a proxy strips the body) and the one escaper this page needs to render it. The
+// real sentence comes from the API (`crate::error::DUPLICATE_EMAIL_SENTENCE`), so the two can
+// never drift into different promises.
+var DUPLICATE_SENTENCE = 'You already have an account with this email. Sign in, or reset your password.';
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+
 async function handleSignup(e) {
   e.preventDefault();
   const name = document.getElementById('signup-name').value.trim();
@@ -160,6 +179,24 @@ async function handleSignup(e) {
     });
 
     const data = await res.json();
+
+    // ONE EMAIL = ONE ACCOUNT (kanban t_07261e69). A taken address is a 409 with the server's
+    // sentence ("You already have an account with this email. Sign in, or reset your password.")
+    // — render it WITH both ways in, instead of a red line the person cannot act on. The server
+    // words the sentence; this page only adds the two links. The reset link carries the address
+    // they just typed so the code lands in the right inbox.
+    if (res.status === 409) {
+      errDiv.innerHTML = '<div>' + escapeHtml(data.error || data.message || DUPLICATE_SENTENCE) + '</div>' +
+        '<div style="margin-top:8px">' +
+        '<a href="https://app.incentiveswift.com/login" style="color:var(--red);font-weight:700;text-decoration:underline">Sign in</a>' +
+        ' &nbsp;&middot;&nbsp; ' +
+        '<a href="https://app.incentiveswift.com/forgot-password.html?email=' + encodeURIComponent(email) + '" style="color:var(--red);font-weight:700;text-decoration:underline">Reset your password</a>' +
+        '</div>';
+      errDiv.style.display = 'block';
+      btn.disabled = false;
+      btn.textContent = 'Create free account';
+      return;
+    }
 
     if (!res.ok) {
       throw new Error(data.message || data.error || 'Registration failed');
