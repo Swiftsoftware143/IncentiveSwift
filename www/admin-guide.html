@@ -1600,5 +1600,38 @@ function wsToggleTheme(){wsApplyTheme(document.documentElement.getAttribute('dat
 function wsEnsureToggle(){if(document.getElementById('wsThemeToggle'))return;var b=document.createElement('button');b.type='button';b.id='wsThemeToggle';b.className='ws-theme-toggle';b.title='Switch day / night mode';b.setAttribute('aria-label','Switch day / night mode');b.onclick=wsToggleTheme;var i=document.createElement('span');i.id='wsThemeIcon';i.setAttribute('aria-hidden','true');i.textContent='🌙';var l=document.createElement('span');l.id='wsThemeLabel';l.textContent='Night mode';b.appendChild(i);b.appendChild(l);document.documentElement.appendChild(b);wsApplyTheme(document.documentElement.getAttribute('data-theme')||'light');}
 wsEnsureToggle();
 document.addEventListener('DOMContentLoaded',function(){try{wsEnsureToggle();}catch(e){}});</script>
+<section id="rules">
+  <h2 class="sec-title"><span class="sec-num">S39</span> 📜 Rules &amp; eligibility</h2>
+  <div class="card">
+    <p>The official rules an entrant reads, generated from the campaign's own row rather than a hand-written file. What you type here is exactly what the public page prints.</p>
+    <ul>
+      <li><strong>Minimum age</strong> is enforced at the entry door, not just displayed: a visitor who has not confirmed they meet it is refused with a plain sentence.</li>
+      <li><strong>No purchase necessary</strong> and the support address are printed on the rules page and in the entrant's entry confirmation.</li>
+      <li>The public page is at <code>/rules/&lt;campaign&gt;</code>, linked from this screen.</li>
+    </ul>
+  </div>
+</section>
+<section id="gallery">
+  <h2 class="sec-title"><span class="sec-num">S39</span> 🏆 Judged contests</h2>
+  <div class="card">
+    <p>A skill-based contest: entries appear in a public gallery, people vote, and the tally decides the winner. Use this instead of a random draw when the best entry should win.</p>
+    <ul>
+      <li><strong>Open voting</strong> makes the gallery public at <code>/gallery/&lt;campaign&gt;</code>; until it is open, the page says voting has not started.</li>
+      <li><strong>Votes per person</strong> caps how many times one voter may vote (0 means unlimited). A voter's identity is stored as a one-way hash, never as an address.</li>
+      <li>The ranked tally on this screen is computed from the votes themselves, so it cannot drift from what voters did.</li>
+    </ul>
+  </div>
+</section>
+<section id="integrations">
+  <h2 class="sec-title"><span class="sec-num">S39</span> 🔌 Integration Center</h2>
+  <div class="card">
+    <p>The API keys and third-party connections this workspace uses. Every key here is revocable and never shown again after it is created.</p>
+    <ul>
+      <li><strong>MCP</strong> clients authenticate with <code>Authorization: Bearer &lt;key&gt;</code>; the key is minted once and can be regenerated from this screen.</li>
+      <li>A connection that fails usually means the key, not the client — regenerate it first.</li>
+      <li>Regenerating a key invalidates the old one immediately, so update your client in the same sitting.</li>
+    </ul>
+  </div>
+</section>
 </body>
 </html>
