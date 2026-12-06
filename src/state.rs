@@ -12,7 +12,9 @@ pub struct AppState {
     pub pool: sqlx::PgPool,
     pub config: Arc<AppConfig>,
     pub http_client: reqwest::Client,
-    /// Failed-sign-in counter, keyed by client address (`crate::login_throttle`).
+    /// Durable sign-in lockout (`crate::login_throttle`): `login_attempts` and
+    /// `login_lockouts` in Postgres, so a lock survives a restart and two instances share
+    /// one count (kanban t_13e61c81).
     pub login_throttle: crate::login_throttle::LoginThrottle,
     /// The MCP door (built here so the pool is available; mounted in `main.rs` at `POST /mcp`).
     pub mcp_door: std::sync::Arc<mcp_door::Door>,
@@ -56,12 +58,15 @@ impl AppState {
                 .map_err(|e| anyhow::anyhow!("mcp door refused to start: {e}"))?,
         );
 
+        // The lockout counters live in Postgres, so the handle carries the pool.
+        let login_throttle = crate::login_throttle::LoginThrottle::new(pool.clone());
+
         Ok(Self {
             db: pool.clone(),
             pool,
             config: Arc::clone(config),
             http_client,
-            login_throttle: crate::login_throttle::LoginThrottle::new(),
+            login_throttle,
             mcp_door,
         })
     }

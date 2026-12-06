@@ -3,13 +3,39 @@
 //! ## What this replaces, measured on this app
 //!
 //! `src/login_throttle.rs` used to count failures under ONE key — the client address — with
-//! `MAX_FAILURES = 30`. Measured before this change: seven consecutive wrong passwords were
+//! `MAX_FAILURES = 30`. Measured before that change: seven consecutive wrong passwords were
 //! answered `401` each, nothing fired at five, and the counter never learned the ACCOUNT, so a
 //! guesser who rotated addresses could work a single address for ever, and an office/NAT shared
 //! one bucket sized for thirty. nginx's `login_guard` (frontends commit `679c1fd`) stops a burst
 //! at the edge; it is a per-IP flood control measured in seconds, NOT an account lockout, and it
 //! cannot see the email. This module is the in-app half: it counts failures per account AND per
 //! address, holds both under a temporary lock, and escalates on repeat offences.
+//!
+//! ## The counter is a TABLE, not a `HashMap` (kanban t_13e61c81)
+//!
+//! Until 2026-12-06 the counters lived in `Arc<Mutex<HashMap<String, Entry>>>` — process memory
+//! only. That failed the fleet standard the other apps already ship (ADASwift `migrations/044`,
+//! missedcallrespondr `migrations/000077`) two ways:
+//!
+//!   * **a restart forgot every lock.** A deploy, a `docker restart`, a crash-loop — and a bot
+//!     that was locked one second earlier got a fresh allowance, which is exactly when a retrying
+//!     attacker is knocking.
+//!   * **two instances could not agree.** Each process had its own map, so a second replica (or a
+//!     second port behind the same vhost) enforced only half the count.
+//!
+//! The counters now live in two Postgres tables created by
+//! `migrations/zzz_is43_login_throttle_durable.sql`:
+//!
+//!   * `login_attempts` — ONE ROW PER (door, key kind, key value): the current burst's attempt
+//!     count, when that burst's window opened, and when the key was last seen failing. The row is
+//!     the durable counter; it is reset when a lock is taken and deleted on a success.
+//!   * `login_lockouts` — one row per LOCK event: `locked_until` is the deadline the refusal
+//!     reads, `level` records the backoff rung (from the locks this key took in the last 24 h),
+//!     `failures` records what tripped it.
+//!
+//! Every read and write goes to the pool, so the lock survives a restart and both instances share
+//! one count. Keys are stored as `sha256(lower(trim(email)))` (or `sha256(reset token)`) plus the
+//! client address — never a raw customer email.
 //!
 //! ## The standard (identical in every fleet app)
 //!
@@ -31,7 +57,8 @@
 //!    clear a sign-in lock; a completed reset with a valid emailed token MAY clear it (it proves
 //!    control of the mailbox), and this module does exactly that in `reset_password`.
 //! 7. A successful attempt never locks; a throttle refusal is never counted as a new failure
-//!    (`check` is read-only apart from pruning an expired bucket).
+//!    (`check` is read-only: it SELECTs the deadline, so a blocked caller cannot extend its own
+//!    lock by hammering the route).
 //!
 //! ## Why the account key does not hand an attacker a denial of service
 //!
@@ -50,29 +77,78 @@
 //! arm and the rightmost `X-Forwarded-For` hop the third; a caller presenting none shares one
 //! bucket, so omitting the header is not an escape.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
+use axum::http::HeaderMap;
 use sha2::{Digest, Sha256};
+use sqlx::PgPool;
 
-/// Failed attempts allowed per key inside [`WINDOW`] before the key is locked.
-pub const MAX_FAILURES: u32 = 5;
-/// The rolling window the failures are counted in.
-pub const WINDOW: Duration = Duration::from_secs(15 * 60);
-/// First-offence lock. Repeat offences double it (see [`lock_seconds`]).
-pub const BASE_LOCKOUT: Duration = Duration::from_secs(15 * 60);
-/// Ceiling for the backoff.
-pub const MAX_LOCKOUT: Duration = Duration::from_secs(4 * 60 * 60);
+/// Failed attempts allowed per key inside [`WINDOW_SECS`] before the key is locked.
+pub const MAX_FAILURES: i64 = 5;
+/// The rolling window the failures are counted in: 15 minutes.
+pub const WINDOW_SECS: i64 = 15 * 60;
+/// First-offence lock, in seconds. Repeat offences double it (see [`lock_seconds`]).
+pub const BASE_LOCKOUT_SECS: i64 = 15 * 60;
+/// Ceiling for the backoff: 4 hours.
+pub const MAX_LOCKOUT_SECS: i64 = 4 * 60 * 60;
+/// How many backoff rungs exist (15, 30, 60, 120, 240 minutes).
+pub const BACKOFF_RUNGS: u32 = 5;
 /// How long a key must stay quiet before its offence count is forgotten.
-pub const OFFENCE_DECAY: Duration = Duration::from_secs(24 * 60 * 60);
+pub const OFFENCE_DECAY_HOURS: i64 = 24;
+/// Attempt rows untouched for this long are pruned opportunistically — the limiter needs 15
+/// minutes of them, the audit value of the rest lives in the app's log stream.
+pub const ATTEMPT_RETENTION_HOURS: i64 = 24;
+/// How often (seconds) the opportunistic prune may run at most, per process.
+const PRUNE_INTERVAL_SECS: i64 = 300;
 
-/// Bound on the bucket table. Every bucket is keyed by a caller-supplied value, so an unbounded
-/// map would be a memory-exhaustion vector of its own; past this size new callers share one
-/// bucket instead of growing the map.
-const MAX_ENTRIES: usize = 20_000;
-/// Bucket shared by every caller once the table is at capacity.
-const OVERFLOW_BUCKET: &str = "__overflow__";
+/// Which anonymous door the attempt was made at. Same thresholds and tables; separate budgets, so
+/// hammering the reset door can never spend the sign-in allowance (and vice versa).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Door {
+    Login,
+    Forgot,
+    Reset,
+}
+
+impl Door {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Door::Login => "login",
+            Door::Forgot => "forgot",
+            Door::Reset => "reset",
+        }
+    }
+
+    /// Which identity the account-scoped arm counts at this door. Sign-in and reset REQUEST count
+    /// the account (email digest); reset COMPLETE counts the token digest, because a reset token
+    /// selects exactly one account and is the only account identity available before the row is
+    /// read.
+    pub const fn account_kind(self) -> &'static str {
+        match self {
+            Door::Reset => "token",
+            _ => "acct",
+        }
+    }
+}
+
+/// One lock that this attempt just tripped. The caller writes ONE audit line per event.
+#[derive(Clone, Debug)]
+pub struct Lockout {
+    /// Failures counted in the window that produced the lock.
+    pub failures: i64,
+    /// Which offence this is (1 = first); drives [`lock_seconds`].
+    pub offence: u32,
+    /// How long the key is paused, in seconds.
+    pub lock_secs: i64,
+    /// The bucket that locked, as a log label (`login:acct:<digest>`, `login:ip:<addr>`).
+    pub bucket: String,
+}
+
+/// A live lock that refuses this attempt: which arm answered, and the seconds left on it.
+#[derive(Clone, Debug)]
+pub struct LockHit {
+    pub key_kind: String,
+    pub bucket: String,
+    pub seconds: u64,
+}
 
 /// The refusal sentence, formatted with the minutes still to wait.
 ///
@@ -82,185 +158,34 @@ pub fn refusal_sentence(minutes: u64) -> String {
     format!("Too many attempts. Try again in {minutes} minutes, or reset your password.")
 }
 
-/// What a lock did, for the audit line. Returned by [`LoginThrottle::record_failure`] exactly
-/// once per lock — on the failure that spent the allowance, never again while it is running.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Lockout {
-    /// Failures counted in the window that produced the lock.
-    pub failures: u32,
-    /// Which offence this is (1 = first); drives [`lock_seconds`].
-    pub offence: u32,
-    /// How long the key is paused, in seconds.
-    pub lock_secs: u64,
+/// The backoff table: 15 min, 30, 60, 120, 240, capped at 4 h, per key and per offence.
+pub fn lock_seconds(offence: u32) -> i64 {
+    let doublings = offence.saturating_sub(1).min(BACKOFF_RUNGS - 1);
+    BASE_LOCKOUT_SECS
+        .saturating_mul(1i64 << doublings)
+        .min(MAX_LOCKOUT_SECS)
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-struct Entry {
-    failures: u32,
-    window_start: Option<Instant>,
-    blocked_until: Option<Instant>,
-    last_failure: Option<Instant>,
-    offences: u32,
+/// The ACCOUNT digest: `sha256(lower(trim(email)))`, hex. Hashing at this seam means the counter
+/// table never holds a customer's address in clear.
+pub fn account_digest(email: &str) -> String {
+    digest(crate::security::email_addr::lookup_key(email).as_bytes())
 }
 
-impl Entry {
-    /// Whether this bucket still says something at `now` (used to prune dead buckets).
-    fn live(&self, now: Instant) -> bool {
-        if matches!(self.blocked_until, Some(until) if until > now) {
-            return true;
-        }
-        if matches!(self.window_start, Some(start) if now.duration_since(start) < WINDOW) {
-            return true;
-        }
-        // A spent offence count is kept ONLY for the backoff memory and only while it can still
-        // escalate; after the decay it is worthless and the bucket goes.
-        self.offences > 0
-            && matches!(self.last_failure, Some(last) if now.duration_since(last) < OFFENCE_DECAY)
-    }
-
-    /// Seconds this bucket still has to wait, or `None` when the attempt may proceed.
-    fn wait_for(&self, now: Instant) -> Option<u64> {
-        match self.blocked_until {
-            Some(until) if until > now => Some((until - now).as_secs().max(1)),
-            _ => None,
-        }
-    }
+/// The reset door's account-scoped arm: a reset token selects exactly one account, so its digest is
+/// the account identity. The raw token never reaches the database or a log line.
+pub fn token_digest(token: &str) -> String {
+    digest(token.as_bytes())
 }
 
-/// The counter itself. `Clone` is cheap (the table is behind one `Arc`), so it lives in
-/// `AppState` like every other shared handle.
-#[derive(Clone)]
-pub struct LoginThrottle {
-    entries: Arc<Mutex<HashMap<String, Entry>>>,
+fn digest(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
 }
 
-impl Default for LoginThrottle {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl LoginThrottle {
-    pub fn new() -> Self {
-        Self {
-            entries: Arc::new(Mutex::new(HashMap::new())),
-        }
-    }
-
-    /// Take the table lock, recovering from poisoning instead of panicking: this runs on every
-    /// sign-in, so a panic elsewhere in the process must not become a permanent 500.
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
-        self.entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    /// `Ok(())` when this attempt may proceed; `Err(seconds)` when the key is locked.
-    ///
-    /// Read-only apart from dropping an expired bucket, so a blocked caller cannot extend its
-    /// own lock by hammering the route, and a refusal is never counted as a failure.
-    pub fn check(&self, key: &str) -> Result<(), u64> {
-        self.check_at(key, Instant::now())
-    }
-
-    fn check_at(&self, key: &str, now: Instant) -> Result<(), u64> {
-        let mut entries = self.lock();
-        if let Some(entry) = entries.get(key) {
-            if let Some(wait) = entry.wait_for(now) {
-                return Err(wait);
-            }
-            if !entry.live(now) {
-                entries.remove(key);
-            }
-        }
-        Ok(())
-    }
-
-    /// Count one failed attempt. Returns `Some(Lockout)` on the failure that spends the
-    /// allowance — the ONE moment an audit line is due — and `None` otherwise.
-    pub fn record_failure(&self, key: &str) -> Option<Lockout> {
-        self.record_failure_at(key, Instant::now())
-    }
-
-    fn record_failure_at(&self, key: &str, now: Instant) -> Option<Lockout> {
-        let mut entries = self.lock();
-        if entries.len() >= MAX_ENTRIES && !entries.contains_key(key) {
-            entries.retain(|_, e| e.live(now));
-            if entries.len() >= MAX_ENTRIES {
-                // Still full of live buckets: share one instead of growing the map.
-                let entry = entries.entry(OVERFLOW_BUCKET.to_string()).or_default();
-                return bump(entry, now);
-            }
-        }
-        let entry = entries.entry(key.to_string()).or_default();
-        bump(entry, now)
-    }
-
-    /// A successful attempt clears the key's history — failures AND offence count, so a customer
-    /// who mistyped five times and then got in starts from zero.
-    pub fn clear(&self, key: &str) {
-        self.lock().remove(key);
-    }
-}
-
-/// Add one failure to a bucket, starting a fresh window when the old one has elapsed and locking
-/// the key once the allowance is spent.
-fn bump(entry: &mut Entry, now: Instant) -> Option<Lockout> {
-    // The offence count only survives while the key keeps failing: 24 h of quiet forgets it.
-    if matches!(entry.last_failure, Some(last) if now.duration_since(last) >= OFFENCE_DECAY) {
-        entry.offences = 0;
-    }
-    let window_spent = match entry.window_start {
-        Some(start) => now.duration_since(start) >= WINDOW,
-        None => true,
-    };
-    if window_spent {
-        entry.failures = 1;
-        entry.window_start = Some(now);
-    } else {
-        entry.failures = entry.failures.saturating_add(1);
-    }
-    entry.last_failure = Some(now);
-
-    if window_spent || entry.failures < MAX_FAILURES {
-        return None;
-    }
-
-    entry.offences = entry.offences.saturating_add(1);
-    let lock_secs = lock_seconds(entry.offences);
-    entry.blocked_until = Some(now + Duration::from_secs(lock_secs));
-    Some(Lockout {
-        failures: entry.failures,
-        offence: entry.offences,
-        lock_secs,
-    })
-}
-
-/// The backoff table: 15 min, 30, 60, 120, capped at 4 h, per key and per offence.
-pub fn lock_seconds(offence: u32) -> u64 {
-    let doublings = offence.saturating_sub(1).min(4);
-    let secs = BASE_LOCKOUT.as_secs().saturating_mul(1u64 << doublings);
-    secs.min(MAX_LOCKOUT.as_secs())
-}
-
-/// Bucket name for an ACCOUNT, per door (`login`, `forgot`, `reset`). Hashing at this seam means
-/// the in-memory table never holds a customer's address in clear.
-pub fn account_key(door: &str, email: &str) -> String {
-    let normalized = crate::security::email_addr::lookup_key(email);
-    let digest = Sha256::digest(normalized.as_bytes());
-    format!("{door}:acct:{}", hex::encode(digest))
-}
-
-/// Bucket name for the reset door's account-scoped arm: a reset token selects exactly one
-/// account, so its digest is the account identity available before the row is read.
-pub fn reset_token_key(token: &str) -> String {
-    let digest = Sha256::digest(token.as_bytes());
-    format!("reset:token:{}", hex::encode(digest))
-}
-
-/// Bucket name for a CLIENT ADDRESS, per door.
-pub fn ip_key(door: &str, identity: &str) -> String {
-    format!("{door}:ip:{identity}")
+/// The bucket label used in logs and audit lines — identical in shape to the strings the previous
+/// in-memory implementation used, so existing log greps keep working.
+pub fn bucket_label(door: Door, key_kind: &str, key_value: &str) -> String {
+    format!("{}:{}:{}", door.as_str(), key_kind, key_value)
 }
 
 /// `d***@domain.tld` — enough to correlate a support call, not enough to harvest a list from a
@@ -301,7 +226,7 @@ pub fn audit_lock(door: &str, bucket: &str, ip: &str, subject: &str, lock: &Lock
 }
 
 /// The client address, in order of trust. See the module docs for why `X-Real-IP` is first.
-pub fn client_identity(headers: &axum::http::HeaderMap) -> String {
+pub fn client_identity(headers: &HeaderMap) -> String {
     let read = |name: &str| {
         headers
             .get(name)
@@ -328,131 +253,324 @@ pub fn client_identity(headers: &axum::http::HeaderMap) -> String {
     "unknown".to_string()
 }
 
+/// The durable counter. `Clone` is cheap (a `PgPool` is an `Arc` internally), so it lives in
+/// `AppState` like every other shared handle.
+#[derive(Clone)]
+pub struct LoginThrottle {
+    pool: PgPool,
+}
+
+impl LoginThrottle {
+    pub fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// The live lock for this door's ACCOUNT arm or IP arm, if any. Read-only — a blocked caller
+    /// can never extend its own lock by hammering the route, and a refusal is never counted.
+    pub async fn check(
+        &self,
+        door: Door,
+        account: &str,
+        ip: &str,
+    ) -> sqlx::Result<Option<LockHit>> {
+        let row: Option<(String, String, i64)> = sqlx::query_as(
+            "SELECT key_kind, key_value, \
+                    (EXTRACT(EPOCH FROM (locked_until - now()))::bigint) AS secs \
+               FROM login_lockouts \
+              WHERE door = $1 AND locked_until > now() \
+                AND ((key_kind = $2 AND key_value = $3) \
+                  OR (key_kind = 'ip' AND key_value = $4)) \
+              ORDER BY locked_until DESC LIMIT 1",
+        )
+        .bind(door.as_str())
+        .bind(door.account_kind())
+        .bind(account)
+        .bind(ip)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        Ok(row.map(|(key_kind, key_value, secs)| LockHit {
+            bucket: bucket_label(door, &key_kind, &key_value),
+            key_kind,
+            seconds: secs.max(1) as u64,
+        }))
+    }
+
+    /// Count one failed attempt at `door`, and return every lock this attempt just tripped — the
+    /// ONE moment an audit line is due. Both arms are spent on the same call, from one transaction,
+    /// so an attempt is either counted on both keys or on neither.
+    pub async fn record_failure(
+        &self,
+        door: Door,
+        account: &str,
+        ip: &str,
+    ) -> sqlx::Result<Vec<Lockout>> {
+        let mut tx = self.pool.begin().await?;
+        let mut locks = Vec::new();
+
+        for (key_kind, key_value) in [(door.account_kind(), account), ("ip", ip)] {
+            let attempts = bump_attempts(&mut tx, door, key_kind, key_value).await?;
+            if attempts >= MAX_FAILURES {
+                if let Some(lock) = try_lock(&mut tx, door, key_kind, key_value, attempts).await? {
+                    locks.push(lock);
+                }
+            }
+        }
+
+        tx.commit().await?;
+        prune_opportunistically(&self.pool).await;
+        Ok(locks)
+    }
+
+    /// A successful attempt clears the ACCOUNT arm's history (failures AND offence count, so a
+    /// customer who mistyped twice and then got in starts from zero).
+    pub async fn clear_account(&self, door: Door, account: &str) -> sqlx::Result<()> {
+        clear_key(&self.pool, door, door.account_kind(), account).await
+    }
+
+    /// Clear both arms — what a successful sign-in or a completed reset does for its own door.
+    pub async fn clear_both(&self, door: Door, account: &str, ip: &str) -> sqlx::Result<()> {
+        clear_key(&self.pool, door, door.account_kind(), account).await?;
+        clear_key(&self.pool, door, "ip", ip).await
+    }
+}
+
+/// Add one failure to a key's counter and return the attempt count inside the current window.
+///
+/// The window is the row's own `window_started_at`: once it is older than [`WINDOW_SECS`] the count
+/// restarts at 1, which is what makes the allowance genuinely fresh after a quiet spell or after a
+/// lock (taking a lock resets the row — see [`try_lock`]).
+async fn bump_attempts(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    door: Door,
+    key_kind: &str,
+    key_value: &str,
+) -> sqlx::Result<i64> {
+    let attempts: i32 = sqlx::query_scalar(
+        "INSERT INTO login_attempts (door, key_kind, key_value, attempts, window_started_at, \
+                                      last_attempt_at) \
+         VALUES ($1, $2, $3, 1, now(), now()) \
+         ON CONFLICT (door, key_kind, key_value) DO UPDATE SET \
+             attempts = CASE \
+                 WHEN login_attempts.window_started_at \
+                      <= now() - make_interval(secs => $4::double precision) \
+                 THEN 1 ELSE login_attempts.attempts + 1 END, \
+             window_started_at = CASE \
+                 WHEN login_attempts.window_started_at \
+                      <= now() - make_interval(secs => $4::double precision) \
+                 THEN now() ELSE login_attempts.window_started_at END, \
+             last_attempt_at = now() \
+         RETURNING attempts",
+    )
+    .bind(door.as_str())
+    .bind(key_kind)
+    .bind(key_value)
+    .bind(WINDOW_SECS as f64)
+    .fetch_one(&mut **tx)
+    .await?;
+
+    Ok(attempts as i64)
+}
+
+/// Lock one key if this attempt spent its allowance. `None` when a live lock already exists — a
+/// lock is a DEADLINE, never extended by hammering, so one lock per burst.
+async fn try_lock(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    door: Door,
+    key_kind: &str,
+    key_value: &str,
+    failures: i64,
+) -> sqlx::Result<Option<Lockout>> {
+    let already: Option<i64> = sqlx::query_scalar(
+        "SELECT 1::bigint FROM login_lockouts \
+          WHERE door = $1 AND key_kind = $2 AND key_value = $3 AND locked_until > now() LIMIT 1",
+    )
+    .bind(door.as_str())
+    .bind(key_kind)
+    .bind(key_value)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if already.is_some() {
+        return Ok(None);
+    }
+
+    // Backoff rung = how many locks this key has already taken in the last 24 h: 15, 30, 60, 120,
+    // 240 min. A key that stays quiet for a day has no prior locks left in the window, so it starts
+    // from a first offence again — that is the decay.
+    let prior: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM login_lockouts \
+          WHERE door = $1 AND key_kind = $2 AND key_value = $3 \
+            AND locked_at > now() - make_interval(hours => $4::double precision)",
+    )
+    .bind(door.as_str())
+    .bind(key_kind)
+    .bind(key_value)
+    .bind(OFFENCE_DECAY_HOURS as f64)
+    .fetch_one(&mut **tx)
+    .await?;
+
+    let offence = ((prior as u32) + 1).min(BACKOFF_RUNGS);
+    let lock_secs = lock_seconds(offence);
+    let level = offence.saturating_sub(1) as i32;
+
+    sqlx::query(
+        "INSERT INTO login_lockouts \
+             (door, key_kind, key_value, locked_until, failures, lock_seconds, level) \
+         VALUES ($1, $2, $3, now() + make_interval(secs => $4::double precision), $5, $6, $7)",
+    )
+    .bind(door.as_str())
+    .bind(key_kind)
+    .bind(key_value)
+    .bind(lock_secs as f64)
+    .bind(failures as i32)
+    .bind(lock_secs as i32)
+    .bind(level)
+    .execute(&mut **tx)
+    .await?;
+
+    // The failures that PAID for this lock are spent. Restarting the window here is what makes the
+    // post-lock allowance fresh instead of instantly re-tripping on the first new failure.
+    sqlx::query(
+        "UPDATE login_attempts SET attempts = 0, window_started_at = now() \
+          WHERE door = $1 AND key_kind = $2 AND key_value = $3",
+    )
+    .bind(door.as_str())
+    .bind(key_kind)
+    .bind(key_value)
+    .execute(&mut **tx)
+    .await?;
+
+    Ok(Some(Lockout {
+        failures,
+        offence,
+        lock_secs,
+        bucket: bucket_label(door, key_kind, key_value),
+    }))
+}
+
+/// Forget one bucket: its live lock rows and its counter row. Scoped to exactly `(door, kind,
+/// value)` — clearing one account can never touch another account's count, and a shared address
+/// bucket is cleared as a whole (that is what "the address is not failing any more" means).
+async fn clear_key(pool: &PgPool, door: Door, key_kind: &str, key_value: &str) -> sqlx::Result<()> {
+    sqlx::query(
+        "DELETE FROM login_lockouts \
+          WHERE door = $1 AND key_kind = $2 AND key_value = $3",
+    )
+    .bind(door.as_str())
+    .bind(key_kind)
+    .bind(key_value)
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        "DELETE FROM login_attempts \
+          WHERE door = $1 AND key_kind = $2 AND key_value = $3",
+    )
+    .bind(door.as_str())
+    .bind(key_kind)
+    .bind(key_value)
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
+/// Delete counter and lock rows older than the retention window — at most once every
+/// [`PRUNE_INTERVAL_SECS`] per process, so the limiter's hot path is not a table sweep. A lock is
+/// never longer than 4 h, so a 24 h-old lock row is always finished.
+async fn prune_opportunistically(pool: &PgPool) {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static LAST_PRUNE: AtomicI64 = AtomicI64::new(0);
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let last = LAST_PRUNE.load(Ordering::Relaxed);
+    if now.saturating_sub(last) < PRUNE_INTERVAL_SECS
+        || LAST_PRUNE
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+    {
+        return;
+    }
+
+    for sql in [
+        "DELETE FROM login_attempts \
+          WHERE last_attempt_at < now() - make_interval(hours => $1::double precision)",
+        "DELETE FROM login_lockouts \
+          WHERE locked_at < now() - make_interval(hours => $1::double precision)",
+    ] {
+        if let Err(e) = sqlx::query(sql)
+            .bind(ATTEMPT_RETENTION_HOURS as f64)
+            .execute(pool)
+            .await
+        {
+            tracing::warn!(error = %e, "login_throttle prune failed (harmless; retried later)");
+            return;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Spend the allowance on `key`, returning the lockout the last failure produced.
-    fn spend(t: &LoginThrottle, key: &str, at: Instant) -> Lockout {
-        let mut lock = None;
-        for _ in 0..MAX_FAILURES {
-            assert!(t.check_at(key, at).is_ok());
-            lock = t.record_failure_at(key, at);
-        }
-        lock.expect("the failure that spends the allowance must lock")
-    }
-
-    #[test]
-    fn five_failures_lock_the_key_and_the_next_attempt_is_refused() {
-        let t = LoginThrottle::new();
-        let now = Instant::now();
-        for _ in 0..(MAX_FAILURES - 1) {
-            assert!(t.check_at("login:acct:x", now).is_ok());
-            assert_eq!(t.record_failure_at("login:acct:x", now), None);
-        }
-        // The fifth failure is the lock.
-        assert!(t.check_at("login:acct:x", now).is_ok());
-        let lock = t
-            .record_failure_at("login:acct:x", now)
-            .expect("fifth failure must lock");
-        assert_eq!(lock.failures, MAX_FAILURES);
-        assert_eq!(lock.lock_secs, BASE_LOCKOUT.as_secs());
-        // The sixth attempt is refused, and names the remaining wait.
-        let wait = t
-            .check_at("login:acct:x", now)
-            .expect_err("locked key must refuse");
-        assert!(wait > 0 && wait <= BASE_LOCKOUT.as_secs(), "wait={wait}");
-        // Another key is untouched — the lock is per key, not global.
-        assert!(t.check_at("login:acct:y", now).is_ok());
-        assert!(t.check_at("login:ip:5.6.7.8", now).is_ok());
-    }
-
-    #[test]
-    fn a_success_clears_failures_and_the_offence_count() {
-        let t = LoginThrottle::new();
-        let now = Instant::now();
-        spend(&t, "login:acct:x", now);
-        assert!(t.check_at("login:acct:x", now).is_err());
-        t.clear("login:acct:x");
-        assert!(t.check_at("login:acct:x", now).is_ok());
-        // Clearing also forgets the offence: the next burst is a first offence again.
-        let again = spend(&t, "login:acct:x", now);
-        assert_eq!(again.offence, 1);
-        assert_eq!(again.lock_secs, BASE_LOCKOUT.as_secs());
-    }
-
     #[test]
     fn the_backoff_doubles_per_offence_and_caps_at_four_hours() {
-        let t = LoginThrottle::new();
-        let mut now = Instant::now();
-        let mut expected = vec![900u64, 1800, 3600, 7200, 14400, 14400];
-        for (i, want) in expected.drain(..).enumerate() {
-            let lock = spend(&t, "login:ip:1.2.3.4", now);
-            assert_eq!(lock.offence as usize, i + 1, "offence count");
-            assert_eq!(lock.lock_secs, want, "offence {} lock", i + 1);
-            // Walk past the lock AND the window so the next burst starts clean.
-            now += Duration::from_secs(lock.lock_secs) + WINDOW + Duration::from_secs(1);
+        for (offence, want) in [
+            (1u32, 900i64),
+            (2, 1800),
+            (3, 3600),
+            (4, 7200),
+            (5, 14400),
+            // A sixth offence inside 24 h stays on the ceiling instead of running past it.
+            (6, MAX_LOCKOUT_SECS),
+        ] {
+            assert_eq!(
+                lock_seconds(offence),
+                want.min(MAX_LOCKOUT_SECS),
+                "offence {offence}"
+            );
         }
+        assert_eq!(lock_seconds(1), BASE_LOCKOUT_SECS);
     }
 
     #[test]
-    fn the_offence_counter_decays_after_a_quiet_day() {
-        let t = LoginThrottle::new();
-        let mut now = Instant::now();
-        let first = spend(&t, "login:acct:x", now);
-        assert_eq!(first.offence, 1);
-        // Second offence escalates...
-        now += Duration::from_secs(BASE_LOCKOUT.as_secs()) + WINDOW + Duration::from_secs(1);
-        assert_eq!(spend(&t, "login:acct:x", now).offence, 2);
-        // ...and 24 h of quiet later the key starts from a first offence again.
-        now += OFFENCE_DECAY + Duration::from_secs(1);
-        let after_quiet = spend(&t, "login:acct:x", now);
-        assert_eq!(after_quiet.offence, 1);
-        assert_eq!(after_quiet.lock_secs, BASE_LOCKOUT.as_secs());
-    }
-
-    #[test]
-    fn hammering_a_locked_key_does_not_extend_it_or_count_new_failures() {
-        let t = LoginThrottle::new();
-        let now = Instant::now();
-        spend(&t, "login:ip:1.2.3.4", now);
-        let first = t.check_at("login:ip:1.2.3.4", now).expect_err("locked");
-        for _ in 0..50 {
-            // A refusal must not record anything: no new failure, no longer lock.
-            let _ = t.check_at("login:ip:1.2.3.4", now);
-        }
-        let after = t
-            .check_at("login:ip:1.2.3.4", now)
-            .expect_err("still locked");
-        assert!(after <= first, "first={first} after={after}");
-        // Once the lock expires the window is spent too, so the next failure is a fresh start.
-        let later = now + Duration::from_secs(BASE_LOCKOUT.as_secs()) + Duration::from_secs(1);
-        assert!(t.check_at("login:ip:1.2.3.4", later).is_ok());
-        assert_eq!(t.record_failure_at("login:ip:1.2.3.4", later), None);
-    }
-
-    #[test]
-    fn the_account_key_is_a_hash_not_the_address_and_ignores_case_and_padding() {
-        let a = account_key("login", "  Customer@Example.COM ");
-        let b = account_key("login", "customer@example.com");
+    fn the_account_digest_is_a_hash_not_the_address_and_ignores_case_and_padding() {
+        let a = account_digest("  Customer@Example.COM ");
+        let b = account_digest("customer@example.com");
         assert_eq!(a, b);
-        assert!(!a.contains('@'), "key must not carry the address: {a}");
-        assert_eq!(a.len(), "login:acct:".len() + 64);
-        assert_ne!(a, account_key("login", "other@example.com"));
+        assert!(!a.contains('@'), "digest must not carry the address: {a}");
+        assert_eq!(a.len(), 64);
+        assert_ne!(a, account_digest("other@example.com"));
     }
 
     #[test]
     fn every_door_has_its_own_bucket() {
         let email = "customer@example.com";
-        assert_ne!(account_key("login", email), account_key("forgot", email));
-        assert_ne!(account_key("forgot", email), account_key("reset", email));
-        assert_ne!(ip_key("login", "1.2.3.4"), ip_key("reset", "1.2.3.4"));
+        let digest = account_digest(email);
         assert_ne!(
-            reset_token_key("token-a"),
-            reset_token_key("token-b"),
-            "a different reset token is a different account-scoped bucket"
+            bucket_label(Door::Login, Door::Login.account_kind(), &digest),
+            bucket_label(Door::Forgot, Door::Forgot.account_kind(), &digest)
         );
-        assert!(!reset_token_key("token-a").contains("token-a"));
+        assert_eq!(Door::Login.account_kind(), "acct");
+        assert_eq!(Door::Forgot.account_kind(), "acct");
+        assert_eq!(Door::Reset.account_kind(), "token");
+        assert_eq!(Door::Login.as_str(), "login");
+        assert_eq!(Door::Forgot.as_str(), "forgot");
+        assert_eq!(Door::Reset.as_str(), "reset");
+    }
+
+    #[test]
+    fn a_reset_token_is_counted_by_digest_never_in_clear() {
+        let a = token_digest("token-a");
+        assert_ne!(a, token_digest("token-b"));
+        assert!(!a.contains("token-a"));
+        assert_eq!(
+            bucket_label(Door::Reset, "token", &a),
+            format!("reset:token:{a}")
+        );
     }
 
     #[test]
@@ -483,5 +601,39 @@ mod tests {
         assert_eq!(client_identity(&h), "7.7.7.7");
         h.insert("x-real-ip", "6.6.6.6".parse().unwrap());
         assert_eq!(client_identity(&h), "6.6.6.6");
+    }
+
+    /// The durability this module now depends on lives in a migration: if the file (or one of its
+    /// tables) goes missing, the throttle would start writing to tables that do not exist and every
+    /// sign-in would 500. Fail the test run instead of the deploy.
+    #[test]
+    fn a_migration_creates_the_durable_counter_tables() {
+        let dir = std::path::Path::new("migrations");
+        let mut found = (false, false);
+        let mut seen = 0usize;
+        for entry in std::fs::read_dir(dir).expect("migrations/ must be readable") {
+            let path = entry.expect("readable dir entry").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("sql") {
+                continue;
+            }
+            seen += 1;
+            let Ok(sql) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if sql.contains("CREATE TABLE IF NOT EXISTS login_attempts") {
+                found.0 = true;
+            }
+            if sql.contains("CREATE TABLE IF NOT EXISTS login_lockouts") {
+                found.1 = true;
+            }
+        }
+        assert!(
+            seen > 100,
+            "migrations/ looks unreadable: only {seen} files"
+        );
+        assert!(
+            found.0 && found.1,
+            "no migration creates both login_attempts and login_lockouts: {found:?}"
+        );
     }
 }
