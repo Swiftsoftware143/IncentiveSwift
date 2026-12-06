@@ -471,7 +471,7 @@ const PaymentProviders = () => {
   return html`<div>
     <div class="flex items-center justify-between mb-4">
       <div><h2 class="text-xl font-bold">Payment Providers</h2>
-        <p class="text-sm text-gray-500">The Stripe or PayPal account you collect with. The secret key and the webhook signing secret are never shown back in full, and the Encrypted column states whether the saved copy is encrypted at rest; the webhook signing secret authenticates your account's own inbound payment events. Point <strong>one</strong> Stripe webhook endpoint at <code>/api/v1/webhooks/stripe</code> &mdash; that single address delivers every Stripe event for you, a plan purchase and a loyalty-plan purchase alike, and it is the only one this app can verify.</p></div>
+        <p class="text-sm text-gray-500">The Stripe or PayPal account you collect with. The secret key and the webhook signing secret are never shown back in full, and the Encrypted column states whether the saved copy is encrypted at rest; the webhook signing secret authenticates your account's own inbound payment events. Point <strong>one</strong> Stripe webhook endpoint at <code>/api/v1/webhooks/stripe</code> — that single address delivers every Stripe event for you, a plan purchase and a loyalty-plan purchase alike, and it is the only one this app can verify.</p></div>
       <button class="btn btn-sm btn-blue" disabled=${st.busy} onClick=${() => openForm(null)}>+ Add provider</button>
     </div>
     ${st.msg ? html`<div class="text-sm mb-3 text-gray-700">${st.msg}</div>` : null}
@@ -490,7 +490,7 @@ const PaymentProviders = () => {
       })()}
     <div class="card mb-3" data-pay-instructions="1">
       <h3 class="font-bold mb-1">How a customer pays you</h3>
-      <p class="text-sm text-gray-500 mb-2">With no card provider connected, a plan request is the buying path: the customer presses &ldquo;Request the plan&rdquo; and a request is filed here for you. Write how you take payment &mdash; bank details, an invoice, any rail of your own &mdash; and the same words reach the customer on their Plan &amp; billing screen and in the receipt email they get the moment they ask. Leave it empty and nothing is shown; nothing here ever charges anyone.</p>
+      <p class="text-sm text-gray-500 mb-2">With no card provider connected, a plan request is the buying path: the customer presses &ldquo;Request the plan&rdquo; and a request is filed here for you. Write how you take payment — bank details, an invoice, any rail of your own — and the same words reach the customer on their Plan &amp; billing screen and in the receipt email they get the moment they ask. Leave it empty and nothing is shown; nothing here ever charges anyone.</p>
       ${st._payErr ? html`<div class="text-sm mb-2 text-red-700" data-pay-readerr="1">The saved words could not be read (${st._payErr}), so this box may not show what is published. Reload before saving.</div>` : null}
       <textarea id="pp-pay-instructions" data-pay-field="1" class="border rounded px-3 py-2 w-full text-sm" rows="4" placeholder="e.g. Pay by bank transfer to Acme Ltd, sort code 00-00-00, account 12345678, and put your account name as the reference. A person on our team switches your plan on as soon as it lands." value=${st.pay || ''} onInput=${(e) => { st.pay = e.target.value; }}></textarea>
       <div class="flex items-center gap-3 mt-2">
@@ -732,7 +732,7 @@ const IntegrationCenter = () => {
     </div>
     <button class="btn mb-4" onClick=${() => show()}>+ Add Integration</button>
     <div class="space-y-3">
-      ${filtered.length === 0 ? html`<div class="card text-center text-gray-500 py-8">No integrations yet. Press <strong>+ Add Integration</strong> to create a webhook target &mdash; IncentiveSwift then posts this account's campaign events to it.</div>` : filtered.map(item => html`<div class="card p-3 flex items-center justify-between">
+      ${filtered.length === 0 ? html`<div class="card text-center text-gray-500 py-8">No integrations yet. Press <strong>+ Add Integration</strong> to create a webhook target — IncentiveSwift then posts this account's campaign events to it.</div>` : filtered.map(item => html`<div class="card p-3 flex items-center justify-between">
         <div>
           <div class="font-medium">${item.name||'Unnamed'}</div>
           <div class="text-xs text-gray-500">${item.provider||'Unknown'} ${item.api_key ? '\u2022 API Key: ' + item.api_key.substring(0,8) + '...' : ''}</div>

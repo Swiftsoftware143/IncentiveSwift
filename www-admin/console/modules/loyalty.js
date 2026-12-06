@@ -1078,9 +1078,9 @@ const ledgerTab = html`<div>
         <button class="btn btn-sm btn-outline" data-credit-pin onClick=${loadPurchasePin}>${(st.pin && st.pin.loaded) ? (st.pin.pin ? 'PIN: ' + st.pin.pin : (st.pin.err || 'No PIN set')) : 'Show my counter PIN'}</button>
       </div>
       <div class="flex gap-2 items-end flex-wrap mb-2" data-pin-change>
-        <label class="text-sm">Change counter PIN (4&ndash;8 letters or digits)<br/>
+        <label class="text-sm">Change counter PIN (4–8 letters or digits)<br/>
           <input class="input" style="width:150px" maxLength=8 autocomplete="off" value=${(st.pinEdit && st.pinEdit.value) || ''} onInput=${e => { st.pinEdit = { ...(st.pinEdit || {}), value: e.target.value }; }} /></label>
-        <button class="btn btn-sm btn-outline" data-pin-save disabled=${(st.pinEdit && st.pinEdit.busy) || false} onClick=${savePin}>${(st.pinEdit && st.pinEdit.busy) ? 'Saving&hellip;' : 'Save new PIN'}</button>
+        <button class="btn btn-sm btn-outline" data-pin-save disabled=${(st.pinEdit && st.pinEdit.busy) || false} onClick=${savePin}>${(st.pinEdit && st.pinEdit.busy) ? 'Saving…' : 'Save new PIN'}</button>
         ${(st.pinEdit && st.pinEdit.msg) ? html`<p class="text-sm" data-pin-ok style="color:#047857;margin:0">${st.pinEdit.msg}</p>` : ''}
         ${(st.pinEdit && st.pinEdit.err) ? html`<p class="text-sm" data-pin-err style="color:#b91c1c;margin:0">${st.pinEdit.err}</p>` : ''}
       </div>
