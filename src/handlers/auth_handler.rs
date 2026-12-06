@@ -531,21 +531,29 @@ pub async fn login(
     headers: HeaderMap,
     Json(body): Json<LoginInput>,
 ) -> Result<Json<Value>, AppError> {
-    // Failed-sign-in throttle (cron 2026-10-25): before this, twenty-two consecutive wrong
-    // passwords were answered 401 with no limit of any kind. The counter is keyed on the
-    // CLIENT ADDRESS the fronting proxy reports, never on the account: a per-account lockout
-    // would hand an attacker a denial of service against any known customer. See
-    // `crate::login_throttle` (which also explains why nginx's 20 r/s is not enough).
-    let throttle_key = crate::login_throttle::client_identity(&headers);
-    if let Err(wait) = state.login_throttle.check(&throttle_key) {
-        tracing::warn!(
-            "sign-in paused for {}: failed-attempt allowance spent ({}s left)",
-            throttle_key,
-            wait
-        );
-        return Err(AppError::TooManyAttempts {
-            retry_after_secs: wait,
-        });
+    // Failed-sign-in lockout (fleet standard, kanban t_d23c3605). A failure is counted against
+    // TWO keys — the ACCOUNT (sha256 of the normalized address) and the CLIENT ADDRESS — and both
+    // are checked BEFORE the password is judged, so (a) a correct password cannot punch through a
+    // lock, (b) rotating addresses does not dodge the account arm, (c) rotating emails does not
+    // dodge the address arm. The old code counted the address only, at a threshold of 30.
+    let ip = crate::login_throttle::client_identity(&headers);
+    let ip_key = crate::login_throttle::ip_key("login", &ip);
+    let account_key = crate::login_throttle::account_key("login", &body.email);
+    for key in [&ip_key, &account_key] {
+        if let Err(wait) = state.login_throttle.check(key) {
+            tracing::warn!(
+                target: "auth_audit",
+                event = "auth_refused",
+                door = "login",
+                bucket = key.as_str(),
+                ip = ip.as_str(),
+                seconds_left = wait,
+                "sign-in refused (locked): bucket={key} ip={ip} seconds_left={wait}"
+            );
+            return Err(AppError::TooManyAttempts {
+                retry_after_secs: wait,
+            });
+        }
     }
     // Look up account by email
     let row = sqlx::query(
@@ -558,9 +566,15 @@ pub async fn login(
     .await?;
 
     // One closure for every failed-credential answer, so the counter can never be forgotten
-    // on one arm and not another.
+    // on one arm and not another. BOTH keys are spent and, on the failure that locks a bucket,
+    // exactly one audit line is emitted for that bucket.
+    let subject = crate::login_throttle::masked_email(&body.email);
     let failed = |why: &str| {
-        state.login_throttle.record_failure(&throttle_key);
+        for key in [&ip_key, &account_key] {
+            if let Some(lock) = state.login_throttle.record_failure(key) {
+                crate::login_throttle::audit_lock("login", key, &ip, &subject, &lock);
+            }
+        }
         AppError::Unauthorized(why.to_string())
     };
 
@@ -594,9 +608,10 @@ pub async fn login(
         _ => return Err(failed("Invalid email or password")),
     };
 
-    // A correct password clears this address's failures, so a customer who mistyped twice
-    // inside the window is not left counting down.
-    state.login_throttle.clear(&throttle_key);
+    // A correct password clears this address's AND this account's failures, so a customer who
+    // mistyped twice inside the window is not left counting down.
+    state.login_throttle.clear(&ip_key);
+    state.login_throttle.clear(&account_key);
 
     let account_id: Uuid = row.get("id");
     let email: String = row.get("email");
@@ -1922,8 +1937,42 @@ pub async fn erase_data(
 /// POST /api/v1/auth/forgot-password
 pub async fn forgot_password(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<ForgotPasswordInput>,
 ) -> Result<Json<Value>, AppError> {
+    // The reset door is NOT a bypass (fleet standard, kanban t_d23c3605). It carries the same
+    // per-account + per-address lockout as sign-in, in ITS OWN buckets — so hammering it can
+    // never clear a sign-in lock, and it cannot be used to probe addresses at wire speed.
+    // EVERY well-formed call spends the allowance, whether or not the account exists: an
+    // existing address and an absent one are indistinguishable here, which is the point.
+    let ip = crate::login_throttle::client_identity(&headers);
+    let ip_key = crate::login_throttle::ip_key("forgot", &ip);
+    let account_key = crate::login_throttle::account_key("forgot", &body.email);
+    for key in [&ip_key, &account_key] {
+        if let Err(wait) = state.login_throttle.check(key) {
+            tracing::warn!(
+                target: "auth_audit",
+                event = "auth_refused",
+                door = "forgot",
+                bucket = key.as_str(),
+                ip = ip.as_str(),
+                seconds_left = wait,
+                "password-reset request refused (locked): bucket={key} ip={ip} seconds_left={wait}"
+            );
+            return Err(AppError::TooManyAttempts {
+                retry_after_secs: wait,
+            });
+        }
+    }
+    let subject = crate::login_throttle::masked_email(&body.email);
+    let spend = || {
+        for key in [&ip_key, &account_key] {
+            if let Some(lock) = state.login_throttle.record_failure(key) {
+                crate::login_throttle::audit_lock("forgot", key, &ip, &subject, &lock);
+            }
+        }
+    };
+
     // The SAME boundary rule as `register`, from the same function: an address that could never
     // receive the reset mail is refused with the same 4xx/field shape instead of silently reporting
     // "if the email exists\u2026" for an address that cannot exist as a mailbox. The reply stays
@@ -1942,6 +1991,7 @@ pub async fn forgot_password(
 
     // Always return success to prevent email enumeration
     if account.is_none() {
+        spend();
         return Ok(Json(json!({
             "status": "ok",
             "message": "If the email exists, a reset link has been sent",
@@ -1988,6 +2038,10 @@ pub async fn forgot_password(
         tracing::warn!("Failed to send password reset email: {}", e);
     }
 
+    // The request was answered (the mail is queued); it still spends the allowance, so this
+    // address cannot be reset-hammered.
+    spend();
+
     Ok(Json(json!({
         "status": "ok",
         "message": "If the email exists, a reset link has been sent",
@@ -1997,34 +2051,82 @@ pub async fn forgot_password(
 /// POST /api/v1/auth/reset-password
 pub async fn reset_password(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<ResetPasswordInput>,
 ) -> Result<Json<Value>, AppError> {
+    // The reset door carries the same lockout as sign-in (fleet standard, kanban t_d23c3605), in
+    // its OWN buckets: the account-scoped arm is keyed on the TOKEN DIGEST (a reset token selects
+    // exactly one account, and it is the only account identity available before the row is read),
+    // the twin arm on the client address. A token can therefore be guessed five times per 15 min,
+    // and a caller spraying many tokens is bounded per address.
+    let ip = crate::login_throttle::client_identity(&headers);
+    let ip_key = crate::login_throttle::ip_key("reset", &ip);
+    let token_key = crate::login_throttle::reset_token_key(&body.token);
+    for key in [&ip_key, &token_key] {
+        if let Err(wait) = state.login_throttle.check(key) {
+            tracing::warn!(
+                target: "auth_audit",
+                event = "auth_refused",
+                door = "reset",
+                bucket = key.as_str(),
+                ip = ip.as_str(),
+                seconds_left = wait,
+                "password reset refused (locked): bucket={key} ip={ip} seconds_left={wait}"
+            );
+            return Err(AppError::TooManyAttempts {
+                retry_after_secs: wait,
+            });
+        }
+    }
+    // The audit subject is the token DIGEST, never the token: a raw reset token is a bearer
+    // credential and a log line is not a place to keep one.
+    let subject = format!("token-sha256:{}", &token_key["reset:token:".len()..][..16]);
+    let spend = || {
+        for key in [&ip_key, &token_key] {
+            if let Some(lock) = state.login_throttle.record_failure(key) {
+                crate::login_throttle::audit_lock("reset", key, &ip, &subject, &lock);
+            }
+        }
+    };
+
     // The column holds the DIGEST (2026-11-19). Hash the presented value ONCE and use the same
     // digest for the lookup and the consume, so the mailed raw token still matches, a stolen DB
     // row never does, and the two statements cannot disagree.
     let token_digest = crate::security::reset_token::hash(&body.token);
 
     // Look up the reset token
-    let row = sqlx::query(
+    let row = match sqlx::query(
         r#"SELECT account_id, expires_at, used
            FROM password_resets WHERE token = $1"#,
     )
     .bind(&token_digest)
     .fetch_optional(&state.db)
     .await?
-    .ok_or_else(|| AppError::BadRequest("Invalid or expired reset token".to_string()))?;
+    {
+        Some(row) => row,
+        None => {
+            // A guessed/stale token is a failure against both buckets, exactly like a wrong
+            // password is against the sign-in buckets.
+            spend();
+            return Err(AppError::BadRequest(
+                "Invalid or expired reset token".to_string(),
+            ));
+        }
+    };
 
     let account_id: Uuid = row.get("account_id");
     let expires_at: chrono::DateTime<chrono::Utc> = row.get("expires_at");
     let used: bool = row.get("used");
 
     if used {
+        spend();
         return Err(AppError::BadRequest(
             "Reset token has already been used".to_string(),
         ));
     }
 
     if chrono::Utc::now() > expires_at {
+        spend();
         return Err(AppError::BadRequest("Reset token has expired".to_string()));
     }
 
@@ -2049,6 +2151,33 @@ pub async fn reset_password(
         .bind(&token_digest)
         .execute(&state.db)
         .await?;
+
+    // A COMPLETED reset with a valid emailed token proves control of the mailbox, so it clears the
+    // sign-in lock on that account (fleet standard, rule 6) — the customer's way back in when the
+    // lock was caused by someone else. Best effort: bookkeeping must never fail the reset itself.
+    match sqlx::query_scalar::<_, String>("SELECT email FROM accounts WHERE id = $1")
+        .bind(account_id)
+        .fetch_optional(&state.db)
+        .await
+    {
+        Ok(Some(email)) => {
+            state
+                .login_throttle
+                .clear(&crate::login_throttle::account_key("login", &email));
+            tracing::info!(
+                target: "auth_audit",
+                event = "auth_lockout_cleared",
+                door = "reset",
+                subject = crate::login_throttle::masked_email(&email).as_str(),
+                "sign-in lockout cleared by a completed password reset"
+            );
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!("could not read the account's address after a reset: {e}"),
+    }
+    // The reset door's own buckets are cleared by a successful reset.
+    state.login_throttle.clear(&ip_key);
+    state.login_throttle.clear(&token_key);
 
     Ok(Json(json!({ "status": "password_reset" })))
 }

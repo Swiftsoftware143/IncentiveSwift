@@ -191,16 +191,14 @@ impl IntoResponse for AppError {
                 "Rate limit exceeded".to_string(),
             ),
             AppError::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, msg.clone()),
+            // ONE refusal sentence for the whole fleet (kanban t_3c249820): minutes remaining,
+            // ceil, minimum 1 — identical whether or not the address has an account, and the
+            // same words `Retry-After` quantifies.
             AppError::TooManyAttempts { retry_after_secs } => {
                 let minutes = retry_after_secs.div_ceil(60).max(1);
                 (
                     StatusCode::TOO_MANY_REQUESTS,
-                    format!(
-                        "Too many failed sign-in attempts from this address. Try again in about \
-                         {minutes} minute{}. If you have forgotten your password, use \
-                         \"Forgot your password?\".",
-                        if minutes == 1 { "" } else { "s" }
-                    ),
+                    crate::login_throttle::refusal_sentence(minutes),
                 )
             }
             AppError::Internal(msg) => {
