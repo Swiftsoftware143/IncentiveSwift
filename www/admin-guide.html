@@ -1034,7 +1034,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="plan-requests">
-  <h2 class="sec-title"><span class="sec-num">18</span> Workspaces and the private inbox</h2>
+  <h2 class="sec-title"><span class="sec-num">17</span> Workspaces and the private inbox</h2>
 
 <p>Every account is born with exactly one workspace, named after the account itself (the company or person the account belongs to), and marked default. That is the name the customer sees on their Workspaces screen and in the top-bar menu from the first sign-in, so two workspaces are never labelled the same generic thing; a blank account name falls back to <strong>My Workspace</strong>, and a signup that supplies its own "Workspace name" keeps that choice. The rule lives in the database (an insert trigger on the account row), not in a handler, so a signup through any door - the public form, the cross-app tag provision or a portfolio sync - gets the same unit. Workspaces created before the naming rule existed were backfilled from their account name (a name a customer had chosen was never touched), and a check finds no account with a default-workspace count other than one.</p>
 
@@ -1048,7 +1048,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 
 <p><strong>What is deliberately absent.</strong> Mail-to-ticket creation and AI thread summaries are not part of this app's inbox: there is no matching queue and no summariser on this install. The client hides both controls instead of drawing dead buttons.</p>
 
-<h2 class="sec-title"><span class="sec-num">17</span> Plan requests (the operator queue)</h2>
+<h2 class="sec-title"><span class="sec-num">18</span> Plan requests (the operator queue)</h2>
   <div class="card">
     <p>No card is taken on this install until a payment provider is connected, so the customer's own
     buying path is a <strong>request</strong>. Their <strong>Plan &amp; billing</strong> screen files the
@@ -1105,7 +1105,9 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <a href="#wins">Wins</a> · <a href="#entries">Entries</a> · <a href="#offers">Offers</a> ·
     <a href="#api-keys">API Keys</a> · <a href="#site-config">Site Config</a> · <a href="#settings">Settings</a> ·
     <a href="#feedback">Feedback</a> · <a href="#support-tickets">Support Tickets</a> ·
-    <a href="#workspaces">Workspaces</a> · <a href="#domains">Domains</a> · <a href="#surfaces">Surfaces</a>
+    <a href="#workspaces">Workspaces</a> · <a href="#domains">Domains</a> · <a href="#surfaces">Surfaces</a> ·
+    <a href="#rules">Rules &amp; eligibility</a> · <a href="#gallery">Judged contests</a> ·
+    <a href="#quiz-versions">Quiz versions</a> · <a href="#quiz-builder">Quiz builder</a> · <a href="#integrations">Integration Center</a>
   </p>
 </div>
 
@@ -1579,6 +1581,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
   </div>
 </section>
 
+<section id="quiz-versions">
 <h2 class="sec-title"><span class="sec-num">S39</span> 🧩 Quiz versions</h2>
   <div class="card">
     <p>This screen owns the <strong>versioned quiz definition</strong>. A quiz is one JSON document — a graph of steps, where every question and every answer option carries its own immutable UUID, so re-ordering or re-wording a question never breaks a logic link. You edit the working <strong>draft</strong> in the JSON box, save it, and <strong>publish</strong> it.</p>
@@ -1592,7 +1595,9 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li>Over <strong>MCP</strong>: <code>incentiveswift_get_quiz_versions</code> (draft size + version history), <code>incentiveswift_get_quiz_version</code> (one frozen document with its checksum recomputed) and <code>incentiveswift_publish_quiz_version</code> (freeze the draft, same refusals as the button).</li>
     </ul>
   </div>
+</section>
 
+<section id="quiz-builder">
 <h2 class="sec-title"><span class="sec-num">S40</span> 🎛️ Quiz builder</h2>
   <div class="card">
     <p>The <strong>Quiz builder</strong> is the same quiz as <em>Quiz versions</em>, designed by pointing and clicking instead of typing JSON. It has three columns: the questions in the order a visitor walks them, the question you are editing, and a map of where every answer leads next to the Publish button.</p>
@@ -1603,8 +1608,49 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li><strong>Send to CRM.</strong> The second tab decides where a finished quiz goes: off, the fleet's automation (n8n), your own webhook for Zapier or Make, or CoreSwift CRM with the workspace's own API key. The right-hand table pairs each question, and Email / Name / Phone / Score / Result, with a field in your CRM. <em>Test connection</em> calls the destination once and prints what it answered, in words.</li>
       <li><strong>A visitor never waits for the CRM.</strong> Finishing the quiz saves the result immediately and queues one delivery. A background worker sends it, retries for up to five times if the other system is down, and lists every send under <em>Recent sends</em> with its state and the last problem it hit — so a lead is never silently lost.</li>
       <li>Over the API: <code>GET/PUT /api/v1/campaigns/:slug/quiz-integration</code>, <code>POST …/quiz-integration/test</code>, <code>POST …/quiz-deliveries/:id/retry</code>. The builder itself uses the draft, publish and version endpoints listed under <em>Quiz versions</em> — there is only one write path.</li>
+      <li><strong>Publish is a stamp.</strong> A published version can never be edited, so a score someone disputes next month can still be reproduced. Change anything and you publish the next version.</li>
+      <li><strong>Publishing an unchanged draft is refused</strong> — a version that changes nothing is noise in the history.</li>
+      <li><strong>The public page never shows the scoring key.</strong> Visitors see the questions and choices; the points and tags stay behind the door.</li>
+      <li><strong>Lead fields map themselves.</strong> Email, first name, last name, phone and business name are recognised by name; a custom field must be mapped on purpose.</li>
+      <li><strong>Bad input is refused politely</strong> — letters in a phone box, an address without an @.</li>
+    </ul>
+    <p>Visitors open the finished quiz at <code>/q/&lt;campaign&gt;</code>. The <strong>Public quiz link</strong> box on this screen shows that exact address &mdash; press <em>Copy</em> and paste it into an email, a social post or a QR code.</p>
+  </div>
+</section>
+
+<section id="rules">
+  <h2 class="sec-title"><span class="sec-num">S41</span> 📜 Rules &amp; eligibility</h2>
+  <div class="card">
+    <p>The official rules an entrant reads, generated from the campaign's own row rather than a hand-written file. What you type here is exactly what the public page prints.</p>
+    <ul>
+      <li><strong>Minimum age</strong> is enforced at the entry door, not just displayed: a visitor who has not confirmed they meet it is refused with a plain sentence.</li>
+      <li><strong>No purchase necessary</strong> and the support address are printed on the rules page and in the entrant's entry confirmation.</li>
+      <li>The public page is at <code>/rules/&lt;campaign&gt;</code>, linked from this screen.</li>
     </ul>
   </div>
+</section>
+<section id="gallery">
+  <h2 class="sec-title"><span class="sec-num">S42</span> 🏆 Judged contests</h2>
+  <div class="card">
+    <p>A skill-based contest: entries appear in a public gallery, people vote, and the tally decides the winner. Use this instead of a random draw when the best entry should win.</p>
+    <ul>
+      <li><strong>Open voting</strong> makes the gallery public at <code>/gallery/&lt;campaign&gt;</code>; until it is open, the page says voting has not started.</li>
+      <li><strong>Votes per person</strong> caps how many times one voter may vote (0 means unlimited). A voter's identity is stored as a one-way hash, never as an address.</li>
+      <li>The ranked tally on this screen is computed from the votes themselves, so it cannot drift from what voters did.</li>
+    </ul>
+  </div>
+</section>
+<section id="integrations">
+  <h2 class="sec-title"><span class="sec-num">S43</span> 🔌 Integration Center</h2>
+  <div class="card">
+    <p>The API keys and third-party connections this workspace uses. Every key here is revocable and never shown again after it is created.</p>
+    <ul>
+      <li><strong>MCP</strong> clients authenticate with <code>Authorization: Bearer &lt;key&gt;</code>; the key is minted once and can be regenerated from this screen.</li>
+      <li>A connection that fails usually means the key, not the client — regenerate it first.</li>
+      <li>Regenerating a key invalidates the old one immediately, so update your client in the same sitting.</li>
+    </ul>
+  </div>
+</section>
 
 <div class="foot">
   <p><strong>IncentiveSwift</strong> — Admin Guide v2.1</p>
@@ -1627,51 +1673,5 @@ function wsToggleTheme(){wsApplyTheme(document.documentElement.getAttribute('dat
 function wsEnsureToggle(){if(document.getElementById('wsThemeToggle'))return;var b=document.createElement('button');b.type='button';b.id='wsThemeToggle';b.className='ws-theme-toggle';b.title='Switch day / night mode';b.setAttribute('aria-label','Switch day / night mode');b.onclick=wsToggleTheme;var i=document.createElement('span');i.id='wsThemeIcon';i.setAttribute('aria-hidden','true');i.textContent='🌙';var l=document.createElement('span');l.id='wsThemeLabel';l.textContent='Night mode';b.appendChild(i);b.appendChild(l);document.documentElement.appendChild(b);wsApplyTheme(document.documentElement.getAttribute('data-theme')||'light');}
 wsEnsureToggle();
 document.addEventListener('DOMContentLoaded',function(){try{wsEnsureToggle();}catch(e){}});</script>
-<section id="rules">
-  <h2 class="sec-title"><span class="sec-num">S39</span> 📜 Rules &amp; eligibility</h2>
-  <div class="card">
-    <p>The official rules an entrant reads, generated from the campaign's own row rather than a hand-written file. What you type here is exactly what the public page prints.</p>
-    <ul>
-      <li><strong>Minimum age</strong> is enforced at the entry door, not just displayed: a visitor who has not confirmed they meet it is refused with a plain sentence.</li>
-      <li><strong>No purchase necessary</strong> and the support address are printed on the rules page and in the entrant's entry confirmation.</li>
-      <li>The public page is at <code>/rules/&lt;campaign&gt;</code>, linked from this screen.</li>
-    </ul>
-  </div>
-</section>
-<section id="gallery">
-  <h2 class="sec-title"><span class="sec-num">S39</span> 🏆 Judged contests</h2>
-  <div class="card">
-    <p>A skill-based contest: entries appear in a public gallery, people vote, and the tally decides the winner. Use this instead of a random draw when the best entry should win.</p>
-    <ul>
-      <li><strong>Open voting</strong> makes the gallery public at <code>/gallery/&lt;campaign&gt;</code>; until it is open, the page says voting has not started.</li>
-      <li><strong>Votes per person</strong> caps how many times one voter may vote (0 means unlimited). A voter's identity is stored as a one-way hash, never as an address.</li>
-      <li>The ranked tally on this screen is computed from the votes themselves, so it cannot drift from what voters did.</li>
-    </ul>
-  </div>
-</section>
-<section id="integrations">
-  <h2 class="sec-title"><span class="sec-num">S39</span> 🔌 Integration Center</h2>
-  <div class="card">
-    <p>The API keys and third-party connections this workspace uses. Every key here is revocable and never shown again after it is created.</p>
-    <ul>
-      <li><strong>MCP</strong> clients authenticate with <code>Authorization: Bearer &lt;key&gt;</code>; the key is minted once and can be regenerated from this screen.</li>
-      <li>A connection that fails usually means the key, not the client — regenerate it first.</li>
-      <li>Regenerating a key invalidates the old one immediately, so update your client in the same sitting.</li>
-    </ul>
-  </div>
-</section>
-<section id="quiz-builder">
-  <h2 class="sec-title"><span class="sec-num">S41</span> 🎛️ Quiz builder</h2>
-  <div class="card">
-    <p>Build a quiz by clicking rather than typing. Three columns: the questions in order on the left, the question you are editing in the middle, and where each answer leads on the right. Press <strong>Publish</strong> and the quiz goes live for visitors at <code>/q/&lt;campaign&gt;</code>.</p>
-    <ul>
-      <li><strong>Publish is a stamp.</strong> A published version can never be edited, so a score someone disputes next month can still be reproduced. Change anything and you publish the next version.</li>
-      <li><strong>Publishing an unchanged draft is refused</strong> — a version that changes nothing is noise in the history.</li>
-      <li><strong>The public page never shows the scoring key.</strong> Visitors see the questions and choices; the points and tags stay behind the door.</li>
-      <li><strong>Lead fields map themselves.</strong> Email, first name, last name, phone and business name are recognised by name; a custom field must be mapped on purpose.</li>
-      <li><strong>Bad input is refused politely</strong> — letters in a phone box, an address without an @.</li>
-    </ul>
-  </div>
-</section>
 </body>
 </html>
