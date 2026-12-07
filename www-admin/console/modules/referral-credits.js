@@ -249,6 +249,12 @@ Object.assign(window.appGuidePages = window.appGuidePages || {}, {
       "See why each referral is still waiting, and since when",
       "Reverse a credit when its payment is refunded"
     ],
-    guideHref: '/admin-guide.html#referral-credits'
+    // The referral-credits backend family is NOT live yet (measured 2026-12-07: the served binary
+    // answers 404 for /api/v1/campaigns/:slug/referral-credits and carries no such route), so the
+    // admin guide has no section for this screen and must not pretend to. Until the backend ships,
+    // "Read the full guide" lands on the section that DOES describe referral credit behaviour live:
+    // S16 Growth, whose Referral ladder sets what a referral pays and reads back what it paid.
+    // When the vesting backend ships, add an id="referral-credits" section and point this back.
+    guideHref: '/admin-guide.html#growth'
   }
 });
