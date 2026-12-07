@@ -98,6 +98,7 @@ pub mod probe_harness;
 mod probe_sweep;
 mod quiz_defs;
 mod quiz_player;
+mod quiz_fields;
 mod referral_engine;
 mod secret_box;
 pub mod security;

@@ -58,6 +58,7 @@ pub mod campaign_gallery;
 pub mod campaign_rules;
 pub mod quiz_defs;
 pub mod quiz_player;
+pub mod quiz_fields;
 pub mod referral_engine;
 
 pub mod branding;
