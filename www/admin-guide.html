@@ -1098,7 +1098,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <a href="#provisioning">Provisioning</a> · <a href="#dashboard">Dashboard</a> · <a href="#analytics">Analytics</a> ·
     <a href="#portfolio">Portfolio</a> · <a href="#integration">Integration Hub</a> ·
     <a href="#payment-providers">Payment Providers</a> · <a href="#email-provider">Email Provider</a> ·
-    <a href="#mcp">MCP</a> · <a href="#loyalty">Loyalty</a> · <a href="#growth">Growth</a> · <a href="#referral-fraud">Referral fraud</a> · <a href="#vip-levels">VIP levels</a> · <a href="#ops">Ops</a> ·
+    <a href="#mcp">MCP</a> · <a href="#loyalty">Loyalty</a> · <a href="#growth">Growth</a> · <a href="#referral-fraud">Referral fraud</a> · <a href="#referral-credits">Referral credits</a> · <a href="#vip-levels">VIP levels</a> · <a href="#ops">Ops</a> ·
     <a href="#my-plan">My Plan</a> · <a href="#plans">Plans</a> · <a href="#plan-tiers">Plan Tiers</a> ·
     <a href="#profile">Profile</a> · <a href="#viral">Viral</a> · <a href="#promo-codes">Promo Codes</a> ·
     <a href="#loyalty-secret-codes">Loyalty Secret Codes</a> · <a href="#prizes">Prizes</a> ·
@@ -1649,6 +1649,23 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li><strong>MCP</strong> clients authenticate with <code>Authorization: Bearer &lt;key&gt;</code>; the key is minted once and can be regenerated from this screen.</li>
       <li>A connection that fails usually means the key, not the client — regenerate it first.</li>
       <li>Regenerating a key invalidates the old one immediately, so update your client in the same sitting.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="referral-credits">
+  <h2 class="sec-title"><span class="sec-num">S44</span> 💳 Referral credits</h2>
+  <div class="card">
+    <p>Who has earned a referral credit — and what each one is still waiting for. By default a referral <strong>signup alone earns nothing</strong>: the credit lands only when the payment path records a <strong>verified purchase</strong> for the friend. Only two doors can produce that proof — a signed payment from your processor (Stripe, NMI or EPI), or a sale you record here as an operator. A visitor claiming &ldquo;I bought it&rdquo; is never enough.</p>
+    <ul>
+      <li>Pick the campaign first: a credit belongs to one campaign, and a referral pays into a member&rsquo;s points balance.</li>
+      <li><strong>When does a referral earn its credit?</strong> — one choice per campaign. <strong>Credit after a verified purchase</strong> (recommended) parks the referral as waiting and pays on proof of money; <strong>Credit as soon as they sign up</strong> is faster and riskier, paying on arrival before any money changes hands.</li>
+      <li>Each credit row remembers the mode it vested under, so switching the mode later never rewrites history: credits already paid stay as they were paid.</li>
+      <li>The counters read <strong>Waiting</strong>, <strong>Credited</strong>, <strong>Reversed</strong> and <strong>Rows</strong> — a waiting row is worth zero points.</li>
+      <li>Every row says why in words: &ldquo;Waiting for a verified purchase since &lt;date&gt;&rdquo;, &ldquo;Credited on a verified purchase (&lt;purchase id&gt;) on &lt;date&gt;&rdquo;, &ldquo;Credited on signup (&lt;date&gt;)&rdquo;, or &ldquo;Reversed — the payment behind this credit was refunded or voided&rdquo;.</li>
+      <li><strong>Record a sale that happened elsewhere</strong> — the buyer&rsquo;s email (that is what matches the friend to the referral waiting for them), the amount in cents, and an optional reference of your own. It writes the same event the signed payment webhook writes, through the same gate, so a repeated entry cannot pay twice.</li>
+      <li><strong>Refunded</strong> on a credited row takes the credit back by adding a reversal row — history is added to, never edited. The balance nets back down and the referral waits again; if the points were already spent, the reversal records a debt.</li>
+      <li>The referral ladder itself (points, caps, milestones, abuse rules) is set on its own <strong>Referral ladder</strong> screen; this screen only decides <em>when</em> it is allowed to pay.</li>
     </ul>
   </div>
 </section>
