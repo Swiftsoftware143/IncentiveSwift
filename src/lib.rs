@@ -56,6 +56,7 @@ pub mod campaign_clock;
 pub mod campaign_emails;
 pub mod campaign_gallery;
 pub mod campaign_rules;
+pub mod quiz_defs;
 pub mod referral_engine;
 
 pub mod branding;

@@ -96,6 +96,7 @@ pub mod private_email;
 /// (`X-Swift-Harness`, kanban t_4a744754) — see `probe_harness`.
 pub mod probe_harness;
 mod probe_sweep;
+mod quiz_defs;
 mod referral_engine;
 mod secret_box;
 pub mod security;
@@ -976,6 +977,27 @@ async fn main() -> anyhow::Result<()> {
             put(crate::campaign_emails::update_campaign_email),
         )
         // Official rules & eligibility (public page + operator editor).
+        // Versioned quiz definitions (ARCHITECTURE.md D1+D2): draft -> publish -> frozen version.
+        .route(
+            "/api/v1/campaigns/:slug/quiz-draft",
+            get(crate::quiz_defs::get_draft).put(crate::quiz_defs::put_draft),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/quiz-publish",
+            post(crate::quiz_defs::publish),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/quiz-versions",
+            get(crate::quiz_defs::list_versions),
+        )
+        .route(
+            "/api/v1/quizzes/:slug/version",
+            get(crate::quiz_defs::get_published),
+        )
+        .route(
+            "/api/v1/quizzes/:slug/responses",
+            post(crate::quiz_defs::submit),
+        )
         // Judged contests: public gallery + vote, operator tally + settings.
         .route(
             "/api/v1/campaigns/:slug/gallery",

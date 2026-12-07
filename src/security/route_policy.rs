@@ -163,6 +163,8 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // --- participant / player surfaces (the campaign's own audience) -------------
     "/api/v1/play/:id",
     "/api/v1/campaigns/:slug/gallery",
+    "/api/v1/quizzes/:slug/version",
+    "/api/v1/quizzes/:slug/responses",
     "/api/v1/campaigns/:slug/gallery/:entry_id/vote",
     "/gallery/:slug",
     "/api/v1/campaigns/:slug/rules",
