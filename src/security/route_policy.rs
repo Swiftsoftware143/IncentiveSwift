@@ -167,6 +167,9 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     "/api/v1/quizzes/:slug/responses",
     "/api/v1/campaigns/:slug/gallery/:entry_id/vote",
     "/gallery/:slug",
+    // The public quiz player page (/q/<slug>): a visitor must be able to open a quiz without an
+    // account — the page itself only renders the published definition.
+    "/q/:slug",
     "/api/v1/campaigns/:slug/rules",
     "/rules/:slug",
     "/api/v1/play/:id/dashboard",
