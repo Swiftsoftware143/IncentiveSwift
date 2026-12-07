@@ -10,11 +10,50 @@
 
 /// (contact column, the labels a human would type, additional aliases)
 pub const STANDARD: &[(&str, &[&str])] = &[
-    ("first_name", &["first name", "firstname", "first", "given name", "name", "your name", "full name"]),
-    ("last_name", &["last name", "lastname", "last", "surname", "family name"]),
-    ("email", &["email", "e-mail", "email address", "your email", "mail"]),
-    ("phone", &["phone", "phone number", "mobile", "cell", "cellphone", "tel", "telephone", "whatsapp"]),
-    ("business_name", &["business", "business name", "company", "company name", "organisation", "organization"]),
+    (
+        "first_name",
+        &[
+            "first name",
+            "firstname",
+            "first",
+            "given name",
+            "name",
+            "your name",
+            "full name",
+        ],
+    ),
+    (
+        "last_name",
+        &["last name", "lastname", "last", "surname", "family name"],
+    ),
+    (
+        "email",
+        &["email", "e-mail", "email address", "your email", "mail"],
+    ),
+    (
+        "phone",
+        &[
+            "phone",
+            "phone number",
+            "mobile",
+            "cell",
+            "cellphone",
+            "tel",
+            "telephone",
+            "whatsapp",
+        ],
+    ),
+    (
+        "business_name",
+        &[
+            "business",
+            "business name",
+            "company",
+            "company name",
+            "organisation",
+            "organization",
+        ],
+    ),
 ];
 
 /// The contact column this field maps to, if the app recognises it.
@@ -22,7 +61,11 @@ pub const STANDARD: &[(&str, &[&str])] = &[
 /// Matching is deliberate about order: an explicit `map_to` always wins, then the field's own `key`,
 /// then its visible `label`. Normalised to lowercase with punctuation collapsed to spaces, so
 /// "Phone Number*" and "phone_number" and "Phone" all land on `phone`.
-pub fn classify(map_to: Option<&str>, key: Option<&str>, label: Option<&str>) -> Option<&'static str> {
+pub fn classify(
+    map_to: Option<&str>,
+    key: Option<&str>,
+    label: Option<&str>,
+) -> Option<&'static str> {
     if let Some(explicit) = map_to {
         let explicit = normalise(explicit);
         if let Some(found) = lookup(&explicit) {
@@ -159,7 +202,17 @@ mod tests {
 
     #[test]
     fn an_explicit_mapping_wins_and_unknown_targets_are_custom() {
-        assert_eq!(classify(Some("email"), Some("contact_pref"), Some("How can we reach you?")), Some("email"));
-        assert_eq!(classify(Some("shirt_size"), Some("size"), Some("Size")), None);
+        assert_eq!(
+            classify(
+                Some("email"),
+                Some("contact_pref"),
+                Some("How can we reach you?")
+            ),
+            Some("email")
+        );
+        assert_eq!(
+            classify(Some("shirt_size"), Some("size"), Some("Size")),
+            None
+        );
     }
 }
