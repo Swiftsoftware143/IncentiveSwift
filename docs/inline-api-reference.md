@@ -457,7 +457,9 @@ keep working unchanged until the versioned player replaces them.
 
 `POST /quizzes/:slug/responses` body: `{"version_id": "<optional>", "email": "<optional>", "answers": {"<step uuid>": "<option uuid>" | ["<option uuid>", …] | "free text"}}`. An answer to a step
 that is not on the path the visitor's own answers built is refused with 400 — a client cannot post
-answers to questions it never saw.
+answers to questions it never saw. An option uuid that is not an option of the step being answered is
+refused with 422 and the sentence naming the option, and nothing is written: the definition in that
+version is the only authority on what is answerable.
 
 ## SMS Channel
 

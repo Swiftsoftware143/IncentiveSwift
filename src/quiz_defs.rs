@@ -374,7 +374,7 @@ fn walk(
                 .iter()
                 .find(|o| o.get("id").and_then(Value::as_str) == Some(pid.as_str()))
                 .ok_or_else(|| {
-                    AppError::BadRequest(format!(
+                    AppError::UnprocessableEntity(format!(
                         "Option {pid} is not an option of the question you were on."
                     ))
                 })?;
