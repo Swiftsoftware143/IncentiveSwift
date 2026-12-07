@@ -306,7 +306,9 @@ def main() -> int:
 
         st, listing = http("GET", f"{base}/api/v1/campaigns/{slug}/referral-credits", None, token)
         rows = (listing or {}).get("credits") or []
-        signup_row = next((r for r in rows if str(r.get("email") or "").lower() == friend2_email.lower()), {})
+        # Match the signup-mode row by its trigger, not by email: `email` is nullable (the handler
+        # decodes it as Option) and a missing email is not what this leg is about — the SENTENCE is.
+        signup_row = next((r for r in rows if r.get("trigger") == "signup"), {})
         check("the console says a credit was given on signup, in words",
               str(signup_row.get("sentence", "")).startswith("Credited on signup"),
               str(signup_row.get("sentence"))[:120])
@@ -329,9 +331,11 @@ def main() -> int:
         check("the second payment is still recorded as a verified purchase (money is money)",
               db.one("SELECT count(*) FROM verified_purchases "
                      f"WHERE account_id='{account_id}' AND kind='purchase'") == "2")
+        # The first friend's credit was REVERSED by the refund leg above, so exactly ONE vested
+        # credit exists: the signup-mode one. The second payment must not add another (=== 1).
         check("but it minted no extra credit row",
               int(db.one("SELECT count(*) FROM referral_credits WHERE account_id="
-                         f"'{account_id}' AND kind='credit' AND status='vested'")) == 2,
+                         f"'{account_id}' AND kind='credit' AND status='vested'")) == 1,
               db.one("SELECT count(*) FROM referral_credits WHERE account_id="
                      f"'{account_id}' AND kind='credit' AND status='vested'"))
 
