@@ -472,6 +472,23 @@ const BuilderView = () => {
     </div>`;
   };
 
+  // ── the public player link (kanban t_b898f07f) ────────────────────────────────────────────────
+  // The quiz a visitor opens is the app-rendered page at /q/<slug> (nginx proxies /q/ to the app).
+  // Until this control existed the builder could publish a quiz that nobody could hand out: the
+  // address was never shown anywhere in either console (gallery and rules both show theirs). The
+  // host is derived — the console is served from admin.<domain>, the player from app.<domain>.
+  const publicUrl = () => {
+    const h = (window.location.host || '').replace(/^admin\./, 'app.');
+    return (window.location.protocol || 'https:') + '//' + h + '/q/' + encodeURIComponent(qb.slug || '');
+  };
+  const copyPublicUrl = () => {
+    const url = publicUrl();
+    const done = () => { qb.msg = { kind: 'ok', text: 'Link copied: ' + url }; renderApp(); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(done).catch(() => { window.prompt('Copy this link', url); });
+    } else { window.prompt('Copy this link', url); }
+  };
+
   return html`<div>
     <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
       <div>
@@ -486,6 +503,15 @@ const BuilderView = () => {
         <button class="btn btn-sm" onClick=${loadOne} title="Reload from the server">↻</button>
       </div>
     </div>
+
+    ${qb.slug ? html`<div class="card p-3 mb-3 flex items-center gap-2 flex-wrap">
+      <span class="text-xs font-semibold text-gray-500 uppercase">Public quiz link</span>
+      <a id="qb-public-link" class="text-xs font-mono text-blue-600 underline" href=${publicUrl()}
+         target="_blank" rel="noopener" title="Open the page a visitor sees">${publicUrl()}</a>
+      <button id="qb-copy-link" class="btn btn-sm" onClick=${copyPublicUrl}
+        title="Copy this address so you can paste it in an email, a post or a QR code">Copy</button>
+      <span class="text-xs text-gray-500">This is the address you give visitors. It always shows the published version — a draft nobody can reach.</span>
+    </div>` : null}
 
     <div class="flex gap-2 mb-3">
       <button class="btn btn-sm ${qb.tab === 'design' ? 'btn-blue' : ''}" onClick=${() => { qb.tab = 'design'; renderApp(); }}>Design</button>
@@ -512,6 +538,7 @@ if (typeof window !== 'undefined') {
       'Press Add on the left to create a question, then write its text.',
       'Click an answer to set how many points it is worth and which question or result comes next.',
       'Press Save draft to keep the working copy; press Publish to make it live for visitors.',
+      'The Public quiz link box shows the address visitors open — press Copy and paste it in an email, a social post or a QR code.',
       'Open Send to CRM to choose where finished quizzes go and which answer lands in which field.',
       'Every send is listed with its state and last problem, so a lead is never silently lost.',
     ],
