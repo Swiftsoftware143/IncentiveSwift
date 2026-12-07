@@ -1579,6 +1579,20 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
   </div>
 </section>
 
+<h2 class="sec-title"><span class="sec-num">S39</span> 🧩 Quiz versions</h2>
+  <div class="card">
+    <p>This screen owns the <strong>versioned quiz definition</strong>. A quiz is one JSON document — a graph of steps, where every question and every answer option carries its own immutable UUID, so re-ordering or re-wording a question never breaks a logic link. You edit the working <strong>draft</strong> in the JSON box, save it, and <strong>publish</strong> it.</p>
+    <ul>
+      <li><strong>Publishing freezes a version.</strong> The published document can never be edited — the database itself refuses an update to it — so a second publish creates version 2, version 3 and so on. The version list shows each version, when it was published and its checksum.</li>
+      <li><strong>Every answer is stored against the version the visitor actually saw.</strong> That is what keeps last month's disputed score reproducible after you have re-worded the question.</li>
+      <li><strong>View frozen JSON</strong> re-reads a published version and recomputes its checksum: "exact bytes served, unchanged" is shown as a fact, or a red mismatch.</li>
+      <li>An option's <code>next</code> is a step UUID, <code>result:&lt;id&gt;</code> (the result page) or <code>optin</code> (the opt-in step). <code>points</code> is an integer, and <code>tags</code> must be clean CRM tags such as <code>goal:weight_loss</code> — publishing refuses anything else.</li>
+      <li><strong>Backfill</strong> converts the older per-question rows (Campaigns &rarr; Quiz questions) into a published version 1. It runs once: if a version already exists it refuses and changes nothing, and the old player keeps serving those rows until the versioned player takes over.</li>
+      <li>Over the API: <code>GET/PUT /api/v1/campaigns/:slug/quiz-draft</code>, <code>POST …/quiz-publish</code>, <code>GET …/quiz-versions</code>, <code>GET …/quiz-versions/:version_id</code>, <code>POST …/quiz-backfill</code>. The player reads the public, answer-free projection at <code>GET /api/v1/quizzes/:slug/version</code> and submits to <code>POST /api/v1/quizzes/:slug/responses</code>.</li>
+      <li>Over <strong>MCP</strong>: <code>incentiveswift_get_quiz_versions</code> (draft size + version history), <code>incentiveswift_get_quiz_version</code> (one frozen document with its checksum recomputed) and <code>incentiveswift_publish_quiz_version</code> (freeze the draft, same refusals as the button).</li>
+    </ul>
+  </div>
+
 <div class="foot">
   <p><strong>IncentiveSwift</strong> — Admin Guide v2.1</p>
   <p style="margin-top:0.5rem;font-size:0.8rem;opacity:0.7;">Campaign &amp; Survey Platform Administration</p>
