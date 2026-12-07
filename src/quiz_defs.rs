@@ -1123,6 +1123,33 @@ pub async fn submit(
     .execute(&state.db)
     .await?;
 
+    // ACT ASYNC (D3, card t_de9af479): the visitor gets their result now; a delivery job carries the
+    // lead outward. Never an HTTP call in this path — a slow CRM must not freeze a quiz.
+    let quiz_id: Uuid = sqlx::query_scalar("SELECT quiz_id FROM quiz_versions WHERE id = $1")
+        .bind(version_id)
+        .fetch_one(&state.db)
+        .await?;
+    crate::quiz_delivery::enqueue_completed(
+        &state.db,
+        &crate::quiz_delivery::Completed {
+            tenant_id: campaign.account_id,
+            quiz_id,
+            version_id,
+            session_id,
+            campaign_slug: campaign.slug.clone(),
+            person_email: email.clone(),
+            person_first: first_name.clone(),
+            person_last: last_name.clone(),
+            person_phone: phone.clone(),
+            score,
+            tags: tags.clone(),
+            answers: body.answers.clone(),
+            path: path.clone(),
+            document: document.clone(),
+        },
+    )
+    .await;
+
     Ok(Json(json!({
         "recorded": true,
         "session_id": session_id,

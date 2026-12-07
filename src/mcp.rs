@@ -6955,6 +6955,74 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
             },
         );
     }
+    // incentiveswift_get_quiz_delivery ─────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_quiz_delivery",
+                "Where a campaign's finished quizzes are sent, which fields are mapped, and the state of the most recent sends (including the last error). Read-only: sending is configured on the Quiz builder's Send-to-CRM tab, and a visitor's submit always returns before delivery is attempted.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "campaign": { "type": "string" } },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let row: Option<(Uuid, Uuid, String)> = sqlx::query_as(
+                        "SELECT c.id, q.id, c.name FROM campaigns c JOIN quizzes q ON q.campaign_id = c.id
+                          WHERE c.account_id = $1 AND (c.id::text = $2 OR c.slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let (_cid, quiz_id, name) = row.ok_or(ToolError::NotFound)?;
+                    let cfg: Option<(String, Option<String>, serde_json::Value)> = sqlx::query_as(
+                        "SELECT destination, destination_url, crm_mapping FROM quiz_integrations WHERE quiz_id = $1",
+                    )
+                    .bind(quiz_id)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let (destination, url, mapping) = cfg
+                        .unwrap_or(("off".into(), None, json!({})));
+                    let jobs: Vec<(String, String, i32, Option<String>, chrono::DateTime<chrono::Utc>)> =
+                        sqlx::query_as(
+                            "SELECT j.status, j.kind, j.attempts, j.last_error, j.created_at
+                               FROM quiz_delivery_jobs j
+                               JOIN quiz_sessions s ON s.id = j.session_id
+                               JOIN quiz_versions v ON v.id = s.quiz_version_id
+                              WHERE v.quiz_id = $1 ORDER BY j.created_at DESC LIMIT 10",
+                        )
+                        .bind(quiz_id)
+                        .fetch_all(&pool)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    Ok(json!({
+                        "campaign": name,
+                        "destination": destination,
+                        "destination_url": url,
+                        "mapped_fields": mapping.as_object().map(|m| m.len()).unwrap_or(0),
+                        "deliveries": jobs.into_iter().map(|(status, kind, attempts, last_error, created_at)| json!({
+                            "status": status,
+                            "kind": kind,
+                            "attempts": attempts,
+                            "last_error": last_error,
+                            "created_at": created_at,
+                        })).collect::<Vec<_>>(),
+                        "guide": "Sending is off unless a destination is chosen. A failed send is retried five times (1m, 5m, 30m, 2h, 6h) and then left visible rather than dropped.",
+                    }))
+                })
+            },
+        );
+    }
     reg
 }
 

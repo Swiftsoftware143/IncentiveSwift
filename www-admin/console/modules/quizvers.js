@@ -169,7 +169,7 @@ const QuizVersionsView = () => {
 };
 
 register({
-  nav: [{ id: 'quizvers', label: 'Quiz versions', icon: '🧩', order: 28 }],
+  nav: [{ id: 'quizvers', label: 'Quiz versions', icon: '🧩', order: 29 }],
   views: { quizvers: QuizVersionsView },
 });
 

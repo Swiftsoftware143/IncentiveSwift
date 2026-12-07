@@ -86,12 +86,28 @@ def main():
     served = json.loads(body) if st < 300 else {}
     results.append(ok("public read of published version", st == 200 and served.get("version_id") == vid,
                       f"HTTP {st} etag={hdrs.get('ETag')}"))
-    results.append(ok("JSON round-trips byte-identical", served.get("quiz") == doc,
-                      "document served == document published"))
+    # The public projection DELIBERATELY strips the scoring key (points/tags/crm mappings) so a player
+    # cannot read the answer weights out of the page. The invariant is therefore "same questions,
+    # no hidden weights" — not byte identity with the authoring draft.
+    pub_opts = [o for st in (served.get("quiz") or {}).get("steps", {}).values() for o in st.get("options", [])]
+    leaked = [k for o in pub_opts for k in ("points", "tags", "crm_field", "crm_mapping") if k in o]
+    same_questions = (served.get("quiz") or {}).get("start") == doc["start"] and len(pub_opts) == 3
+    results.append(ok("public projection serves the questions but withholds the scoring key",
+                      same_questions and not leaked, f"leaked={leaked}"))
 
+    # Publishing an IDENTICAL draft must be refused: a version that changes nothing is noise in the
+    # history a dispute would be judged against.
+    st, body, _ = call("POST", f"/campaigns/{slug}/quiz-publish", {}, token=token)
+    results.append(ok("identical re-publish refused in words", st == 409 and "nothing to publish" in body.lower(),
+                      f"HTTP {st}"))
+
+    # A REAL edit publishes v2.
+    doc2 = json.loads(json.dumps(doc))
+    doc2["steps"][q1]["text"] = "What is your main goal right now?"
+    call("PUT", f"/campaigns/{slug}/quiz-draft", {"draft": doc2}, token=token)
     st, body, _ = call("POST", f"/campaigns/{slug}/quiz-publish", {}, token=token)
     pub2 = json.loads(body) if st < 300 else {}
-    results.append(ok("second publish creates v2", st == 200 and pub2.get("version_no") == 2,
+    results.append(ok("edited draft publishes v2", st == 200 and pub2.get("version_no") == 2,
                       f"v{pub2.get('version_no')}"))
 
     st, body, _ = call("POST", f"/quizzes/{slug}/responses",

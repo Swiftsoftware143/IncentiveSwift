@@ -1593,6 +1593,19 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     </ul>
   </div>
 
+<h2 class="sec-title"><span class="sec-num">S40</span> 🎛️ Quiz builder</h2>
+  <div class="card">
+    <p>The <strong>Quiz builder</strong> is the same quiz as <em>Quiz versions</em>, designed by pointing and clicking instead of typing JSON. It has three columns: the questions in the order a visitor walks them, the question you are editing, and a map of where every answer leads next to the Publish button.</p>
+    <ul>
+      <li><strong>Left — questions.</strong> <em>Add</em> creates a question. The arrows move it up or down in the list, <em>start</em> makes it the first question a visitor sees, and <strong>✕</strong> deletes it. Every question and every answer keeps the same private identity for life, so re-ordering or re-wording never breaks a link.</li>
+      <li><strong>Middle — the question.</strong> Type the question, choose <em>One answer</em>, <em>Several answers</em> or <em>Free text</em>, then fill in each answer: the words the visitor sees, how many points it is worth, the tags it applies (for example <code>goal:weight_loss</code>), and <strong>where that answer goes</strong> — the next question, the contact step, or a named result page.</li>
+      <li><strong>Right — the map and Publish.</strong> The map reads the quiz back to you in plain sentences, so a wrong branch is visible before anybody plays. <em>Save draft</em> keeps the working copy; <em>Publish</em> freezes it as the next version. The history list shows every published version, and <em>look inside</em> shows the exact questions that version served.</li>
+      <li><strong>Send to CRM.</strong> The second tab decides where a finished quiz goes: off, the fleet's automation (n8n), your own webhook for Zapier or Make, or CoreSwift CRM with the workspace's own API key. The right-hand table pairs each question, and Email / Name / Phone / Score / Result, with a field in your CRM. <em>Test connection</em> calls the destination once and prints what it answered, in words.</li>
+      <li><strong>A visitor never waits for the CRM.</strong> Finishing the quiz saves the result immediately and queues one delivery. A background worker sends it, retries for up to five times if the other system is down, and lists every send under <em>Recent sends</em> with its state and the last problem it hit — so a lead is never silently lost.</li>
+      <li>Over the API: <code>GET/PUT /api/v1/campaigns/:slug/quiz-integration</code>, <code>POST …/quiz-integration/test</code>, <code>POST …/quiz-deliveries/:id/retry</code>. The builder itself uses the draft, publish and version endpoints listed under <em>Quiz versions</em> — there is only one write path.</li>
+    </ul>
+  </div>
+
 <div class="foot">
   <p><strong>IncentiveSwift</strong> — Admin Guide v2.1</p>
   <p style="margin-top:0.5rem;font-size:0.8rem;opacity:0.7;">Campaign &amp; Survey Platform Administration</p>
@@ -1644,6 +1657,19 @@ document.addEventListener('DOMContentLoaded',function(){try{wsEnsureToggle();}ca
       <li><strong>MCP</strong> clients authenticate with <code>Authorization: Bearer &lt;key&gt;</code>; the key is minted once and can be regenerated from this screen.</li>
       <li>A connection that fails usually means the key, not the client — regenerate it first.</li>
       <li>Regenerating a key invalidates the old one immediately, so update your client in the same sitting.</li>
+    </ul>
+  </div>
+</section>
+<section id="quiz-builder">
+  <h2 class="sec-title"><span class="sec-num">S41</span> 🎛️ Quiz builder</h2>
+  <div class="card">
+    <p>Build a quiz by clicking rather than typing. Three columns: the questions in order on the left, the question you are editing in the middle, and where each answer leads on the right. Press <strong>Publish</strong> and the quiz goes live for visitors at <code>/q/&lt;campaign&gt;</code>.</p>
+    <ul>
+      <li><strong>Publish is a stamp.</strong> A published version can never be edited, so a score someone disputes next month can still be reproduced. Change anything and you publish the next version.</li>
+      <li><strong>Publishing an unchanged draft is refused</strong> — a version that changes nothing is noise in the history.</li>
+      <li><strong>The public page never shows the scoring key.</strong> Visitors see the questions and choices; the points and tags stay behind the door.</li>
+      <li><strong>Lead fields map themselves.</strong> Email, first name, last name, phone and business name are recognised by name; a custom field must be mapped on purpose.</li>
+      <li><strong>Bad input is refused politely</strong> — letters in a phone box, an address without an @.</li>
     </ul>
   </div>
 </section>
