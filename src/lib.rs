@@ -63,6 +63,7 @@ pub mod quiz_delivery;
 pub mod quiz_fields;
 pub mod quiz_player;
 pub mod referral_engine;
+pub mod referral_vesting;
 
 pub mod branding;
 pub mod compliance;

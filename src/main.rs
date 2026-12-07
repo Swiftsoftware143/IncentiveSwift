@@ -101,6 +101,7 @@ mod quiz_delivery;
 mod quiz_fields;
 mod quiz_player;
 mod referral_engine;
+pub mod referral_vesting;
 mod secret_box;
 pub mod security;
 mod smtp;
@@ -915,6 +916,27 @@ async fn main() -> anyhow::Result<()> {
             get(handlers::referral_loyalty_handler::get_ladder)
                 .put(handlers::referral_loyalty_handler::put_ladder),
         )
+        // ── WHEN a referral is credited (David, 2026-12-07): verified purchase ────────────────
+        // The console reads the list + the two-mode picker, records an off-platform sale, and
+        // reverses a credit when its payment is refunded. All owner-scoped through
+        // `campaign_for_caller`; a client cannot claim a purchase here — only the payment path
+        // (`/api/payment-webhooks/*`) and the operator door below can.
+        .route(
+            "/api/v1/campaigns/:slug/referral-credits",
+            get(handlers::referral_credits_handler::get_credits),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/referral-credits/settings",
+            put(handlers::referral_credits_handler::put_settings),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/referral-credits/manual-sale",
+            post(handlers::referral_credits_handler::manual_sale),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/referral-credits/reverse",
+            post(handlers::referral_credits_handler::reverse_credit),
+        )
         .route(
             "/api/v1/campaigns/:slug/referral-fraud",
             get(handlers::referral_loyalty_handler::list_fraud),
@@ -1011,7 +1033,7 @@ async fn main() -> anyhow::Result<()> {
             "/api/v1/quizzes/:slug/responses",
             post(crate::quiz_defs::submit),
         )
-        // Quiz -> CRM activation (D3): the config screen, its one-call test, and the delivery log.
+        // Quiz → CRM activation (D3): the config screen, its one-call test, and the delivery log.
         .route(
             "/api/v1/campaigns/:slug/quiz-integration",
             get(crate::quiz_delivery::get_integration).put(crate::quiz_delivery::put_integration),

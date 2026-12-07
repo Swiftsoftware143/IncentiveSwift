@@ -307,24 +307,103 @@ pub async fn credit(state: &AppState, input: Credit<'_>) -> Result<CreditOutcome
         return Ok(CreditOutcome::refused("velocity"));
     }
 
-    // ── Paid. ────────────────────────────────────────────────────────────────────────────────
-    if !input.already_converted {
-        crate::db::viral::mark_referral_converted(
-            &state.db,
-            &input.referral_id,
-            &input.earning_contact_id,
-        )
-        .await?;
+    // ── WHEN does this referral pay? (David, 2026-12-07) ─────────────────────────────────────
+    //
+    // 'verified_purchase' (the default, and David's decision) parks the referral as PENDING and pays
+    // nothing. The money arrives only when the PAYMENT PATH records a verified purchase for the
+    // friend (`referral_vesting::record`). 'signup' keeps the old behaviour, but through the same
+    // ledger, so a second arrival for the same friend cannot pay twice.
+    match vesting_trigger(&camp.config) {
+        "signup" => {
+            let claim = crate::referral_vesting::claim_signup(
+                state,
+                &camp,
+                input.referral_id,
+                referrer,
+                input.earning_contact_id,
+                input.referee_email,
+                input.action_type,
+                &ladder,
+            )
+            .await?;
+            let Some(credit_id) = claim else {
+                // The unique index says this friend was already paid in this campaign.
+                return Ok(CreditOutcome {
+                    status: "already_credited",
+                    referrer_points: 0,
+                    referee_points: 0,
+                    milestone_bonus: 0,
+                    fraud_reason: None,
+                });
+            };
+            let (paid_referrer, paid_referee, milestone) = settle(
+                state,
+                &camp,
+                input.referral_id,
+                referrer,
+                Some(input.earning_contact_id),
+                &ladder,
+                input.action_type,
+            )
+            .await?;
+            crate::referral_vesting::stamp_points(
+                &state.db,
+                credit_id,
+                paid_referrer,
+                paid_referee,
+                &format!("credited on signup via {}", input.action_type),
+            )
+            .await?;
+            Ok(CreditOutcome::paid(paid_referrer, paid_referee, milestone))
+        }
+        _ => {
+            crate::referral_vesting::park_pending(
+                state,
+                &camp,
+                input.referral_id,
+                referrer,
+                input.earning_contact_id,
+                input.referee_email,
+                input.already_converted,
+                input.action_type,
+            )
+            .await?;
+            Ok(CreditOutcome {
+                status: "pending_purchase",
+                referrer_points: 0,
+                referee_points: 0,
+                milestone_bonus: 0,
+                fraud_reason: None,
+            })
+        }
+    }
+}
+
+/// Pay the ladder for ONE referral and record every consequence: the conversion, the credit log, the
+/// balance, the reward log, the referee side, the milestone bonus, the campaign's own milestone engine
+/// and the badges. The ladder, its caps and its floors are untouched by the trigger — this is the SAME
+/// payment code whether the trigger was a signup or a verified purchase.
+pub async fn settle(
+    state: &AppState,
+    camp: &CampaignRef,
+    referral_id: Uuid,
+    referrer: Uuid,
+    earning_contact_id: Option<Uuid>,
+    ladder: &Ladder,
+    action_type: &str,
+) -> Result<(i32, i32, i32), AppError> {
+    if let Some(friend) = earning_contact_id {
+        crate::db::viral::mark_referral_converted(&state.db, &referral_id, &friend).await?;
     }
 
     if ladder.referrer_points > 0 {
         crate::db::viral::log_referral_credit(
             &state.db,
-            &input.referral_id,
+            &referral_id,
             Some(referrer),
             &camp.id,
             None,
-            input.action_type,
+            action_type,
             ladder.referrer_points,
         )
         .await?;
@@ -337,44 +416,48 @@ pub async fn credit(state: &AppState, input: Credit<'_>) -> Result<CreditOutcome
         .await?;
         log_reward(
             &state.db,
-            input.referral_id,
+            referral_id,
             camp.id,
             Some(referrer),
             "referrer",
             ladder.referrer_points,
-            input.action_type,
+            action_type,
         )
         .await;
     }
 
-    if ladder.referee_points > 0 {
-        crate::db::viral::upsert_campaign_points(
-            &state.db,
-            &camp.id,
-            &input.earning_contact_id,
-            ladder.referee_points,
-        )
-        .await?;
-        log_reward(
-            &state.db,
-            input.referral_id,
-            camp.id,
-            Some(input.earning_contact_id),
-            "referee",
-            ladder.referee_points,
-            input.action_type,
-        )
-        .await;
-        sqlx::query(
-            "UPDATE campaign_referrals SET points_to_referee = points_to_referee + $1 WHERE id = $2",
-        )
-        .bind(ladder.referee_points)
-        .bind(input.referral_id)
-        .execute(&state.db)
-        .await?;
+    let mut paid_referee = 0;
+    if let Some(friend) = earning_contact_id {
+        if ladder.referee_points > 0 {
+            crate::db::viral::upsert_campaign_points(
+                &state.db,
+                &camp.id,
+                &friend,
+                ladder.referee_points,
+            )
+            .await?;
+            log_reward(
+                &state.db,
+                referral_id,
+                camp.id,
+                Some(friend),
+                "referee",
+                ladder.referee_points,
+                action_type,
+            )
+            .await;
+            sqlx::query(
+                "UPDATE campaign_referrals SET points_to_referee = points_to_referee + $1 WHERE id = $2",
+            )
+            .bind(ladder.referee_points)
+            .bind(referral_id)
+            .execute(&state.db)
+            .await?;
+            paid_referee = ladder.referee_points;
+        }
     }
 
-    // 5. Milestone: every N converted referrals, once.
+    // Milestone: every N converted referrals, once.
     let mut milestone_bonus = 0;
     if ladder.milestone_count > 0 && ladder.milestone_bonus > 0 {
         let converted = conversions_total(&state.db, camp.id, referrer).await;
@@ -389,7 +472,7 @@ pub async fn credit(state: &AppState, input: Credit<'_>) -> Result<CreditOutcome
             .await?;
             log_reward(
                 &state.db,
-                input.referral_id,
+                referral_id,
                 camp.id,
                 Some(referrer),
                 "milestone",
@@ -410,15 +493,25 @@ pub async fn credit(state: &AppState, input: Credit<'_>) -> Result<CreditOutcome
         .await;
     }
 
-    // 6. Badges: the rule engine reads real totals, so a referral can be the event that earns one.
-    let _ = evaluate_badges(state, &camp, referrer).await;
-    let _ = evaluate_badges(state, &camp, input.earning_contact_id).await;
+    // Badges: the rule engine reads real totals, so a referral can be the event that earns one.
+    let _ = evaluate_badges(state, camp, referrer).await;
+    if let Some(friend) = earning_contact_id {
+        let _ = evaluate_badges(state, camp, friend).await;
+    }
 
-    Ok(CreditOutcome::paid(
-        ladder.referrer_points,
-        ladder.referee_points,
-        milestone_bonus,
-    ))
+    Ok((ladder.referrer_points, paid_referee, milestone_bonus))
+}
+
+/// The trigger that was in force when a referral counted (David, 2026-12-07). Stored per campaign so
+/// one workspace can pay on signup while another waits for a verified purchase.
+pub fn vesting_trigger(config: &Value) -> &'static str {
+    match config
+        .get("referral_vesting_trigger")
+        .and_then(Value::as_str)
+    {
+        Some("signup") => "signup",
+        _ => "verified_purchase",
+    }
 }
 
 async fn same_contact_email(pool: &sqlx::PgPool, contact_id: Uuid, email: &str) -> bool {

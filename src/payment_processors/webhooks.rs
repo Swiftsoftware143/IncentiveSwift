@@ -325,8 +325,47 @@ async fn receive(
                 provider,
                 event = event_id.as_deref().unwrap_or("(no id)"),
                 event_type = event_type.as_deref().unwrap_or("(no type)"),
-                "payment webhook verified and recorded (no money state changed)"
+                "payment webhook verified and recorded"
             );
+            // A VERIFIED delivery is one of only two doors that may vest a referral (David,
+            // 2026-12-07). `classify` decides: a booking, an opt-in or a trial start is not a
+            // purchase and touches nothing. An error here never changes the provider's answer — the
+            // event is already recorded, and the console still shows the referral waiting.
+            if let Some(ev) = crate::referral_vesting::classify(provider, &payload) {
+                let detail = format!(
+                    "{} event {}",
+                    event_type.as_deref().unwrap_or("(no type)"),
+                    event_id.as_deref().unwrap_or("(no id)")
+                );
+                match crate::referral_vesting::record(
+                    state,
+                    crate::referral_vesting::Purchase {
+                        account_id,
+                        source: provider,
+                        kind: ev.kind,
+                        purchase_id: &ev.purchase_id,
+                        buyer_email: &ev.buyer_email,
+                        amount_cents: ev.amount_cents,
+                        currency: &ev.currency,
+                        detail: &detail,
+                    },
+                )
+                .await
+                {
+                    Ok(outcome) => tracing::info!(
+                        provider,
+                        account = %account_id,
+                        outcome = %outcome,
+                        "referral vesting: a verified payment was applied"
+                    ),
+                    Err(e) => tracing::error!(
+                        provider,
+                        account = %account_id,
+                        error = %e,
+                        "referral vesting: a verified payment could not be applied"
+                    ),
+                }
+            }
             reply(
                 StatusCode::OK,
                 json!({
