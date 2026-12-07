@@ -33,10 +33,7 @@ pub async fn quiz_page(
 
     let (name, version_no) = match row {
         Some(r) => (r.get::<String, _>("name"), r.get::<i32, _>("version_no")),
-        None => (
-            "Quiz".to_string(),
-            0,
-        ),
+        None => ("Quiz".to_string(), 0),
     };
 
     let html = include_str!("../www-app/quiz-player.html")

@@ -999,10 +999,7 @@ async fn main() -> anyhow::Result<()> {
             "/api/v1/campaigns/:slug/quiz-backfill",
             post(crate::quiz_defs::backfill),
         )
-        .route(
-            "/q/:slug",
-            get(crate::quiz_player::quiz_page),
-        )
+        .route("/q/:slug", get(crate::quiz_player::quiz_page))
         .route(
             "/api/v1/quizzes/:slug/version",
             get(crate::quiz_defs::get_published),
