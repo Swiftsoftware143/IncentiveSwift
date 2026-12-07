@@ -25,7 +25,7 @@ pub async fn quiz_page(
         "SELECT c.name, v.version_number FROM campaigns c
          JOIN quizzes q ON q.campaign_id = c.id
          JOIN quiz_versions v ON v.id = q.active_version_id
-         WHERE c.slug = $1 AND c.status = 'active'
+         WHERE c.slug = $1 AND c.status = 'active' AND q.tenant_id = c.account_id
          LIMIT 1",
     )
     .bind(&slug)

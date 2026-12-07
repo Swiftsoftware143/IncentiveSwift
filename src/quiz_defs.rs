@@ -422,6 +422,7 @@ async fn ensure_quiz(pool: &sqlx::PgPool, campaign_id: Uuid) -> Result<(Uuid, Uu
          SELECT c.account_id, c.id, c.slug, c.name, 'draft'
            FROM campaigns c WHERE c.id = $1
          ON CONFLICT (campaign_id) DO UPDATE SET slug = quizzes.slug
+          WHERE quizzes.tenant_id = EXCLUDED.tenant_id
          RETURNING id, tenant_id",
     )
     .bind(campaign_id)
@@ -452,10 +453,11 @@ async fn ensure_draft(
 ) -> Result<(Uuid, Value), AppError> {
     if let Some(row) = sqlx::query(
         "SELECT id, schema FROM quiz_versions
-          WHERE quiz_id = $1 AND published_at IS NULL
+          WHERE quiz_id = $1 AND tenant_id = $2 AND published_at IS NULL
           ORDER BY version_number DESC LIMIT 1",
     )
     .bind(quiz_id)
+    .bind(tenant_id)
     .fetch_optional(pool)
     .await?
     {
@@ -463,10 +465,11 @@ async fn ensure_draft(
     }
     let seed: Value = sqlx::query_scalar(
         "SELECT v.schema FROM quizzes q
-           JOIN quiz_versions v ON v.id = q.active_version_id
-          WHERE q.id = $1",
+           JOIN quiz_versions v ON v.id = q.active_version_id AND v.tenant_id = q.tenant_id
+          WHERE q.id = $1 AND q.tenant_id = $2",
     )
     .bind(quiz_id)
+    .bind(tenant_id)
     .fetch_optional(pool)
     .await?
     .unwrap_or_else(|| json!({"start": "", "steps": {}}));
@@ -475,7 +478,7 @@ async fn ensure_draft(
         "INSERT INTO quiz_versions (tenant_id, quiz_id, version_number, schema, schema_version,
                                     body_hash)
          SELECT $3, $1, COALESCE(MAX(version_number),0)+1, $2, 1, $4
-           FROM quiz_versions WHERE quiz_id = $1
+           FROM quiz_versions WHERE quiz_id = $1 AND tenant_id = $3
          RETURNING id",
     )
     .bind(quiz_id)
@@ -498,9 +501,10 @@ pub async fn get_draft(
     let latest: Option<i32> = sqlx::query_scalar(
         "SELECT MAX(v.version_number) FROM quiz_versions v
            JOIN quizzes q ON q.id = v.quiz_id
-          WHERE q.campaign_id = $1 AND v.published_at IS NOT NULL",
+          WHERE q.campaign_id = $1 AND q.tenant_id = $2 AND v.published_at IS NOT NULL",
     )
     .bind(campaign.id)
+    .bind(campaign.account_id)
     .fetch_one(&state.db)
     .await?;
     // What a Stage-1 backfill would have to work with. Shown on the screen so "nothing to convert" is
@@ -534,11 +538,12 @@ pub async fn put_draft(
     let sum = checksum(&doc);
     sqlx::query(
         "UPDATE quiz_versions SET schema = $2, body_hash = $3
-          WHERE id = $1 AND published_at IS NULL",
+          WHERE id = $1 AND tenant_id = $4 AND published_at IS NULL",
     )
     .bind(draft_id)
     .bind(&doc)
     .bind(&sum)
+    .bind(campaign.account_id)
     .execute(&state.db)
     .await?;
     Ok(Json(json!({
@@ -573,10 +578,11 @@ pub async fn publish_for_campaign(
 
     let latest: Option<(i32, String)> = sqlx::query_as(
         "SELECT version_number, body_hash FROM quiz_versions
-          WHERE quiz_id = $1 AND published_at IS NOT NULL
+          WHERE quiz_id = $1 AND tenant_id = $2 AND published_at IS NOT NULL
           ORDER BY version_number DESC LIMIT 1",
     )
     .bind(quiz_id)
+    .bind(tenant_id)
     .fetch_optional(pool)
     .await?;
     if let Some((no, latest_sum)) = &latest {
@@ -590,16 +596,19 @@ pub async fn publish_for_campaign(
     let mut tx = pool.begin().await?;
     // The draft gives up its number so the published row takes the next one. Same document either
     // way — one row per version is the whole point of the model.
-    sqlx::query("DELETE FROM quiz_versions WHERE id = $1 AND published_at IS NULL")
-        .bind(draft_id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "DELETE FROM quiz_versions WHERE id = $1 AND tenant_id = $2 AND published_at IS NULL",
+    )
+    .bind(draft_id)
+    .bind(tenant_id)
+    .execute(&mut *tx)
+    .await?;
     let row = sqlx::query(
         "INSERT INTO quiz_versions
              (tenant_id, quiz_id, version_number, schema, schema_version, body_hash, published_at,
               published_by)
          SELECT $1, $2, COALESCE(MAX(version_number),0)+1, $3, 1, $4, now(), $5
-           FROM quiz_versions WHERE quiz_id = $2
+           FROM quiz_versions WHERE quiz_id = $2 AND tenant_id = $1
          RETURNING id, version_number, published_at",
     )
     .bind(tenant_id)
@@ -618,10 +627,11 @@ pub async fn publish_for_campaign(
     let version_id = row.get::<Uuid, _>("id");
     sqlx::query(
         "UPDATE quizzes SET active_version_id = $2, status = 'published', updated_at = now()
-          WHERE id = $1",
+          WHERE id = $1 AND tenant_id = $3",
     )
     .bind(quiz_id)
     .bind(version_id)
+    .bind(tenant_id)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -869,9 +879,10 @@ pub async fn backfill(
     let existing: Option<i32> = sqlx::query_scalar(
         "SELECT MAX(v.version_number) FROM quiz_versions v
            JOIN quizzes q ON q.id = v.quiz_id
-          WHERE q.campaign_id = $1 AND v.published_at IS NOT NULL",
+          WHERE q.campaign_id = $1 AND q.tenant_id = $2 AND v.published_at IS NOT NULL",
     )
     .bind(campaign.id)
+    .bind(campaign.account_id)
     .fetch_one(&state.db)
     .await?;
     if let Some(no) = existing {
@@ -920,11 +931,12 @@ pub async fn backfill(
     let (draft_id, _seed) = ensure_draft(&state.db, quiz_id, tenant_id).await?;
     sqlx::query(
         "UPDATE quiz_versions SET schema = $2, body_hash = $3
-          WHERE id = $1 AND published_at IS NULL",
+          WHERE id = $1 AND tenant_id = $4 AND published_at IS NULL",
     )
     .bind(draft_id)
     .bind(&doc)
     .bind(&sum)
+    .bind(campaign.account_id)
     .execute(&state.db)
     .await?;
     let p = publish_for_campaign(
@@ -970,14 +982,16 @@ async fn public_campaign(
 
 async fn published_version(
     state: &AppState,
-    campaign_id: Uuid,
+    campaign: &crate::db::campaigns::Campaign,
 ) -> Result<(Uuid, i32, Value), AppError> {
     let row = sqlx::query(
         "SELECT v.id, v.version_number, v.schema
            FROM quizzes q JOIN quiz_versions v ON v.id = q.active_version_id
-          WHERE q.campaign_id = $1",
+          WHERE q.campaign_id = $1 AND q.tenant_id = $2
+            AND v.tenant_id = q.tenant_id",
     )
-    .bind(campaign_id)
+    .bind(campaign.id)
+    .bind(campaign.account_id)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("This campaign has no published quiz yet.".into()))?;
@@ -995,7 +1009,7 @@ pub async fn get_published(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let campaign = public_campaign(&state, &slug).await?;
-    let (version_id, version_no, document) = published_version(&state, campaign.id).await?;
+    let (version_id, version_no, document) = published_version(&state, &campaign).await?;
     // The version id IS the validator: a page rendered from v3 can never be scored against v4, because
     // the submit refuses a version_id that is no longer the published one.
     let etag = format!("\"{version_id}\"");
@@ -1068,7 +1082,7 @@ pub async fn submit(
 ) -> Result<Json<Value>, AppError> {
     crate::anti_fraud::guard_capture("quiz_submit", &headers, body.email.as_deref())?;
     let campaign = public_campaign(&state, &slug).await?;
-    let (version_id, version_no, document) = published_version(&state, campaign.id).await?;
+    let (version_id, version_no, document) = published_version(&state, &campaign).await?;
 
     if let Some(given) = body.version_id.as_deref() {
         if given.trim() != version_id.to_string() {
@@ -1125,10 +1139,12 @@ pub async fn submit(
 
     // ACT ASYNC (D3, card t_de9af479): the visitor gets their result now; a delivery job carries the
     // lead outward. Never an HTTP call in this path — a slow CRM must not freeze a quiz.
-    let quiz_id: Uuid = sqlx::query_scalar("SELECT quiz_id FROM quiz_versions WHERE id = $1")
-        .bind(version_id)
-        .fetch_one(&state.db)
-        .await?;
+    let quiz_id: Uuid =
+        sqlx::query_scalar("SELECT quiz_id FROM quiz_versions WHERE id = $1 AND tenant_id = $2")
+            .bind(version_id)
+            .bind(campaign.account_id)
+            .fetch_one(&state.db)
+            .await?;
     crate::quiz_delivery::enqueue_completed(
         &state.db,
         &crate::quiz_delivery::Completed {
