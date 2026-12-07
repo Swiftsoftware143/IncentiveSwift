@@ -369,6 +369,11 @@ a row and the console's Vouchers tab could never show one. All three paths now a
 | `/api/v1/campaigns/:slug/milestones` | GET/POST | List/create milestone rewards |
 | `/api/v1/campaigns/:slug/milestones/:id` | PUT/DELETE | Update/delete milestone |
 | `/api/v1/campaigns/:slug/questions` | GET/POST | Quiz trivia questions |
+| `/api/v1/campaigns/:slug/quiz-draft` | GET/PUT | Versioned quiz definition — working draft (JSON DAG) |
+| `/api/v1/campaigns/:slug/quiz-publish` | POST | Freeze the draft as the next immutable version |
+| `/api/v1/campaigns/:slug/quiz-versions` | GET | Version history (number, checksum, published at) |
+| `/api/v1/campaigns/:slug/quiz-versions/:version_id` | GET | The exact frozen JSON + recomputed checksum |
+| `/api/v1/campaigns/:slug/quiz-backfill` | POST | Convert legacy question rows into published v1 (refuses if one exists) |
 | `/api/v1/campaigns/:slug/custom-fields` | GET/POST | Custom entry fields |
 | `/api/v1/campaigns/:slug/marketing-boost` | GET/PUT | Marketing webhook config |
 

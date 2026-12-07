@@ -6765,6 +6765,224 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
             },
         );
     }
+    // incentiveswift_get_quiz_versions ─────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_quiz_versions",
+                "Versioned quiz definitions for one campaign: the working draft's step count, the latest published version number, and the version history with each version's checksum. A published version can never be edited — editing means publishing the next one.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "campaign": { "type": "string" } },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let row: Option<(Uuid, String)> = sqlx::query_as(
+                        "SELECT id, name FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let (cid, name) = row.ok_or(ToolError::NotFound)?;
+                    let steps: Option<i32> = sqlx::query_scalar(
+                        "SELECT COALESCE(jsonb_object_length(draft->'steps'),0) FROM quiz_definitions WHERE campaign_id = $1",
+                    )
+                    .bind(cid)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let rows = sqlx::query(
+                        "SELECT id, version_no, checksum, published_at FROM quiz_definition_versions
+                         WHERE campaign_id = $1 ORDER BY version_no DESC",
+                    )
+                    .bind(cid)
+                    .fetch_all(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let versions: Vec<Value> = rows
+                        .iter()
+                        .map(|r| {
+                            json!({
+                                "version_id": r.get::<Uuid, _>("id"),
+                                "version_no": r.get::<i32, _>("version_no"),
+                                "checksum": r.get::<String, _>("checksum"),
+                                "published_at": r.get::<DateTime<Utc>, _>("published_at"),
+                            })
+                        })
+                        .collect();
+                    Ok(json!({
+                        "campaign": name,
+                        "draft_steps": steps.unwrap_or(0),
+                        "latest_version_no": versions.first().and_then(|v| v.get("version_no")).cloned(),
+                        "versions": versions,
+                        "guide": "Publish from the Quiz versions screen (or publish_quiz_version). The player reads the published version, never the draft."
+                    }))
+                })
+            },
+        );
+    }
+
+    // incentiveswift_get_quiz_version ──────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_quiz_version",
+                "The exact frozen JSON of one published quiz version, with its checksum recomputed so 'what was published is what a reader gets' is checkable. Omit version_id for the latest published version.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "campaign": { "type": "string" },
+                    "version_id": { "type": "string" }
+                },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let wanted = args
+                        .get("version_id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let row: Option<(Uuid, String)> = sqlx::query_as(
+                        "SELECT id, name FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let (cid, name) = row.ok_or(ToolError::NotFound)?;
+                    let version = sqlx::query(
+                        "SELECT id, version_no, document, checksum, published_at
+                           FROM quiz_definition_versions
+                          WHERE campaign_id = $1 AND ($2::text IS NULL OR id::text = $2)
+                          ORDER BY version_no DESC LIMIT 1",
+                    )
+                    .bind(cid)
+                    .bind(&wanted)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                    .ok_or(ToolError::NotFound)?;
+                    let document: Value = version.get("document");
+                    let stored: String = version.get("checksum");
+                    let now = crate::quiz_defs::checksum_public(&document);
+                    Ok(json!({
+                        "campaign": name,
+                        "version_id": version.get::<Uuid, _>("id"),
+                        "version_no": version.get::<i32, _>("version_no"),
+                        "published_at": version.get::<DateTime<Utc>, _>("published_at"),
+                        "checksum": stored,
+                        "checksum_now": now,
+                        "unchanged": stored == now,
+                        "document": document,
+                    }))
+                })
+            },
+        );
+    }
+
+    // incentiveswift_publish_quiz_version ─────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_publish_quiz_version",
+                "Freeze a campaign's working quiz draft as the next immutable version. Refuses when the draft is empty, invalid, or identical to the latest published version. A published version can never be edited afterwards.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "campaign": { "type": "string" } },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
+                    let row: Option<(Uuid, String, String)> = sqlx::query_as(
+                        "SELECT id, name, slug FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    )
+                    .bind(account)
+                    .bind(&ident)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let (cid, name, slug) = row.ok_or(ToolError::NotFound)?;
+                    let definition: Option<(Uuid, Value)> = sqlx::query_as(
+                        "SELECT id, draft FROM quiz_definitions WHERE campaign_id = $1",
+                    )
+                    .bind(cid)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let (definition_id, draft) = definition.ok_or_else(|| {
+                        ToolError::Invalid(
+                            "This campaign has no quiz draft yet. Save one on the Quiz versions screen first."
+                                .into(),
+                        )
+                    })?;
+                    crate::quiz_defs::validate_for_publish(&draft)
+                        .map_err(|e| ToolError::Invalid(e.to_string()))?;
+                    let sum = crate::quiz_defs::checksum_public(&draft);
+                    let latest: Option<(i32, String)> = sqlx::query_as(
+                        "SELECT version_no, checksum FROM quiz_definition_versions
+                          WHERE definition_id = $1 ORDER BY version_no DESC LIMIT 1",
+                    )
+                    .bind(definition_id)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    if let Some((no, latest_sum)) = &latest {
+                        if latest_sum == &sum {
+                            return Err(ToolError::Invalid(format!(
+                                "The draft is identical to version {no} — there is nothing to publish."
+                            )));
+                        }
+                    }
+                    let inserted = sqlx::query(
+                        "INSERT INTO quiz_definition_versions
+                             (definition_id, campaign_id, version_no, document, checksum)
+                         SELECT $1, $2, COALESCE(MAX(version_no),0)+1, $3, $4
+                           FROM quiz_definition_versions WHERE definition_id = $1
+                         RETURNING id, version_no",
+                    )
+                    .bind(definition_id)
+                    .bind(cid)
+                    .bind(&draft)
+                    .bind(&sum)
+                    .fetch_one(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    Ok(json!({
+                        "published": true,
+                        "campaign": name,
+                        "campaign_slug": slug,
+                        "version_id": inserted.get::<Uuid, _>("id"),
+                        "version_no": inserted.get::<i32, _>("version_no"),
+                        "checksum": sum,
+                    }))
+                })
+            },
+        );
+    }
     reg
 }
 

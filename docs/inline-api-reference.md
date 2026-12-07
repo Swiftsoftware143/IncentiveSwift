@@ -438,6 +438,27 @@ NAME and is find-or-created for the account, `""` clears it on `PUT`.
 | GET | `/play/:campaign_id/questions` | None | `quiz_handler::play_campaign_questions` | Play questions |
 | POST | `/quiz/:campaign_id/submit` | None | `quiz_handler::submit_quiz` | Submit quiz |
 
+### Versioned definitions (quiz v2)
+
+A quiz can also be defined as one JSON DAG and published as immutable versions. Responses bind to the
+version the visitor saw, so editing a question never rewrites a past score. The legacy endpoints above
+keep working unchanged until the versioned player replaces them.
+
+| Method | Path | Auth | Handler | Description |
+|--------|------|------|---------|-------------|
+| GET | `/campaigns/:slug/quiz-draft` | JWT | `quiz_defs::get_draft` | Working draft + latest version no + legacy question count |
+| PUT | `/campaigns/:slug/quiz-draft` | JWT | `quiz_defs::put_draft` | Replace the draft (validated: UUID keys, resolvable links, clean tags) |
+| POST | `/campaigns/:slug/quiz-publish` | JWT | `quiz_defs::publish` | Freeze the draft as the next immutable version (409 when unchanged) |
+| GET | `/campaigns/:slug/quiz-versions` | JWT | `quiz_defs::list_versions` | Version history |
+| GET | `/campaigns/:slug/quiz-versions/:version_id` | JWT | `quiz_defs::get_version` | Exact frozen JSON + checksum recomputed (`unchanged`) |
+| POST | `/campaigns/:slug/quiz-backfill` | JWT | `quiz_defs::backfill` | Legacy `questions` rows → published v1; refuses if a version exists |
+| GET | `/quizzes/:slug/version` | None | `quiz_defs::get_published` | PUBLIC, cacheable (ETag = version id), answer-free projection |
+| POST | `/quizzes/:slug/responses` | None | `quiz_defs::submit` | PUBLIC submit; the path is validated against the published version |
+
+`POST /quizzes/:slug/responses` body: `{"version_id": "<optional>", "email": "<optional>", "answers": {"<step uuid>": "<option uuid>" | ["<option uuid>", …] | "free text"}}`. An answer to a step
+that is not on the path the visitor's own answers built is refused with 400 — a client cannot post
+answers to questions it never saw.
+
 ## SMS Channel
 
 | Method | Path | Auth | Handler | Description |

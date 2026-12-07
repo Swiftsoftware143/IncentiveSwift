@@ -991,6 +991,14 @@ async fn main() -> anyhow::Result<()> {
             get(crate::quiz_defs::list_versions),
         )
         .route(
+            "/api/v1/campaigns/:slug/quiz-versions/:version_id",
+            get(crate::quiz_defs::get_version),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/quiz-backfill",
+            post(crate::quiz_defs::backfill),
+        )
+        .route(
             "/api/v1/quizzes/:slug/version",
             get(crate::quiz_defs::get_published),
         )
