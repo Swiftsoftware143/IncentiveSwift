@@ -1,11 +1,13 @@
 //! Versioned quiz definitions — the write/read arm for ARCHITECTURE.md D1 + D2 (kanban t_3a94edb4).
 //!
 //! The model, in one paragraph: a quiz is a JSON DAG (`{"start": <step uuid>, "steps": {<uuid>: {...}}}`)
-//! held as a mutable DRAFT on `quiz_definitions`. Publishing copies the draft into
-//! `quiz_definition_versions` and freezes it — a published version can never change (a DB trigger
-//! refuses it), so editing means publishing version N+1. Every completed play writes one
-//! `quiz_responses` row bound to the version the visitor actually saw, which is what makes a disputed
-//! score reproducible a year later.
+//! held in `quiz_versions` — the whole question tree lives in that row's `schema` jsonb. A row with
+//! `published_at IS NULL` is the working DRAFT; publishing INSERTs a published version and points
+//! `quizzes.active_version_id` at it, so editing means publishing version N+1 and a published version
+//! can never change (a DB trigger refuses UPDATE/DELETE on it). Every completed play writes one
+//! `quiz_sessions` row bound to the version the visitor actually saw, which is what makes a disputed
+//! score reproducible a year later. Every row carries `tenant_id` (the account) and every index leads
+//! with it.
 //!
 //! Every question AND every option carries an immutable UUID, so re-ordering or re-wording never
 //! breaks a logic link. Step shape:
@@ -411,21 +413,78 @@ fn walk(
 
 // ── draft (operator) ────────────────────────────────────────────────────────────────────────────
 
+/// The quiz row that belongs to a campaign, created on first touch. `campaigns` stays the owner of
+/// record (it is where the slug and the account live), so the quiz carries the 1:1 link plus the
+/// account as `tenant_id` — the column every index and every scope leads with.
+async fn ensure_quiz(pool: &sqlx::PgPool, campaign_id: Uuid) -> Result<(Uuid, Uuid), AppError> {
+    let (quiz_id, tenant_id): (Uuid, Uuid) = sqlx::query_as(
+        "INSERT INTO quizzes (tenant_id, campaign_id, slug, title, status)
+         SELECT c.account_id, c.id, c.slug, c.name, 'draft'
+           FROM campaigns c WHERE c.id = $1
+         ON CONFLICT (campaign_id) DO UPDATE SET slug = quizzes.slug
+         RETURNING id, tenant_id",
+    )
+    .bind(campaign_id)
+    .fetch_one(pool)
+    .await?;
+    Ok((quiz_id, tenant_id))
+}
+
 async fn ensure_definition(
     state: &AppState,
     campaign_id: Uuid,
-    name: &str,
+    _name: &str,
 ) -> Result<(Uuid, Value), AppError> {
-    let row = sqlx::query(
-        "INSERT INTO quiz_definitions (campaign_id, name) VALUES ($1,$2)
-         ON CONFLICT (campaign_id) DO UPDATE SET name = quiz_definitions.name
-         RETURNING id, draft",
+    let (quiz_id, tenant_id) = ensure_quiz(&state.db, campaign_id).await?;
+    ensure_draft(&state.db, quiz_id, tenant_id).await
+}
+
+/// The working draft of a quiz, created on demand.
+///
+/// The draft is a `quiz_versions` row with `published_at IS NULL` — the question tree has exactly one
+/// home in this schema, and a draft is a version that has not been frozen yet. A new draft is seeded
+/// from the LIVE version so authoring starts from what visitors are getting, never from an empty
+/// document that would silently publish an empty quiz.
+async fn ensure_draft(
+    pool: &sqlx::PgPool,
+    quiz_id: Uuid,
+    tenant_id: Uuid,
+) -> Result<(Uuid, Value), AppError> {
+    if let Some(row) = sqlx::query(
+        "SELECT id, schema FROM quiz_versions
+          WHERE quiz_id = $1 AND published_at IS NULL
+          ORDER BY version_number DESC LIMIT 1",
     )
-    .bind(campaign_id)
-    .bind(name)
-    .fetch_one(&state.db)
+    .bind(quiz_id)
+    .fetch_optional(pool)
+    .await?
+    {
+        return Ok((row.get::<Uuid, _>("id"), row.get::<Value, _>("schema")));
+    }
+    let seed: Value = sqlx::query_scalar(
+        "SELECT v.schema FROM quizzes q
+           JOIN quiz_versions v ON v.id = q.active_version_id
+          WHERE q.id = $1",
+    )
+    .bind(quiz_id)
+    .fetch_optional(pool)
+    .await?
+    .unwrap_or_else(|| json!({"start": "", "steps": {}}));
+    let hash = checksum(&seed);
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO quiz_versions (tenant_id, quiz_id, version_number, schema, schema_version,
+                                    body_hash)
+         SELECT $3, $1, COALESCE(MAX(version_number),0)+1, $2, 1, $4
+           FROM quiz_versions WHERE quiz_id = $1
+         RETURNING id",
+    )
+    .bind(quiz_id)
+    .bind(&seed)
+    .bind(tenant_id)
+    .bind(&hash)
+    .fetch_one(pool)
     .await?;
-    Ok((row.get::<Uuid, _>("id"), row.get::<Value, _>("draft")))
+    Ok((id, seed))
 }
 
 /// GET /api/v1/campaigns/{slug}/quiz-draft — the mutable working copy + the latest published version.
@@ -435,9 +494,11 @@ pub async fn get_draft(
     Path(slug): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &slug, &user).await?;
-    let (_id, draft) = ensure_definition(&state, campaign.id, &campaign.name).await?;
+    let (_draft_id, draft) = ensure_definition(&state, campaign.id, &campaign.name).await?;
     let latest: Option<i32> = sqlx::query_scalar(
-        "SELECT MAX(version_no) FROM quiz_definition_versions WHERE campaign_id = $1",
+        "SELECT MAX(v.version_number) FROM quiz_versions v
+           JOIN quizzes q ON q.id = v.quiz_id
+          WHERE q.campaign_id = $1 AND v.published_at IS NOT NULL",
     )
     .bind(campaign.id)
     .fetch_one(&state.db)
@@ -469,38 +530,54 @@ pub async fn put_draft(
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &slug, &user).await?;
     let doc = body.get("draft").cloned().unwrap_or(body);
     validate_document(&doc)?;
-    ensure_definition(&state, campaign.id, &campaign.name).await?;
+    let (draft_id, _current) = ensure_definition(&state, campaign.id, &campaign.name).await?;
+    let sum = checksum(&doc);
     sqlx::query(
-        "UPDATE quiz_definitions SET draft = $2, draft_updated_at = now() WHERE campaign_id = $1",
+        "UPDATE quiz_versions SET schema = $2, body_hash = $3
+          WHERE id = $1 AND published_at IS NULL",
     )
-    .bind(campaign.id)
+    .bind(draft_id)
     .bind(&doc)
+    .bind(&sum)
     .execute(&state.db)
     .await?;
     Ok(Json(json!({
         "saved": true,
         "steps": doc["steps"].as_object().map(|m| m.len()).unwrap_or(0),
-        "checksum": checksum(&doc),
+        "checksum": sum,
     })))
 }
 
-/// POST /api/v1/campaigns/{slug}/quiz-publish — freeze the draft as the next immutable version.
-pub async fn publish(
-    State(state): State<AppState>,
-    user: crate::security::auth::AuthenticatedUser,
-    Path(slug): Path<String>,
-) -> Result<Json<Value>, AppError> {
-    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &slug, &user).await?;
-    let (definition_id, draft) = ensure_definition(&state, campaign.id, &campaign.name).await?;
-    validate_document(&draft)?;
+/// The row a publish produced: what the caller (and the console) needs to name it.
+pub struct Published {
+    pub version_id: Uuid,
+    pub version_number: i32,
+    pub checksum: String,
+    pub published_at: chrono::DateTime<chrono::Utc>,
+}
 
+/// Freeze a quiz's draft as the next immutable version and make it live.
+///
+/// ONE publish path for every door (HTTP + MCP). It never UPDATEs a published row: it INSERTs the new
+/// version, points `quizzes.active_version_id` at it, and drops the draft row — which is unpublished
+/// by definition, so the immutability rule (`published_at IS NOT NULL` cannot change) is not bent.
+pub async fn publish_for_campaign(
+    pool: &sqlx::PgPool,
+    campaign_id: Uuid,
+    published_by: Option<Uuid>,
+) -> Result<Published, AppError> {
+    let (quiz_id, tenant_id) = ensure_quiz(pool, campaign_id).await?;
+    let (draft_id, draft) = ensure_draft(pool, quiz_id, tenant_id).await?;
+    validate_document(&draft)?;
     let sum = checksum(&draft);
+
     let latest: Option<(i32, String)> = sqlx::query_as(
-        "SELECT version_no, checksum FROM quiz_definition_versions
-         WHERE definition_id = $1 ORDER BY version_no DESC LIMIT 1",
+        "SELECT version_number, body_hash FROM quiz_versions
+          WHERE quiz_id = $1 AND published_at IS NOT NULL
+          ORDER BY version_number DESC LIMIT 1",
     )
-    .bind(definition_id)
-    .fetch_optional(&state.db)
+    .bind(quiz_id)
+    .fetch_optional(pool)
     .await?;
     if let Some((no, latest_sum)) = &latest {
         if latest_sum == &sum {
@@ -510,22 +587,27 @@ pub async fn publish(
         }
     }
 
-    // MAX+1 inside the INSERT: one statement decides the number it writes. A simultaneous publish can
-    // still lose the race on the unique index, and that failure is a 409 the caller retries — never a
-    // 500 and never two versions with one number.
+    let mut tx = pool.begin().await?;
+    // The draft gives up its number so the published row takes the next one. Same document either
+    // way — one row per version is the whole point of the model.
+    sqlx::query("DELETE FROM quiz_versions WHERE id = $1 AND published_at IS NULL")
+        .bind(draft_id)
+        .execute(&mut *tx)
+        .await?;
     let row = sqlx::query(
-        "INSERT INTO quiz_definition_versions
-             (definition_id, campaign_id, version_no, document, checksum, published_by)
-         SELECT $1, $2, COALESCE(MAX(version_no),0)+1, $3, $4, $5
-           FROM quiz_definition_versions WHERE definition_id = $1
-         RETURNING id, version_no, published_at",
+        "INSERT INTO quiz_versions
+             (tenant_id, quiz_id, version_number, schema, schema_version, body_hash, published_at,
+              published_by)
+         SELECT $1, $2, COALESCE(MAX(version_number),0)+1, $3, 1, $4, now(), $5
+           FROM quiz_versions WHERE quiz_id = $2
+         RETURNING id, version_number, published_at",
     )
-    .bind(definition_id)
-    .bind(campaign.id)
+    .bind(tenant_id)
+    .bind(quiz_id)
     .bind(&draft)
     .bind(&sum)
-    .bind(Uuid::parse_str(&user.account_id).ok())
-    .fetch_one(&state.db)
+    .bind(published_by)
+    .fetch_one(&mut *tx)
     .await
     .map_err(|e| match e {
         sqlx::Error::Database(ref d) if d.is_unique_violation() => AppError::Conflict(
@@ -533,13 +615,44 @@ pub async fn publish(
         ),
         other => AppError::from(other),
     })?;
+    let version_id = row.get::<Uuid, _>("id");
+    sqlx::query(
+        "UPDATE quizzes SET active_version_id = $2, status = 'published', updated_at = now()
+          WHERE id = $1",
+    )
+    .bind(quiz_id)
+    .bind(version_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
 
+    Ok(Published {
+        version_id,
+        version_number: row.get::<i32, _>("version_number"),
+        checksum: sum,
+        published_at: row.get::<chrono::DateTime<chrono::Utc>, _>("published_at"),
+    })
+}
+
+/// POST /api/v1/campaigns/{slug}/quiz-publish — freeze the draft as the next immutable version.
+pub async fn publish(
+    State(state): State<AppState>,
+    user: crate::security::auth::AuthenticatedUser,
+    Path(slug): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &slug, &user).await?;
+    let p = publish_for_campaign(
+        &state.db,
+        campaign.id,
+        Uuid::parse_str(&user.account_id).ok(),
+    )
+    .await?;
     Ok(Json(json!({
         "published": true,
-        "version_id": row.get::<Uuid, _>("id"),
-        "version_no": row.get::<i32, _>("version_no"),
-        "checksum": sum,
-        "published_at": row.get::<chrono::DateTime<chrono::Utc>, _>("published_at"),
+        "version_id": p.version_id,
+        "version_no": p.version_number,
+        "checksum": p.checksum,
+        "published_at": p.published_at,
     })))
 }
 
@@ -551,10 +664,13 @@ pub async fn list_versions(
 ) -> Result<Json<Value>, AppError> {
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &slug, &user).await?;
     let rows = sqlx::query(
-        "SELECT id, version_no, checksum, published_at FROM quiz_definition_versions
-         WHERE campaign_id = $1 ORDER BY version_no DESC",
+        "SELECT v.id, v.version_number, v.body_hash, v.published_at
+           FROM quiz_versions v JOIN quizzes q ON q.id = v.quiz_id
+          WHERE q.campaign_id = $1 AND q.tenant_id = $2 AND v.published_at IS NOT NULL
+          ORDER BY v.version_number DESC",
     )
     .bind(campaign.id)
+    .bind(campaign.account_id)
     .fetch_all(&state.db)
     .await?;
     let items: Vec<Value> = rows
@@ -562,8 +678,8 @@ pub async fn list_versions(
         .map(|r| {
             json!({
                 "version_id": r.get::<Uuid, _>("id"),
-                "version_no": r.get::<i32, _>("version_no"),
-                "checksum": r.get::<String, _>("checksum"),
+                "version_no": r.get::<i32, _>("version_number"),
+                "checksum": r.get::<String, _>("body_hash"),
                 "published_at": r.get::<chrono::DateTime<chrono::Utc>, _>("published_at"),
             })
         })
@@ -583,20 +699,23 @@ pub async fn get_version(
     let version_id = Uuid::parse_str(raw_version.trim())
         .map_err(|_| AppError::NotFound("No such quiz version for this campaign.".into()))?;
     let row = sqlx::query(
-        "SELECT id, version_no, document, checksum, published_at FROM quiz_definition_versions
-         WHERE id = $1 AND campaign_id = $2",
+        "SELECT v.id, v.version_number, v.schema, v.body_hash, v.published_at
+           FROM quiz_versions v JOIN quizzes q ON q.id = v.quiz_id
+          WHERE v.id = $1 AND q.campaign_id = $2 AND q.tenant_id = $3
+            AND v.published_at IS NOT NULL",
     )
     .bind(version_id)
     .bind(campaign.id)
+    .bind(campaign.account_id)
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("No such quiz version for this campaign.".into()))?;
-    let document: Value = row.get("document");
-    let stored: String = row.get("checksum");
+    let document: Value = row.get("schema");
+    let stored: String = row.get("body_hash");
     let now = checksum(&document);
     Ok(Json(json!({
         "version_id": version_id,
-        "version_no": row.get::<i32, _>("version_no"),
+        "version_no": row.get::<i32, _>("version_number"),
         "published_at": row.get::<chrono::DateTime<chrono::Utc>, _>("published_at"),
         "checksum": stored,
         "checksum_now": now,
@@ -748,7 +867,9 @@ pub async fn backfill(
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &slug, &user).await?;
 
     let existing: Option<i32> = sqlx::query_scalar(
-        "SELECT MAX(version_no) FROM quiz_definition_versions WHERE campaign_id = $1",
+        "SELECT MAX(v.version_number) FROM quiz_versions v
+           JOIN quizzes q ON q.id = v.quiz_id
+          WHERE q.campaign_id = $1 AND v.published_at IS NOT NULL",
     )
     .bind(campaign.id)
     .fetch_one(&state.db)
@@ -793,30 +914,31 @@ pub async fn backfill(
     };
     validate_document(&doc)?;
     let sum = checksum(&doc);
-    let (definition_id, _draft) = ensure_definition(&state, campaign.id, &campaign.name).await?;
-    sqlx::query("UPDATE quiz_definitions SET draft = $2, draft_updated_at = now() WHERE id = $1")
-        .bind(definition_id)
-        .bind(&doc)
-        .execute(&state.db)
-        .await?;
-    let row = sqlx::query(
-        "INSERT INTO quiz_definition_versions
-             (definition_id, campaign_id, version_no, document, checksum, published_by)
-         VALUES ($1,$2,1,$3,$4,$5) RETURNING id",
+    // Seed the working draft with the converted document, then publish it as v1 through the ONE
+    // publish path — a backfill can never write a version the normal door could not have written.
+    let (quiz_id, tenant_id) = ensure_quiz(&state.db, campaign.id).await?;
+    let (draft_id, _seed) = ensure_draft(&state.db, quiz_id, tenant_id).await?;
+    sqlx::query(
+        "UPDATE quiz_versions SET schema = $2, body_hash = $3
+          WHERE id = $1 AND published_at IS NULL",
     )
-    .bind(definition_id)
-    .bind(campaign.id)
+    .bind(draft_id)
     .bind(&doc)
     .bind(&sum)
-    .bind(Uuid::parse_str(&user.account_id).ok())
-    .fetch_one(&state.db)
+    .execute(&state.db)
+    .await?;
+    let p = publish_for_campaign(
+        &state.db,
+        campaign.id,
+        Uuid::parse_str(&user.account_id).ok(),
+    )
     .await?;
     Ok(Json(json!({
         "backfilled": true,
-        "version_id": row.get::<Uuid, _>("id"),
-        "version_no": 1,
+        "version_id": p.version_id,
+        "version_no": p.version_number,
         "steps": legacy.len(),
-        "checksum": sum,
+        "checksum": p.checksum,
     })))
 }
 
@@ -851,8 +973,9 @@ async fn published_version(
     campaign_id: Uuid,
 ) -> Result<(Uuid, i32, Value), AppError> {
     let row = sqlx::query(
-        "SELECT id, version_no, document FROM quiz_definition_versions
-         WHERE campaign_id = $1 ORDER BY version_no DESC LIMIT 1",
+        "SELECT v.id, v.version_number, v.schema
+           FROM quizzes q JOIN quiz_versions v ON v.id = q.active_version_id
+          WHERE q.campaign_id = $1",
     )
     .bind(campaign_id)
     .fetch_optional(&state.db)
@@ -860,8 +983,8 @@ async fn published_version(
     .ok_or_else(|| AppError::NotFound("This campaign has no published quiz yet.".into()))?;
     Ok((
         row.get::<Uuid, _>("id"),
-        row.get::<i32, _>("version_no"),
-        row.get::<Value, _>("document"),
+        row.get::<i32, _>("version_number"),
+        row.get::<Value, _>("schema"),
     ))
 }
 
@@ -919,9 +1042,21 @@ pub struct SubmitBody {
     #[serde(default)]
     pub answers: Map<String, Value>,
     /// Used by the anti-fraud door (rate/disposable checks) and stored on the response row, so the
-    /// Stage-4 delivery worker never has to re-ask for it.
+    /// Stage-4 delivery worker never has to re-ask for it. Lead info is TYPED on the row (PII rule):
+    /// these land in their own columns, never inside a jsonb blob.
     #[serde(default)]
     pub email: Option<String>,
+    #[serde(default)]
+    pub first_name: Option<String>,
+    #[serde(default)]
+    pub last_name: Option<String>,
+    #[serde(default)]
+    pub phone: Option<String>,
+    #[serde(default)]
+    pub business_name: Option<String>,
+    /// Genuinely custom answers (a field the operator invented), never a home for the typed lead.
+    #[serde(default)]
+    pub custom_fields: Map<String, Value>,
 }
 
 /// POST /api/v1/quizzes/{slug}/responses — PUBLIC submit, validated against the published document.
@@ -950,29 +1085,41 @@ pub async fn submit(
             "No answers were received for this quiz.".into(),
         ));
     }
-    let email = body
-        .email
-        .as_deref()
-        .map(str::trim)
-        .filter(|e| !e.is_empty() && e.len() <= 320)
-        .map(str::to_string);
+    let text = |v: &Option<String>| -> Option<String> {
+        v.as_deref()
+            .map(str::trim)
+            .filter(|e| !e.is_empty() && e.len() <= 320)
+            .map(str::to_string)
+    };
+    let email = text(&body.email);
+    let first_name = text(&body.first_name);
+    let last_name = text(&body.last_name);
+    let phone = text(&body.phone);
+    let business_name = text(&body.business_name);
 
     let session_id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO quiz_responses
-           (version_id, campaign_id, session_id, email, answers, path, score, tags)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+        "INSERT INTO quiz_sessions
+           (id, tenant_id, quiz_version_id, responses, path, score, tags, status, started_at,
+            completed_at, lead_email, lead_first_name, lead_last_name, lead_phone,
+            lead_business_name, custom_fields)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'completed',now(),now(),$8,$9,$10,$11,$12,$13)",
     )
-    .bind(version_id)
-    .bind(campaign.id)
     .bind(session_id)
-    .bind(&email)
+    .bind(campaign.account_id)
+    .bind(version_id)
     .bind(Value::Object(body.answers.clone()))
     .bind(Value::Array(
         path.iter().cloned().map(Value::String).collect(),
     ))
     .bind(score)
     .bind(&tags)
+    .bind(&email)
+    .bind(&first_name)
+    .bind(&last_name)
+    .bind(&phone)
+    .bind(&business_name)
+    .bind(Value::Object(body.custom_fields.clone()))
     .execute(&state.db)
     .await?;
 

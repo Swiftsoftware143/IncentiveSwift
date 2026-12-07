@@ -22,10 +22,11 @@ pub async fn quiz_page(
 ) -> Result<impl IntoResponse, AppError> {
     // Same resolution the API uses: a campaign that exists and is active, with a published version.
     let row = sqlx::query(
-        "SELECT c.name, v.version_no FROM campaigns c
-         JOIN quiz_definition_versions v ON v.campaign_id = c.id
+        "SELECT c.name, v.version_number FROM campaigns c
+         JOIN quizzes q ON q.campaign_id = c.id
+         JOIN quiz_versions v ON v.id = q.active_version_id
          WHERE c.slug = $1 AND c.status = 'active'
-         ORDER BY v.version_no DESC LIMIT 1",
+         LIMIT 1",
     )
     .bind(&slug)
     .fetch_optional(&state.db)

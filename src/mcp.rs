@@ -6794,17 +6794,25 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
                     let (cid, name) = row.ok_or(ToolError::NotFound)?;
                     let steps: Option<i32> = sqlx::query_scalar(
-                        "SELECT COALESCE(jsonb_object_length(draft->'steps'),0) FROM quiz_definitions WHERE campaign_id = $1",
+                        "SELECT COALESCE(jsonb_object_length(v.schema->'steps'),0)
+                           FROM quizzes q JOIN quiz_versions v ON v.quiz_id = q.id
+                          WHERE q.campaign_id = $1 AND v.published_at IS NULL
+                          ORDER BY v.version_number DESC LIMIT 1",
                     )
                     .bind(cid)
                     .fetch_optional(&pool)
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
                     let rows = sqlx::query(
-                        "SELECT id, version_no, checksum, published_at FROM quiz_definition_versions
-                         WHERE campaign_id = $1 ORDER BY version_no DESC",
+                        "SELECT v.id, v.version_number AS version_no, v.body_hash AS checksum,
+                                v.published_at
+                           FROM quiz_versions v JOIN quizzes q ON q.id = v.quiz_id
+                          WHERE q.campaign_id = $1 AND q.tenant_id = $2
+                            AND v.published_at IS NOT NULL
+                          ORDER BY v.version_number DESC",
                     )
                     .bind(cid)
+                    .bind(account)
                     .fetch_all(&pool)
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
@@ -6869,13 +6877,17 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
                     let (cid, name) = row.ok_or(ToolError::NotFound)?;
                     let version = sqlx::query(
-                        "SELECT id, version_no, document, checksum, published_at
-                           FROM quiz_definition_versions
-                          WHERE campaign_id = $1 AND ($2::text IS NULL OR id::text = $2)
-                          ORDER BY version_no DESC LIMIT 1",
+                        "SELECT v.id, v.version_number AS version_no, v.schema AS document,
+                                v.body_hash AS checksum, v.published_at
+                           FROM quiz_versions v JOIN quizzes q ON q.id = v.quiz_id
+                          WHERE q.campaign_id = $1 AND q.tenant_id = $3
+                            AND v.published_at IS NOT NULL
+                            AND ($2::text IS NULL OR v.id::text = $2)
+                          ORDER BY v.version_number DESC LIMIT 1",
                     )
                     .bind(cid)
                     .bind(&wanted)
+                    .bind(account)
                     .fetch_optional(&pool)
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?
@@ -6926,58 +6938,18 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
                     let (cid, name, slug) = row.ok_or(ToolError::NotFound)?;
-                    let definition: Option<(Uuid, Value)> = sqlx::query_as(
-                        "SELECT id, draft FROM quiz_definitions WHERE campaign_id = $1",
-                    )
-                    .bind(cid)
-                    .fetch_optional(&pool)
-                    .await
-                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                    let (definition_id, draft) = definition.ok_or_else(|| {
-                        ToolError::Invalid(
-                            "This campaign has no quiz draft yet. Save one on the Quiz versions screen first."
-                                .into(),
-                        )
-                    })?;
-                    crate::quiz_defs::validate_for_publish(&draft)
+                    // ONE publish path: the same function the HTTP door calls, so an MCP publish can
+                    // never produce a row the console could not have produced.
+                    let p = crate::quiz_defs::publish_for_campaign(&pool, cid, None)
+                        .await
                         .map_err(|e| ToolError::Invalid(e.to_string()))?;
-                    let sum = crate::quiz_defs::checksum_public(&draft);
-                    let latest: Option<(i32, String)> = sqlx::query_as(
-                        "SELECT version_no, checksum FROM quiz_definition_versions
-                          WHERE definition_id = $1 ORDER BY version_no DESC LIMIT 1",
-                    )
-                    .bind(definition_id)
-                    .fetch_optional(&pool)
-                    .await
-                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                    if let Some((no, latest_sum)) = &latest {
-                        if latest_sum == &sum {
-                            return Err(ToolError::Invalid(format!(
-                                "The draft is identical to version {no} — there is nothing to publish."
-                            )));
-                        }
-                    }
-                    let inserted = sqlx::query(
-                        "INSERT INTO quiz_definition_versions
-                             (definition_id, campaign_id, version_no, document, checksum)
-                         SELECT $1, $2, COALESCE(MAX(version_no),0)+1, $3, $4
-                           FROM quiz_definition_versions WHERE definition_id = $1
-                         RETURNING id, version_no",
-                    )
-                    .bind(definition_id)
-                    .bind(cid)
-                    .bind(&draft)
-                    .bind(&sum)
-                    .fetch_one(&pool)
-                    .await
-                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
                     Ok(json!({
                         "published": true,
                         "campaign": name,
                         "campaign_slug": slug,
-                        "version_id": inserted.get::<Uuid, _>("id"),
-                        "version_no": inserted.get::<i32, _>("version_no"),
-                        "checksum": sum,
+                        "version_id": p.version_id,
+                        "version_no": p.version_number,
+                        "checksum": p.checksum,
                     }))
                 })
             },
