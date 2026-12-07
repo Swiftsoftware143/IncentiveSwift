@@ -566,7 +566,7 @@ const PaymentProviderModal = ({ st, closeForm, submit, testKey }) => {
 // test button below, and is read back from `GET /api/v1/admin/email-settings`.
 
 const EmailProvider = () => {
-  const st = viewState('email-provider', { cfg: null, providers: [], last: null, log: [], configured: false, provider: 'smtp', err: null, msg: null, busy: false, testing: false, test: null, testTo: '', credentialPresent: false, sealed: false, reset: null, resetBusy: '' });
+  const st = viewState('email-provider', { cfg: null, providers: [], last: null, log: [], logOptOut: 0, configured: false, provider: 'smtp', err: null, msg: null, busy: false, testing: false, test: null, testTo: '', credentialPresent: false, sealed: false, reset: null, resetBusy: '' });
   // `api_key` / `smtp_password` come back MASKED (••••••••) when a value is stored; the server keeps
   // the stored secret when it reads the mask back, so sending the field unchanged never clears it.
   const TEXT_FIELDS = [['from_name', 'From name'], ['from_address', 'From address'], ['domain', 'Mailgun domain'], ['api_url', 'Provider API URL'], ['smtp_host', 'SMTP host'], ['smtp_port', 'SMTP port'], ['smtp_username', 'SMTP username']];
@@ -582,7 +582,7 @@ const EmailProvider = () => {
       // The HISTORY beside the one-slot line above: a credentials mail refused at signup
       // stays readable here after any later mail succeeds. A failed read must never break
       // the screen, so it degrades to an empty list.
-      try { const l = await API.get('/admin/email-log'); st.log = (l && l.sends) || []; st.logWithheld = (l && l.withheld_7d) || 0; }
+      try { const l = await API.get('/admin/email-log'); st.log = (l && l.sends) || []; st.logWithheld = (l && l.withheld_7d) || 0; st.logOptOut = (l && l.opt_out_7d) || 0; }
       catch (e) { st.log = []; }
       // Measured by the API off the STORED row; `configured` says a provider is saved, it does not
       // say the copy in the database is encrypted. Both facts are shown, neither is assumed.
@@ -655,11 +655,19 @@ const EmailProvider = () => {
     </div>
     <div class="card mb-4">
       <h3 class="font-semibold mb-2">Recent sends</h3>
-      <p class="text-sm text-gray-500 mb-2">The last 50 transactional emails this installation actually attempted to a real address. The line above answers only "what happened to the most recent one" — this history keeps a credentials mail that failed at signup visible after any later mail succeeds. Reserved test addresses are not listed: ${st.logWithheld || 0} were withheld in the last 7 days and none of them were attempts.</p>
+      <p class="text-sm text-gray-500 mb-2">The last 50 transactional emails this installation accounted for, newest first. The line above answers only "what happened to the most recent one" — this history keeps a credentials mail that failed at signup visible after any later mail succeeds. Reserved test addresses are not listed: ${st.logWithheld || 0} of those withheld in the last 7 days, and none of them were attempts. A refusal for an address on the <b>do-not-mail list</b> IS listed, because that is a real person to act on — ${st.logOptOut || 0} in the last 7 days${(st.logOptOut || 0) > 0 ? ', listed below' : ''}. <b>sent</b> means the provider accepted it, <b>failed</b> means the provider refused it, <b>not sent (do-not-mail)</b> means the compliance gate stopped it: that customer asked us to stop, or their address hard-bounced.</p>
       ${(!st.log || !st.log.length)
         ? html`<div class="text-sm text-gray-400">No sends recorded yet.</div>`
         : html`<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left text-gray-500"><th class="py-1 pr-3">When</th><th class="py-1 pr-3">To</th><th class="py-1 pr-3">Subject</th><th class="py-1 pr-3">Outcome</th><th class="py-1">Sign-in help</th></tr></thead><tbody>
-            ${st.log.map(s => html`<tr class="border-t"><td class="py-1 pr-3 text-gray-500">${s.at ? new Date(s.at).toLocaleString() : ''}</td><td class="py-1 pr-3">${s.to || ''}</td><td class="py-1 pr-3">${s.subject || ''}</td><td class=${"py-1 " + (s.status === "sent" ? "text-green-700" : (s.status === "withheld" ? "text-amber-700" : "text-red-700"))}>${s.status === "sent" ? "sent" : (s.status === "withheld" ? "withheld" : "failed")}${s.detail ? html`<div class="text-xs text-gray-500">${s.detail}</div>` : null}</td><td class="py-1"><button class="btn btn-sm btn-outline" data-send-reset=${s.to || ''} disabled=${st.resetBusy === s.to} onClick=${() => sendReset(s.to)}>${st.resetBusy === s.to ? 'Sending…' : 'Send reset'}</button></td></tr>`)}
+            ${st.log.map(s => {
+              // A do-not-mail refusal is a person to act on, not a probe: the server classifies each
+              // row (`opt_out`) with the same rule it counts `opt_out_7d` with, and the detail phrase
+              // is the fallback for a payload from an older binary.
+              const isOptOut = s.status === 'withheld' && (s.opt_out === true || /do-not-mail list/i.test(String(s.detail || '')));
+              const label = s.status === 'sent' ? 'sent' : (s.status === 'withheld' ? (isOptOut ? 'not sent (do-not-mail)' : 'withheld') : 'failed');
+              const tone = 'py-1 ' + (s.status === 'sent' ? 'text-green-700' : (s.status === 'withheld' ? 'text-amber-700' : 'text-red-700'));
+              return html`<tr class="border-t" data-send-opt-out=${isOptOut ? '1' : '0'}><td class="py-1 pr-3 text-gray-500">${s.at ? new Date(s.at).toLocaleString() : ''}</td><td class="py-1 pr-3">${s.to || ''}</td><td class="py-1 pr-3">${s.subject || ''}</td><td class=${tone}>${label}${s.detail ? html`<div class="text-xs text-gray-500">${s.detail}</div>` : null}</td><td class="py-1"><button class="btn btn-sm btn-outline" data-send-reset=${s.to || ''} disabled=${st.resetBusy === s.to} onClick=${() => sendReset(s.to)}>${st.resetBusy === s.to ? 'Sending…' : 'Send reset'}</button></td></tr>`;
+            })}
           </tbody></table></div>`}
       ${st.reset ? html`<div data-send-reset-result=${st.reset.reason || (st.reset.sent ? 'sent' : 'failed')} class=${'text-sm mt-2 ' + (st.reset.sent ? 'text-green-700' : (st.reset.withheld ? 'text-amber-700' : 'text-red-700'))}>${st.reset.message || 'No answer from the server.'}</div>` : null}
     </div>

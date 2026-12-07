@@ -346,6 +346,14 @@ pub async fn deliver(
         crate::compliance::suppression(pool, crate::compliance::PLATFORM_TENANT, &to, mail_class)
             .await
     {
+        // NAME THE LIST IN THE RECORDED REASON (2026-12-07). The suppression row's own reason is a
+        // bare code (`hard_bounce`, `unsubscribed`, or the operator's free text), so a history row
+        // built from it read `withheld: hard_bounce` — a phrase that names neither WHY the message
+        // was stopped nor that a person asked us to stop. FunnelSwift already writes
+        // "recipient is on the do-not-mail list (…)" and the operator screens key on that phrase, so
+        // this app now writes the same sentence; `detail LIKE '%do-not-mail list%'` is what the
+        // admin email history uses to tell a real refusal apart from a probe.
+        let reason = format!("recipient is on the do-not-mail list ({reason})");
         tracing::info!(to = %to, %reason, "not dispatched: this address asked not to be mailed");
         crate::compliance::log_attempt(
             pool,

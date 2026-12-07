@@ -339,11 +339,31 @@ pub async fn test_email_settings(
 /// password?"), because real attempts had been pushed out of the window by rows that were never sends.
 /// The tail now lists only attempts that went to a real address, and `withheld_7d` counts the harness
 /// rows that are not shown, so nothing is silently dropped.
+///
+/// A DO-NOT-MAIL REFUSAL IS NOT A PROBE (2026-12-07, fleet parity: FunnelSwift 2026-11-22, MissedCall
+/// 0038290). The exclusion above was written as `status <> 'withheld'`, which ALSO hid every refusal
+/// the compliance gate writes for a real recipient: a customer who clicked unsubscribe, or one whose
+/// address hard-bounced and landed on the list by itself. Measured live on this app before the change:
+/// `probe-plan-…@euploading.com` sat in `email_send_log` as `withheld — hard_bounce`, was counted into
+/// `withheld_7d`, and the panel's own sentence told the operator the whole bucket was reserved test
+/// addresses and "none of them were attempts" — i.e. the one refusal an operator must act on was the
+/// one the screen explained away. The tail now INCLUDES them, `opt_out_7d` counts them apart, and
+/// `withheld_7d` keeps its old meaning (reserved/harness rows, which really are not attempts).
+///
+/// Rows written before this change named their reason without the phrase (`withheld: hard_bounce`),
+/// so the filter admits any `withheld` row whose detail is NOT one of the two probe reasons, and the
+/// SAME rule decides `opt_out_7d` and each row's `opt_out` flag — the count, the list and the badge
+/// can never disagree.
 pub async fn email_log(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     use sqlx::Row;
     let rows = sqlx::query(
         "SELECT to_email, subject, status, detail, created_at FROM email_send_log \
-         WHERE status <> 'withheld' ORDER BY created_at DESC LIMIT 50",
+         WHERE status <> 'withheld' \
+            OR detail LIKE '%do-not-mail list%' \
+            OR (status = 'withheld' \
+                AND COALESCE(detail, '') NOT LIKE '%fleet harness address%' \
+                AND COALESCE(detail, '') NOT LIKE '%cannot receive mail%') \
+         ORDER BY created_at DESC LIMIT 50",
     )
     .fetch_all(&state.db)
     .await
@@ -351,23 +371,42 @@ pub async fn email_log(State(state): State<AppState>) -> Result<Json<Value>, App
     let sends: Vec<Value> = rows
         .iter()
         .map(|r| {
+            let status: String = r.get("status");
+            let detail: Option<String> = r.get("detail");
+            let d = detail.as_deref().unwrap_or("");
+            // The two reasons that mean "this address can never receive mail": a probe/harness
+            // recipient or an RFC-2606 reserved name. Every other `withheld` row is a refusal for a
+            // real person, and the screen must say so.
+            let opt_out = status == "withheld"
+                && !d.contains("fleet harness address")
+                && !d.contains("cannot receive mail");
             json!({
                 "to": r.get::<String, _>("to_email"),
                 "subject": r.get::<Option<String>, _>("subject"),
-                "status": r.get::<String, _>("status"),
-                "detail": r.get::<Option<String>, _>("detail"),
+                "status": status,
+                "detail": detail,
+                "opt_out": opt_out,
                 "at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339(),
             })
         })
         .collect();
-    let withheld: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*)::bigint FROM email_send_log \
-          WHERE status = 'withheld' AND created_at > NOW() - INTERVAL '7 days'",
+    let (withheld, opt_out): (i64, i64) = sqlx::query(
+        "SELECT \
+           COUNT(*) FILTER (WHERE COALESCE(detail, '') LIKE '%fleet harness address%' \
+                               OR COALESCE(detail, '') LIKE '%cannot receive mail%')::bigint AS probes, \
+           COUNT(*) FILTER (WHERE COALESCE(detail, '') NOT LIKE '%fleet harness address%' \
+                               AND COALESCE(detail, '') NOT LIKE '%cannot receive mail%')::bigint \
+             AS opt_out \
+         FROM email_send_log \
+         WHERE status = 'withheld' AND created_at > NOW() - INTERVAL '7 days'",
     )
     .fetch_one(&state.db)
     .await
-    .unwrap_or(0);
-    Ok(Json(json!({ "sends": sends, "withheld_7d": withheld })))
+    .map(|r| (r.get::<i64, _>("probes"), r.get::<i64, _>("opt_out")))
+    .unwrap_or((0, 0));
+    Ok(Json(
+        json!({ "sends": sends, "withheld_7d": withheld, "opt_out_7d": opt_out }),
+    ))
 }
 
 /// `POST /api/v1/admin/email-log/send-reset` — the operator's "this customer never got in" action.

@@ -640,15 +640,16 @@ pub(crate) async fn notify_plan_change(
                 account = %account_id, plan = %plan_name, gate = %code, reason = %reason,
                 "plan change: the notice was WITHHELD — the customer was NOT told"
             );
-            let detail = match code {
-                "do_not_mail" => format!("the customer is on the do-not-mail list ({reason})"),
-                _ => reason,
-            };
+            // The reason is ALREADY a sentence the operator can read — the compliance gate builds
+            // "recipient is on the do-not-mail list (…)" and the reserved-address guard builds
+            // "recipient is a fleet harness address (…)" — so it is passed through, not wrapped a
+            // second time (2026-12-07: before the gate named the list, this arm wrapped the bare
+            // code, and the same wrap now reads "… (recipient is on the do-not-mail list (…))").
             PlanNotice {
                 notified: false,
                 reason: "withheld",
                 code: Some(code),
-                detail: Some(detail),
+                detail: Some(reason),
             }
         }
         Err(e) => {
