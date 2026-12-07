@@ -97,6 +97,7 @@ pub mod private_email;
 pub mod probe_harness;
 mod probe_sweep;
 mod quiz_defs;
+mod quiz_player;
 mod referral_engine;
 mod secret_box;
 pub mod security;
@@ -997,6 +998,10 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/api/v1/campaigns/:slug/quiz-backfill",
             post(crate::quiz_defs::backfill),
+        )
+        .route(
+            "/q/:slug",
+            get(crate::quiz_player::quiz_page),
         )
         .route(
             "/api/v1/quizzes/:slug/version",

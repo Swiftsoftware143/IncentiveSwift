@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__QUIZ_NAME__</title>
+<style>
+  :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --brand:#2563eb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.55 system-ui,-apple-system,Segoe UI,sans-serif; color:var(--ink);
+         background:#f8fafc; display:flex; min-height:100vh; align-items:center; justify-content:center; padding:24px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:16px; padding:28px; width:100%; max-width:560px;
+          box-shadow:0 6px 24px rgba(15,23,42,.06); }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:14px; margin:0 0 20px; }
+  .bar { height:6px; background:var(--line); border-radius:99px; overflow:hidden; margin-bottom:22px; }
+  .bar > i { display:block; height:100%; width:0; background:var(--brand); transition:width .25s ease; }
+  .q { font-size:18px; font-weight:600; margin-bottom:14px; }
+  button { font:inherit; cursor:pointer; }
+  .opt { display:block; width:100%; text-align:left; padding:14px 16px; margin-bottom:10px; border-radius:12px;
+         border:1.5px solid var(--line); background:#fff; }
+  .opt:hover { border-color:var(--brand); }
+  .opt[aria-pressed="true"] { border-color:var(--brand); background:#eff6ff; }
+  label { display:block; font-size:13px; color:var(--muted); margin:14px 0 5px; }
+  input { width:100%; padding:11px 12px; border:1.5px solid var(--line); border-radius:10px; font:inherit; }
+  input:focus { outline:2px solid #bfdbfe; border-color:var(--brand); }
+  .primary { width:100%; margin-top:18px; padding:13px 16px; border:0; border-radius:12px; background:var(--brand);
+             color:#fff; font-weight:600; }
+  .primary[disabled] { opacity:.5; cursor:not-allowed; }
+  .err { color:#b91c1c; background:#fef2f2; border:1px solid #fecaca; border-radius:10px; padding:10px 12px;
+         font-size:14px; margin-bottom:14px; }
+  .result { text-align:center; }
+  .score { font-size:40px; font-weight:700; color:var(--brand); }
+  .tags { display:flex; flex-wrap:wrap; gap:6px; justify-content:center; margin-top:12px; }
+  .tag { background:#eff6ff; color:#1d4ed8; border-radius:99px; padding:3px 10px; font-size:12px; }
+  .foot { color:var(--muted); font-size:12px; margin-top:18px; text-align:center; }
+</style>
+</head>
+<body>
+<main class="card" id="app" aria-live="polite">
+  <h1>__QUIZ_NAME__</h1>
+  <p class="sub" id="sub">Loading your quiz…</p>
+  <div class="bar"><i id="bar"></i></div>
+  <div id="stage"></div>
+  <p class="foot" id="foot"></p>
+</main>
+<script>
+(function () {
+  var SLUG = "__QUIZ_SLUG__";
+  var API = "/api/v1/quizzes/" + encodeURIComponent(SLUG);
+  var app = document.getElementById("app"), stage = document.getElementById("stage"),
+      bar = document.getElementById("bar"), sub = document.getElementById("sub"), foot = document.getElementById("foot");
+  var versionId = null, quiz = null, answers = {}, stack = [], startedAt = Date.now();
+
+  function showErr(msg) { stage.innerHTML = '<div class="err"></div>'; stage.firstChild.textContent = msg; }
+
+  function esc(s) { var d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; }
+
+  fetch(API + "/version", { headers: { "Accept": "application/json" } })
+    .then(function (r) { if (!r.ok) throw new Error("This quiz is not available right now."); return r.json(); })
+    .then(function (d) {
+      versionId = d.version_id; quiz = d.quiz || {};
+      if (!quiz.start || !quiz.steps || !quiz.steps[quiz.start]) throw new Error("This quiz has not been published yet.");
+      sub.textContent = "Version " + d.version_no + " · " + Object.keys(quiz.steps).length + " questions";
+      render(quiz.start);
+    })
+    .catch(function (e) { sub.textContent = ""; showErr(e.message || "Could not load this quiz."); });
+
+  function progress(stepId) {
+    var seen = new Set(stack.concat([stepId])), n = Object.keys(quiz.steps).length || 1;
+    bar.style.width = Math.min(95, Math.round(seen.size / n * 100)) + "%";
+  }
+
+  function render(stepId) {
+    var step = quiz.steps[stepId];
+    if (!step) return showErr("That question is no longer part of this quiz.");
+    progress(stepId);
+    var html = '<div class="q">' + esc(step.text || "Question") + "</div>";
+    (step.options || []).forEach(function (o) {
+      html += '<button class="opt" type="button" data-id="' + esc(o.id) + '">' + esc(o.label) + "</button>";
+    });
+    stage.innerHTML = html;
+    Array.prototype.forEach.call(stage.querySelectorAll(".opt"), function (b) {
+      b.addEventListener("click", function () { choose(stepId, step, b.dataset.id); });
+    });
+    foot.textContent = "Your answers are stored against version " + (versionId ? versionId.slice(0, 8) : "") + " so your result stays reproducible.";
+  }
+
+  function choose(stepId, step, optionId) {
+    answers[stepId] = optionId;
+    var picked = (step.options || []).filter(function (o) { return o.id === optionId; })[0] || {};
+    var next = picked.next;
+    if (!next || next === "optin" || next.indexOf("result:") === 0) return optin(next);
+    stack.push(stepId);
+    render(next);
+  }
+
+  function optin() {
+    bar.style.width = "90%";
+    sub.textContent = "Almost done";
+    stage.innerHTML =
+      '<div class="q">Where should we send your result?</div>' +
+      '<label for="fn">First name</label><input id="fn" autocomplete="given-name">' +
+      '<label for="ln">Last name</label><input id="ln" autocomplete="family-name">' +
+      '<label for="em">Email</label><input id="em" type="email" autocomplete="email">' +
+      '<button class="primary" id="go" type="button">See my result</button>';
+    document.getElementById("go").addEventListener("click", submit);
+  }
+
+  function submit() {
+    var fn = document.getElementById("fn").value.trim(),
+        ln = document.getElementById("ln").value.trim(),
+        em = document.getElementById("em").value.trim();
+    if (!em || em.indexOf("@") < 1) return showErr("Please enter an email address so we can send your result.");
+    var go = document.getElementById("go"); go.disabled = true; go.textContent = "Sending…";
+    fetch(API + "/responses", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ version_id: versionId, answers: answers, first_name: fn, last_name: ln, email: em })
+    }).then(function (r) {
+      return r.json().then(function (d) { return { ok: r.ok, status: r.status, d: d }; });
+    }).then(function (x) {
+      if (!x.ok) throw new Error(x.d.error || "We could not save your answers. Please try again.");
+      bar.style.width = "100%";
+      sub.textContent = "Done — " + Math.round((Date.now() - startedAt) / 1000) + "s";
+      var tags = (x.d.tags || []).map(function (t) { return '<span class="tag">' + esc(t) + "</span>"; }).join("");
+      stage.innerHTML = '<div class="result"><div class="score">' + (x.d.score || 0) + "</div>" +
+        '<div>points from this quiz</div><div class="tags">' + tags + "</div></div>";
+      foot.textContent = "Saved against version " + (x.d.version_no || "") + ". Your result is on its way by email.";
+    }).catch(function (e) {
+      go.disabled = false; go.textContent = "See my result";
+      showErr(e.message);
+    });
+  }
+})();
+</script>
+</body>
+</html>
