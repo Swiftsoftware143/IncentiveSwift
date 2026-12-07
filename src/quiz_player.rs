@@ -33,7 +33,10 @@ pub async fn quiz_page(
     .await?;
 
     let (name, version_no) = match row {
-        Some(r) => (r.get::<String, _>("name"), r.get::<i32, _>("version_no")),
+        Some(r) => (
+            r.get::<String, _>("name"),
+            r.get::<i32, _>("version_number"),
+        ),
         None => ("Quiz".to_string(), 0),
     };
 
