@@ -97,6 +97,7 @@ pub mod private_email;
 pub mod probe_harness;
 mod probe_sweep;
 mod quiz_defs;
+mod quiz_delivery;
 mod quiz_fields;
 mod quiz_player;
 mod referral_engine;
@@ -249,6 +250,7 @@ async fn main() -> anyhow::Result<()> {
     // not reach the hub is never dropped — it is retried with exponential backoff and its outcome
     // is corrected on the person's row once it lands.
     crate::delivery::coreswift_external::spawn_push_retry_worker(state.clone());
+    crate::quiz_delivery::spawn_worker(state.clone());
 
     // Request-body read deadline (kanban t_af70c0ca). Printed here so the number an operator sees
     // at boot is the number the middleware enforces — both come from this one config field.
@@ -1008,6 +1010,19 @@ async fn main() -> anyhow::Result<()> {
         .route(
             "/api/v1/quizzes/:slug/responses",
             post(crate::quiz_defs::submit),
+        )
+        // Quiz -> CRM activation (D3): the config screen, its one-call test, and the delivery log.
+        .route(
+            "/api/v1/campaigns/:slug/quiz-integration",
+            get(crate::quiz_delivery::get_integration).put(crate::quiz_delivery::put_integration),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/quiz-integration/test",
+            post(crate::quiz_delivery::test_integration),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/quiz-deliveries/:id/retry",
+            post(crate::quiz_delivery::retry_delivery),
         )
         // Judged contests: public gallery + vote, operator tally + settings.
         .route(

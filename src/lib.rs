@@ -56,7 +56,10 @@ pub mod campaign_clock;
 pub mod campaign_emails;
 pub mod campaign_gallery;
 pub mod campaign_rules;
+pub mod module_registry;
+pub mod private_email;
 pub mod quiz_defs;
+pub mod quiz_delivery;
 pub mod quiz_fields;
 pub mod quiz_player;
 pub mod referral_engine;
@@ -93,6 +96,7 @@ pub mod probe_harness;
 // Declared here as well as in `main.rs` for the same reason: the lib and the bin must carry the
 // same module tree.
 mod credential_watch;
+pub mod secret_box;
 pub mod security;
 mod smtp;
 pub mod state;
