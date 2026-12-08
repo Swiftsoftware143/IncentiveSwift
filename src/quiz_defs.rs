@@ -558,7 +558,11 @@ pub struct Published {
     pub version_id: Uuid,
     pub version_number: i32,
     pub checksum: String,
-    pub published_at: chrono::DateTime<chrono::Utc>,
+    /// NULL only for a draft row (`published_at IS NULL` by definition); a publish INSERTs
+    /// `now()`, so the value is present on every row this path produces. Typed `Option` because the
+    /// column is nullable and a bare decode panics on NULL under `panic=abort` (gate rule 5e,
+    /// kanban t_639d6a79: the deploy gate caught this on the first real draft row).
+    pub published_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// Freeze a quiz's draft as the next immutable version and make it live.
@@ -640,7 +644,7 @@ pub async fn publish_for_campaign(
         version_id,
         version_number: row.get::<i32, _>("version_number"),
         checksum: sum,
-        published_at: row.get::<chrono::DateTime<chrono::Utc>, _>("published_at"),
+        published_at: row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("published_at"),
     })
 }
 
@@ -690,7 +694,7 @@ pub async fn list_versions(
                 "version_id": r.get::<Uuid, _>("id"),
                 "version_no": r.get::<i32, _>("version_number"),
                 "checksum": r.get::<String, _>("body_hash"),
-                "published_at": r.get::<chrono::DateTime<chrono::Utc>, _>("published_at"),
+                "published_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("published_at"),
             })
         })
         .collect();
@@ -726,7 +730,7 @@ pub async fn get_version(
     Ok(Json(json!({
         "version_id": version_id,
         "version_no": row.get::<i32, _>("version_number"),
-        "published_at": row.get::<chrono::DateTime<chrono::Utc>, _>("published_at"),
+        "published_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("published_at"),
         "checksum": stored,
         "checksum_now": now,
         "unchanged": stored == now,
