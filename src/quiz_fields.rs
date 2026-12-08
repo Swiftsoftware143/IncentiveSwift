@@ -119,6 +119,15 @@ pub fn standard_fields() -> serde_json::Value {
         .collect::<Vec<_>>())
 }
 
+/// The ONE phone refusal sentence, verbatim from the fleet lead-capture contract (§2).
+///
+/// Every app that captures a lead answers a bad phone with these exact words — a visitor must not
+/// see an app-specific variant. The contract document is the constant; this string copies it byte
+/// for byte (kanban t_639d6a79: this file used to answer two different sentences here, and it is
+/// the contract's named reference implementation, so the drift spread from this file).
+pub const PHONE_REFUSAL: &str =
+    "Please enter a phone number — a phone number can only contain digits.";
+
 /// What kind of keyboard and what kind of check a field gets.
 ///
 /// A phone box must not accept letters and an email box must not accept a half-typed address — the
@@ -156,17 +165,16 @@ pub fn validate_value(kind: &str, value: &str) -> Result<(), String> {
         }
         "phone" => {
             // Digits, with the punctuation a person actually types. Letters are refused here, which
-            // is the difference between a phone box and a text box.
+            // is the difference between a phone box and a text box. EVERY refusal — letter, symbol,
+            // too short — answers the fleet's one sentence (contract §2), never a per-case variant.
             let digits = v.chars().filter(|c| c.is_ascii_digit()).count();
             let only_allowed = v
                 .chars()
                 .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '-' | '(' | ')' | '.' | '+'));
             if only_allowed && (7..=15).contains(&digits) {
                 Ok(())
-            } else if !only_allowed {
-                Err("A phone number can only contain digits — no letters.".into())
             } else {
-                Err("Please enter a phone number with at least 7 digits.".into())
+                Err(PHONE_REFUSAL.into())
             }
         }
         _ => {
@@ -184,6 +192,38 @@ pub fn validate_value(kind: &str, value: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_phone_refusal_answers_the_one_contract_sentence() {
+        // Letters, other symbols and too-short numbers all answer the SAME sentence — the fleet
+        // constant from /opt/swift/docs/lead-capture-contract.md §2, byte for byte. A per-case
+        // variant here is exactly the drift this test now prevents (kanban t_639d6a79).
+        for bad in [
+            "555 CALLME",
+            "+1 (813) 555-01a7",
+            "abc",
+            "12345",
+            "555#1234",
+            "",
+        ] {
+            assert_eq!(
+                validate_value("phone", bad),
+                Err(PHONE_REFUSAL.to_string()),
+                "phone {bad:?} must answer the contract sentence"
+            );
+        }
+        assert_eq!(
+            PHONE_REFUSAL,
+            "Please enter a phone number — a phone number can only contain digits."
+        );
+    }
+
+    #[test]
+    fn a_real_phone_number_is_accepted() {
+        for good in ["+1 (813) 555-0197", "813.555.0197", "+44 20 7946 0958"] {
+            assert_eq!(validate_value("phone", good), Ok(()), "phone {good:?}");
+        }
+    }
 
     #[test]
     fn recognises_the_common_labels_however_they_are_typed() {

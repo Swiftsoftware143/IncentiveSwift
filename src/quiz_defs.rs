@@ -1111,6 +1111,19 @@ pub async fn submit(
     let phone = text(&body.phone);
     let business_name = text(&body.business_name);
 
+    // The phone box is the fleet's phone box (lead-capture contract §2, kanban t_639d6a79): a value
+    // that cannot be stored as sent is refused with the ONE contract sentence, 422, before any row
+    // exists. Checked on the raw trimmed value on purpose — `text()` drops over-long strings, and a
+    // silently dropped phone is a silent save, which the contract forbids.
+    if let Some(raw) = body
+        .phone
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        crate::quiz_fields::validate_value("phone", raw).map_err(AppError::UnprocessableEntity)?;
+    }
+
     let session_id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO quiz_sessions

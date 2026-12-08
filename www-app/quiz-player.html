@@ -95,6 +95,9 @@
     render(next);
   }
 
+  // The opt-in asks for the five standard lead fields (lead-capture contract §1). Phone is optional
+  // and gets type=tel/inputmode=tel so the number pad appears; the SERVER decides what a phone
+  // number is and answers the fleet's one sentence (§2) — the browser only helps.
   function optin() {
     bar.style.width = "90%";
     sub.textContent = "Almost done";
@@ -103,6 +106,7 @@
       '<label for="fn">First name</label><input id="fn" autocomplete="given-name">' +
       '<label for="ln">Last name</label><input id="ln" autocomplete="family-name">' +
       '<label for="em">Email</label><input id="em" type="email" autocomplete="email">' +
+      '<label for="ph">Phone (optional)</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel">' +
       '<button class="primary" id="go" type="button">See my result</button>';
     document.getElementById("go").addEventListener("click", submit);
   }
@@ -110,12 +114,13 @@
   function submit() {
     var fn = document.getElementById("fn").value.trim(),
         ln = document.getElementById("ln").value.trim(),
-        em = document.getElementById("em").value.trim();
+        em = document.getElementById("em").value.trim(),
+        ph = document.getElementById("ph").value.trim();
     if (!em || em.indexOf("@") < 1) return showErr("Please enter an email address so we can send your result.");
     var go = document.getElementById("go"); go.disabled = true; go.textContent = "Sending…";
     fetch(API + "/responses", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ version_id: versionId, answers: answers, first_name: fn, last_name: ln, email: em })
+      body: JSON.stringify({ version_id: versionId, answers: answers, first_name: fn, last_name: ln, email: em, phone: ph })
     }).then(function (r) {
       return r.json().then(function (d) { return { ok: r.ok, status: r.status, d: d }; });
     }).then(function (x) {
