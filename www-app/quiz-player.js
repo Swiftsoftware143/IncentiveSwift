@@ -87,7 +87,7 @@
         ln = document.getElementById("ln").value.trim(),
         em = document.getElementById("em").value.trim(),
         ph = document.getElementById("ph").value.trim();
-    if (!em || em.indexOf("@") < 1) return showErr("Please enter an email address so we can send your result.");
+    if (!em || em.indexOf("@") < 1) return showErr("Please enter your email address so we can save your result.");
     var go = document.getElementById("go"); go.disabled = true; go.textContent = "Sending…";
     fetch(API + "/responses", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -101,7 +101,7 @@
       var tags = (x.d.tags || []).map(function (t) { return '<span class="tag">' + esc(t) + "</span>"; }).join("");
       stage.innerHTML = '<div class="result"><div class="score">' + (x.d.score || 0) + "</div>" +
         '<div>points from this quiz</div><div class="tags">' + tags + "</div></div>";
-      foot.textContent = "Saved against version " + (x.d.version_no || "") + ". Your result is on its way by email.";
+      foot.textContent = "Saved against version " + (x.d.version_no || "") + ". Your answers and result are stored.";
     }).catch(function (e) {
       go.disabled = false; go.textContent = "See my result";
       showErr(e.message);
