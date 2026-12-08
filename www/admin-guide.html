@@ -710,7 +710,11 @@ was never sent to. Routes: <code>GET|PUT /api/v1/admin/email-settings</code> and
 <p><strong>Recent sends</strong> is the history beside that single line: the last 50 messages this
 installation genuinely attempted to a real address, so a credentials mail that failed at signup stays
 readable after any later mail succeeds. Addresses that can never receive mail are not listed there and
-are counted separately instead, because those were never attempts. When a customer says they never got
+are counted separately instead, because those were never attempts. A refusal the compliance gate wrote
+for a real person <em>is</em> listed, and its row reads <strong>not sent (do-not-mail)</strong> in amber:
+that customer asked us to stop, or their address hard-bounced and landed on the list by itself. The
+sentence above the list states how many such refusals there are in the last 7 days, so the one row an
+operator must act on is never explained away as a test. When a customer says they never got
 in, each row carries <strong>Send reset</strong>: it issues a fresh one-hour reset link for that address
 and sends the app's own password-reset mail, closing the case where &ldquo;forgot password&rdquo; cannot
 help because the customer receives no mail from us at all. The button reports the server's own answer
