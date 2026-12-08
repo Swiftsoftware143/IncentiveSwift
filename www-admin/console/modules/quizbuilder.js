@@ -38,6 +38,11 @@ const BuilderView = () => {
     sel: null, tab: 'design', msg: null, loaded: false, view: null, busy: false,
     cfg: null, sources: [], deliveries: [], fields: [], test: null,
     keyInput: '', secretInput: '', mapping: {}, cfgMsg: null,
+    // Raw text a control is holding while the visitor types (kanban t_6a859a59). Points and tags are
+    // DERIVED from what is typed; re-rendering them from the parsed value alone rewrote the field
+    // under the caret ("12," -> "12"), so the untouched-typing text lives here and the parsed value
+    // goes into the draft. Cleared on every load so a saved draft always shows server truth.
+    raw: {},
   });
 
   const fail = (e) => { qb.msg = { kind: 'err', text: e.message || String(e) }; renderApp(); };
@@ -46,6 +51,19 @@ const BuilderView = () => {
   const steps = () => (qb.draft && qb.draft.steps) || {};
   const order = () => Object.keys(steps());
   const dirty = () => JSON.stringify(qb.draft) !== qb.baseline;
+
+  // ── one control, one concern (kanban t_6a859a59) ─────────────────────────────────────────────
+  // Every editor control writes the draft AND repaints. Before this, the fields below mutated state
+  // only: the DOM held the typed text but the question card on the left, the answer mapping on the
+  // right and the "unsaved changes" badge never moved, so the editor looked like it took no text at
+  // all. The repaint is per-keystroke and the CARET SURVIVES it — measured in Chromium on this
+  // console's own re-rendering search box (typed "abcdef", inserted "X" at offset 2 -> "abXcdef").
+  const rawValue = (key, fallback) => (qb.raw && qb.raw[key] != null ? qb.raw[key] : fallback);
+  const setRaw = (key, value) => { qb.raw = qb.raw || {}; qb.raw[key] = value; };
+  const focusSoon = (id) => {
+    const focus = () => { const el = document.getElementById(id); if (el && el.focus) el.focus(); };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focus); else setTimeout(focus, 0);
+  };
 
   const loadOne = async () => {
     if (!qb.slug) { renderApp(); return; }
@@ -59,6 +77,7 @@ const BuilderView = () => {
       qb.draft = d.draft && d.draft.steps ? d.draft : blankDoc();
       if (!qb.draft.start && Object.keys(qb.draft.steps).length) qb.draft.start = Object.keys(qb.draft.steps)[0];
       qb.baseline = JSON.stringify(qb.draft);
+      qb.raw = {};
       qb.versions = (v && v.versions) || [];
       qb.latest = d.latest_version_no || null;
       qb.sel = qb.draft.start || Object.keys(qb.draft.steps)[0] || null;
@@ -96,6 +115,9 @@ const BuilderView = () => {
     if (!qb.draft.start) qb.draft.start = id;
     qb.sel = id;
     renderApp();
+    // A new card is useless until its question is written: put the caret in the question box, so
+    // "press Add" is followed by typing rather than by hunting for the field.
+    focusSoon('qb-text');
   };
 
   const deleteStep = (id) => {
@@ -156,8 +178,49 @@ const BuilderView = () => {
     renderApp();
   };
 
+  // WHY THE SAVE REPORTED NOTHING (kanban t_6a859a59): "＋ Add" seeds a question with ONE blank
+  // answer, and the save endpoint refuses a blank question or a blank answer label. Those refusals
+  // name a raw UUID ("Option 7aaa0f1d-… needs a label."), which tells the operator nothing and made
+  // Save look like it silently did nothing. Name the position in words first, open that question and
+  // put the caret there, and only then let the server's own rules answer for anything left.
+  const incomplete = () => {
+    const ids = order();
+    if (!ids.length) return { text: 'Add a question first — a quiz needs at least one question.' };
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      const s = steps()[id];
+      const where = 'Question ' + (i + 1);
+      if (!String(s.text || '').trim()) {
+        return { text: where + ' has no question text yet — type the question the visitor reads.', stepId: id, focus: 'qb-text' };
+      }
+      if (s.type === 'text') continue;
+      const opts = s.options || [];
+      if (!opts.length) {
+        return { text: where + ' has no answers yet — press “＋ Add answer” under the question.', stepId: id };
+      }
+      for (let j = 0; j < opts.length; j++) {
+        if (!String(opts[j].label || '').trim()) {
+          return {
+            text: where + ', answer ' + (j + 1) + ' has no wording yet — type what the visitor should see on that answer.',
+            stepId: id,
+            focus: 'qb-opt-label-' + j,
+          };
+        }
+      }
+    }
+    return null;
+  };
+
   const saveDraft = async (thenPublish) => {
     if (qb.busy) return;
+    const problem = incomplete();
+    if (problem) {
+      if (problem.stepId) qb.sel = problem.stepId;
+      qb.msg = { kind: 'err', text: problem.text };
+      renderApp();
+      if (problem.focus) focusSoon(problem.focus);
+      return;
+    }
     qb.busy = true;
     try {
       const r = await API.put('/campaigns/' + encodeURIComponent(qb.slug) + '/quiz-draft', { draft: qb.draft });
@@ -294,7 +357,7 @@ const BuilderView = () => {
       <label class="text-xs text-gray-500 block mb-1" for="qb-text">Question text</label>
       <textarea id="qb-text" rows="2" class="w-full border rounded p-2 text-sm mb-3" value=${s.text || ''}
         placeholder="What is your main goal right now?"
-        onInput=${e => { s.text = e.target.value; }}></textarea>
+        onInput=${e => { s.text = e.target.value; renderApp(); }}></textarea>
 
       ${s.type === 'text' ? html`<div>
         <label class="text-xs text-gray-500 block mb-1" for="qb-next">After the answer, go to</label>
@@ -308,20 +371,22 @@ const BuilderView = () => {
         </div>
         ${(s.options || []).map((o, i) => html`<div class="border rounded p-2 mb-2 bg-gray-50">
           <div class="flex gap-2 items-center mb-1">
-            <input class="flex-1 border rounded px-2 py-1 text-sm" value=${o.label || ''} placeholder="Answer the visitor picks"
+            <input id=${'qb-opt-label-' + i} class="flex-1 border rounded px-2 py-1 text-sm" value=${o.label || ''} placeholder="Answer the visitor picks"
               aria-label=${'Answer ' + (i + 1) + ' label'}
-              onInput=${e => { o.label = e.target.value; }} />
+              onInput=${e => { o.label = e.target.value; renderApp(); }} />
             <button class="text-xs text-red-500" title="Remove this answer" onClick=${() => dropOption(i)}>✕</button>
           </div>
           <div class="grid grid-cols-2 gap-2">
             <label class="text-xs text-gray-500">Points
-              <input type="number" min="0" max="1000" class="w-full border rounded px-2 py-1 text-sm" value=${o.points == null ? 0 : o.points}
-                onInput=${e => { o.points = Number(e.target.value) || 0; }} />
+              <input type="number" min="0" max="1000" class="w-full border rounded px-2 py-1 text-sm"
+                value=${rawValue('points:' + o.id, o.points == null ? '0' : String(o.points))}
+                onInput=${e => { setRaw('points:' + o.id, e.target.value); o.points = Number(e.target.value) || 0; renderApp(); }} />
             </label>
             <label class="text-xs text-gray-500">Tags (comma separated)
-              <input class="w-full border rounded px-2 py-1 text-xs font-mono" value=${(o.tags || []).join(', ')}
+              <input class="w-full border rounded px-2 py-1 text-xs font-mono"
+                value=${rawValue('tags:' + o.id, (o.tags || []).join(', '))}
                 placeholder="goal:weight_loss"
-                onInput=${e => { o.tags = e.target.value.split(',').map(t => t.trim()).filter(Boolean); }} />
+                onInput=${e => { setRaw('tags:' + o.id, e.target.value); o.tags = e.target.value.split(',').map(t => t.trim()).filter(Boolean); renderApp(); }} />
             </label>
           </div>
           <label class="text-xs text-gray-500 block mt-2">Where this answer goes
