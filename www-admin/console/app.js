@@ -38,9 +38,17 @@ const MODULES = [
   './modules/profile.js'
 ];
 
+/* Cloudflare stores these modules at the edge for 4 h (measured 2026-12-07: the served
+ * /console/modules/quizbuilder.min.js answered cf-cache-status HIT, age 2993 s, while this origin
+ * already held the fixed bytes — so a published module fix stayed invisible after deploy). A
+ * version suffix makes every module a NEW cache key, which the edge has to fetch from this origin.
+ * Bump CACHE_BUST on every console publish; it costs one cold fetch per module, once.
+ * (kanban t_6a859a59) */
+const CACHE_BUST = '?v=20261208a';
+
 for (const m of MODULES) {
   try {
-    await import(m);
+    await import(m + CACHE_BUST);
   } catch (e) {
     console.error('[console] module failed to load: ' + m, e);
   }
