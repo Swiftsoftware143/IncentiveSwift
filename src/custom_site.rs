@@ -8,11 +8,11 @@
 //! This module is the reader. `GET /` asks [`crate::db::domains::active_host`] whether the request's
 //! own Host names a verified, active custom domain:
 //!
-//!   * yes -> render THAT workspace's public home (its brand, its live campaigns, each linking to
-//!            the campaign player at `/play/<slug>`), with `X-IncentiveSwift-Served-Host` naming the
-//!            host that resolved, so the door is measurable rather than asserted;
-//!   * no  -> `404`. The platform's own hosts keep nginx's static door untouched: this handler never
-//!            turns an unknown host into a 200.
+//! * yes -> render THAT workspace's public home (its brand, its live campaigns, each linking to
+//!   the campaign player at `/play/<slug>`), with `X-IncentiveSwift-Served-Host` naming the host
+//!   that resolved, so the door is measurable rather than asserted;
+//! * no -> `404`. The platform's own hosts keep nginx's static door untouched: this handler never
+//!   turns an unknown host into a 200.
 //!
 //! The DNS half (an A/CNAME record for the customer's host pointing at this box, and a proxy that
 //! terminates TLS for it) is infrastructure, not code; `scripts/reconcile-custom-domains.py` keeps

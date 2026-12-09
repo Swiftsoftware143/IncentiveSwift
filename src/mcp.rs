@@ -3666,14 +3666,10 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     let account = account_id(&ctx)?;
                     let raw = ctx.str_arg(&args, "domain")?;
                     let target = opt_str(&args, "target_type");
-                    let (row, instructions) = crate::db::domains::create_for_account(
-                        &pool,
-                        account,
-                        raw,
-                        target.as_deref(),
-                    )
-                    .await
-                    .map_err(tool_err)?;
+                    let (row, instructions) =
+                        crate::db::domains::create_for_account(&pool, account, raw, target)
+                            .await
+                            .map_err(tool_err)?;
                     Ok(json!({
                         "id": row.id,
                         "domain": row.domain,
@@ -3710,15 +3706,10 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     let id = ctx.uuid_arg(&args, "id")?;
                     let domain = opt_str(&args, "domain");
                     let target = opt_str(&args, "target_type");
-                    let row = crate::db::domains::update_for_account(
-                        &pool,
-                        account,
-                        id,
-                        domain.as_deref(),
-                        target.as_deref(),
-                    )
-                    .await
-                    .map_err(tool_err)?;
+                    let row =
+                        crate::db::domains::update_for_account(&pool, account, id, domain, target)
+                            .await
+                            .map_err(tool_err)?;
                     Ok(json!({ "id": row.id, "domain": row.domain, "updated": true }))
                 })
             },
