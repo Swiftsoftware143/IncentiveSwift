@@ -58,8 +58,9 @@ pub struct ServedHost {
 /// Every custom domain owned by `account_id`, newest first, with the owner resolved the shared way.
 pub async fn list_for_account(pool: &PgPool, account_id: Uuid) -> Result<Vec<DomainRow>, AppError> {
     let tenant_id = crate::handlers::api_keys::resolve_owner_account_id(pool, account_id).await?;
-    let sql =
-        format!("SELECT {COLUMNS} FROM custom_domains WHERE tenant_id = $1 ORDER BY created_at DESC");
+    let sql = format!(
+        "SELECT {COLUMNS} FROM custom_domains WHERE tenant_id = $1 ORDER BY created_at DESC"
+    );
     let rows = sqlx::query_as::<_, DomainRow>(&sql)
         .bind(tenant_id)
         .fetch_all(pool)
@@ -252,7 +253,9 @@ pub async fn verify_for_account(
     .ok_or_else(|| AppError::NotFound("Domain not found".to_string()))?;
 
     let domain: String = row.get("domain");
-    let token: String = row.try_get::<Option<String>, _>("verification_token")?.unwrap_or_default();
+    let token: String = row
+        .try_get::<Option<String>, _>("verification_token")?
+        .unwrap_or_default();
     let verified_at: Option<DateTime<Utc>> = row.get("verified_at");
 
     if verified_at.is_some() {
@@ -370,7 +373,10 @@ mod tests {
             normalise_request_host("offers.example.com."),
             "offers.example.com"
         );
-        assert_eq!(normalise_request_host(" a.example, b.example "), "a.example");
+        assert_eq!(
+            normalise_request_host(" a.example, b.example "),
+            "a.example"
+        );
         assert_eq!(normalise_request_host(""), "");
     }
 }

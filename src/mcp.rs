@@ -3647,8 +3647,8 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         let pool = pool.clone();
         reg = reg.with_fn(
             spec_with_schema(
-                    "incentiveswift_create_domain",
-                    "Register a custom hostname for this workspace. It serves the workspace's public \
+                "incentiveswift_create_domain",
+                "Register a custom hostname for this workspace. It serves the workspace's public \
                      home once its DNS TXT record is verified.",
                 json!({
                     "type": "object",
@@ -3658,38 +3658,39 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     },
                     "required": ["domain"],
                     "additionalProperties": false
-                })),
-                move |ctx, args| {
-                    let pool = pool.clone();
-                    Box::pin(async move {
-                        let account = account_id(&ctx)?;
-                        let raw = ctx.str_arg(&args, "domain")?;
-                        let target = opt_str(&args, "target_type");
-                        let (row, instructions) = crate::db::domains::create_for_account(
-                            &pool,
-                            account,
-                            raw,
-                            target.as_deref(),
-                        )
-                        .await
-                        .map_err(tool_err)?;
-                        Ok(json!({
-                            "id": row.id,
-                            "domain": row.domain,
-                            "target_type": row.target_type,
-                            "is_active": row.is_active,
-                            "verification_instructions": instructions,
-                        }))
-                    })
-                },
+                }),
+            ),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let raw = ctx.str_arg(&args, "domain")?;
+                    let target = opt_str(&args, "target_type");
+                    let (row, instructions) = crate::db::domains::create_for_account(
+                        &pool,
+                        account,
+                        raw,
+                        target.as_deref(),
+                    )
+                    .await
+                    .map_err(tool_err)?;
+                    Ok(json!({
+                        "id": row.id,
+                        "domain": row.domain,
+                        "target_type": row.target_type,
+                        "is_active": row.is_active,
+                        "verification_instructions": instructions,
+                    }))
+                })
+            },
         );
     }
     {
         let pool = pool.clone();
         reg = reg.with_fn(
             spec_with_schema(
-                    "incentiveswift_update_domain",
-                    "Update a domain's hostname or target type by id, scoped to this workspace. The \
+                "incentiveswift_update_domain",
+                "Update a domain's hostname or target type by id, scoped to this workspace. The \
                      hostname is normalised exactly as the console normalises it.",
                 json!({
                     "type": "object",
@@ -3700,80 +3701,82 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     },
                     "required": ["id"],
                     "additionalProperties": false
-                })),
-                move |ctx, args| {
-                    let pool = pool.clone();
-                    Box::pin(async move {
-                        let account = account_id(&ctx)?;
-                        let id = ctx.uuid_arg(&args, "id")?;
-                        let domain = opt_str(&args, "domain");
-                        let target = opt_str(&args, "target_type");
-                        let row = crate::db::domains::update_for_account(
-                            &pool,
-                            account,
-                            id,
-                            domain.as_deref(),
-                            target.as_deref(),
-                        )
-                        .await
-                        .map_err(tool_err)?;
-                        Ok(json!({ "id": row.id, "domain": row.domain, "updated": true }))
-                    })
-                },
+                }),
+            ),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let id = ctx.uuid_arg(&args, "id")?;
+                    let domain = opt_str(&args, "domain");
+                    let target = opt_str(&args, "target_type");
+                    let row = crate::db::domains::update_for_account(
+                        &pool,
+                        account,
+                        id,
+                        domain.as_deref(),
+                        target.as_deref(),
+                    )
+                    .await
+                    .map_err(tool_err)?;
+                    Ok(json!({ "id": row.id, "domain": row.domain, "updated": true }))
+                })
+            },
         );
     }
     {
         let pool = pool.clone();
         reg = reg.with_fn(
             spec_with_schema(
-                    "incentiveswift_archive_domain",
-                    "Stop a domain serving: archive it (soft) or hard-delete it with the hard_delete \
+                "incentiveswift_archive_domain",
+                "Stop a domain serving: archive it (soft) or hard-delete it with the hard_delete \
                      flag. Either way the host stops resolving and is freed for any account.",
                 json!({
                     "type": "object",
                     "properties": {"id": {"type": "string"}, "hard_delete": {"type": "boolean"}},
                     "required": ["id"],
                     "additionalProperties": false
-                })),
-                move |ctx, args| {
-                    let pool = pool.clone();
-                    Box::pin(async move {
-                        let account = account_id(&ctx)?;
-                        let id = ctx.uuid_arg(&args, "id")?;
-                        let hard = opt_bool(&args, "hard_delete");
-                        crate::db::domains::archive_for_account(&pool, account, id, hard)
-                            .await
-                            .map_err(tool_err)?;
-                        Ok(json!({ "id": id, "archived": true }))
-                    })
-                },
+                }),
+            ),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let id = ctx.uuid_arg(&args, "id")?;
+                    let hard = opt_bool(&args, "hard_delete");
+                    crate::db::domains::archive_for_account(&pool, account, id, hard)
+                        .await
+                        .map_err(tool_err)?;
+                    Ok(json!({ "id": id, "archived": true }))
+                })
+            },
         );
     }
     {
         let pool = pool.clone();
         reg = reg.with_fn(
             spec_with_schema(
-                    "incentiveswift_verify_domain",
-                    "Re-run the DNS TXT check for a domain. On success it is marked verified and \
+                "incentiveswift_verify_domain",
+                "Re-run the DNS TXT check for a domain. On success it is marked verified and \
                      starts serving this workspace's public home at its root.",
                 json!({
                     "type": "object",
                     "properties": {"id": {"type": "string"}},
                     "required": ["id"],
                     "additionalProperties": false
-                })),
-                move |ctx, args| {
-                    let pool = pool.clone();
-                    Box::pin(async move {
-                        let account = account_id(&ctx)?;
-                        let id = ctx.uuid_arg(&args, "id")?;
-                        let outcome = crate::db::domains::verify_for_account(&pool, account, id)
-                            .await
-                            .map_err(tool_err)?;
-                        serde_json::to_value(outcome)
-                            .map_err(|e| ToolError::Unavailable(e.to_string()))
-                    })
-                },
+                }),
+            ),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let id = ctx.uuid_arg(&args, "id")?;
+                    let outcome = crate::db::domains::verify_for_account(&pool, account, id)
+                        .await
+                        .map_err(tool_err)?;
+                    serde_json::to_value(outcome).map_err(|e| ToolError::Unavailable(e.to_string()))
+                })
+            },
         );
     }
 

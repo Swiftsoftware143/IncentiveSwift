@@ -51,11 +51,10 @@ pub async fn root_page(
         return Ok((StatusCode::NOT_FOUND, "Not found").into_response());
     };
 
-    let workspace: Option<String> =
-        sqlx::query_scalar("SELECT name FROM accounts WHERE id = $1")
-            .bind(served.tenant_id)
-            .fetch_optional(&state.db)
-            .await?;
+    let workspace: Option<String> = sqlx::query_scalar("SELECT name FROM accounts WHERE id = $1")
+        .bind(served.tenant_id)
+        .fetch_optional(&state.db)
+        .await?;
     let workspace = workspace.unwrap_or_else(|| "Workspace".to_string());
 
     let campaigns = sqlx::query_as::<_, (String, String, String)>(
@@ -76,7 +75,13 @@ pub async fn root_page(
     let origin = crate::handlers::surface_handler::public_origin(&headers);
     let logo = brand.resolve_logo_url(&origin);
 
-    let body = render(&workspace, &served.domain, &brand, logo.as_deref(), &campaigns);
+    let body = render(
+        &workspace,
+        &served.domain,
+        &brand,
+        logo.as_deref(),
+        &campaigns,
+    );
 
     let mut res = Html(body).into_response();
     if let Ok(value) = served.domain.parse() {

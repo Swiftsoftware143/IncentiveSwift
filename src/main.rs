@@ -54,7 +54,6 @@ mod anti_fraud;
 pub mod billing;
 mod body_deadline;
 pub mod branding;
-mod custom_site;
 mod campaign_clock;
 mod campaign_emails;
 mod campaign_gallery;
@@ -66,6 +65,7 @@ mod config;
 /// MissedCall Respondr commit 273e092). Without it a locked-out customer was only a badge on a
 /// screen nobody opens.
 mod credential_watch;
+mod custom_site;
 mod db;
 pub mod delivery;
 mod error;
