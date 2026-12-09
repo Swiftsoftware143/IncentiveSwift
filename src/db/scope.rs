@@ -39,15 +39,22 @@
 //!   handler can query.
 //! * [`spawn_service`] wraps the detached background work (34 spawn sites) — system jobs have no
 //!   tenant and must see every row.
-//! * The scope is set by a `before_acquire` hook, i.e. on EVERY connection checkout, so a reused
-//!   pooled connection can never carry the previous request's tenant.
+//! * The scope is set on BOTH pool hooks — `after_connect` for a connection sqlx has just
+//!   CREATED and `before_acquire` for one it REUSES — so neither a reused pooled connection can
+//!   carry the previous request's tenant nor a freshly created one can start out unscoped.
 //!
-//! # Why `before_acquire` and not `SET LOCAL`
+//! # Why the two hooks and not `SET LOCAL`
 //!
 //! `SET LOCAL` needs every query to run inside an explicit transaction, which would rewrite every
-//! call site in the app. The hook gives the same guarantee at the same boundary — the connection
+//! call site in the app. The hooks give the same guarantee at the same boundary — the connection
 //! checkout — with one place to audit. `set_config(..., false)` is session-scoped (`false` = not
 //! local), which is exactly right for a pooled connection whose scope is re-applied on each checkout.
+//!
+//! `before_acquire` alone is NOT enough: `PoolInner::acquire` runs `before_acquire` only for a
+//! connection popped from the idle queue. When the queue is empty it creates one via
+//! `PoolInner::connect`, which runs `after_connect` only and hands it straight to the caller — so a
+//! `before_acquire`-only pool leaves every newly created connection fail-closed (0 rows). That path
+//! is the pool's growth path: under load, in workers and on the MCP door.
 
 use std::future::Future;
 
@@ -94,7 +101,8 @@ where
     tokio::spawn(service_scope(fut))
 }
 
-/// Set the session variables for one connection checkout. Called by the pool's `before_acquire`.
+/// Set the session variables for one connection. Called by the pool's `after_connect` (a connection
+/// sqlx has just created) AND `before_acquire` (a connection reused from the idle queue).
 pub async fn apply_scope(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     let (tenant, service) = match SCOPE.try_with(|s| *s) {
         Ok(Some(id)) => (id.to_string(), "off"),
@@ -124,6 +132,10 @@ pub async fn connect_app(url: &str, min: u32, max: u32) -> Result<PgPool, sqlx::
     PgPoolOptions::new()
         .min_connections(min)
         .max_connections(max)
+        // BOTH hooks, deliberately. `after_connect` covers a connection sqlx CREATES (idle queue
+        // empty — the pool-growth / worker / MCP path) and `before_acquire` covers one it REUSES.
+        // With `before_acquire` alone every new connection is fail-closed and answers 0 rows.
+        .after_connect(|conn, _meta| Box::pin(async move { apply_scope(conn).await }))
         .before_acquire(|conn, _meta| {
             Box::pin(async move { apply_scope(conn).await.map(|()| true) })
         })
