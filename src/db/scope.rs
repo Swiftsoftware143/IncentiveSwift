@@ -6,7 +6,7 @@
 //! `AND tenant_id = $1` away from a cross-tenant read, and the app's own history shows how easily a
 //! query is written without it. The backstop is PostgreSQL itself: the app connects as
 //! `app_incentiveswift`, a role that owns no table and carries neither SUPERUSER nor BYPASSRLS, and
-//! every tenant table in `migrations/20261209_tenant_isolation.sql` has ENABLE + FORCE ROW LEVEL
+//! every tenant table in `migrations/zzzz_tenant_isolation.sql` has ENABLE + FORCE ROW LEVEL
 //! SECURITY with ONE policy:
 //!
 //! ```text

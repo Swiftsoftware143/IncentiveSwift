@@ -4,10 +4,10 @@
 WHY a generator: the schema has ~150 tables and the tenant key differs per table (an
 `account_id`, a `campaign_id`, a `member_id`, ...). A hand-written list drifts; this file is the
 ONE classification, and it both (a) proves the backfill covers every row and (b) emits the SQL
-that migrations/20261209_tenant_isolation.sql is committed from.
+that migrations/zzzz_tenant_isolation.sql is committed from.
 
 Run:  python3 scripts/arch/gen-tenant-isolation-sql.py --dry-run     # coverage, rolled back
-      python3 scripts/arch/gen-tenant-isolation-sql.py > migrations/20261209_tenant_isolation.sql
+      python3 scripts/arch/gen-tenant-isolation-sql.py > migrations/zzzz_tenant_isolation.sql
 
 The connection is the OWNING role (DDL): OWNER_DATABASE_URL or DATABASE_URL.
 """
@@ -184,7 +184,10 @@ def psql(url: str, sql: str) -> str:
     return out.stdout.strip()
 
 
-HEADER = """-- 20261209_tenant_isolation.sql — tenant separation AT THE DATABASE (kanban t_5a0bd4fa).
+HEADER = """-- zzzz_tenant_isolation.sql — tenant separation AT THE DATABASE (kanban t_5a0bd4fa).
+-- (Renamed from 20261209_tenant_isolation.sql: it must sort LAST — it ALTERs tables that the
+--  zz_*/zzz_* migrations create AFTER a 20261209 name, so an early position could not build the
+--  schema from zero. Sorting last also guarantees the boot gate's census sees the final set.)
 --
 -- WHY THE DATABASE AND NOT ONLY THE HANDLERS
 --   `WHERE account_id = $1` in every query is one forgotten WHERE away from a breach. The backstop
@@ -291,6 +294,25 @@ CREATE TABLE IF NOT EXISTS public.tenant_scope_map (
 );
 COMMENT ON TABLE public.tenant_scope_map IS
     'child table -> (parent_column, parent_table). The trigger fills child.tenant_id from the parent''s tenant_id so no writer has to know the tenant.';
+
+-- ── deliberate exemptions (carry a tenant_id column but are PLATFORM rows) ────────────────
+-- Created HERE, before the per-table RLS loop below, because that loop issues
+-- `ALTER TABLE public.tenant_exempt_tables DISABLE ROW LEVEL SECURITY` and a CREATE placed after
+-- its first reader made the file unbuildable from zero (relation does not exist).
+-- The boot gate (src/db/scope.rs::boot_gate) refuses to serve if a table with a tenant_id column
+-- is NOT protected, unless it is listed here WITH a reason. Two tables qualify:
+--   * users          — the legacy tenant-hierarchy login, keyed on tenants.id (not on accounts.id)
+--   * knowledge_base — global help content; its tenant_id is NULL on every row
+CREATE TABLE IF NOT EXISTS public.tenant_exempt_tables (
+    table_name text PRIMARY KEY,
+    reason text NOT NULL
+);
+COMMENT ON TABLE public.tenant_exempt_tables IS
+    'Tables that carry tenant_id but are deliberately GLOBAL. Read by the boot gate; every row needs a reason.';
+INSERT INTO public.tenant_exempt_tables (table_name, reason) VALUES
+    ('users', 'legacy tenant-hierarchy login keyed on tenants.id, not on accounts.id'),
+    ('knowledge_base', 'global help content (tenant_id NULL on every row)')
+ON CONFLICT (table_name) DO UPDATE SET reason = EXCLUDED.reason;
 """)
 
     for tbl, col in sorted(DIRECT.items()):
@@ -393,22 +415,6 @@ CREATE POLICY tenant_isolation ON public.accounts FOR ALL
            OR current_setting('app.service', true) = 'on')
     WITH CHECK (id = nullif(current_setting('app.tenant_id', true), '')::uuid
            OR current_setting('app.service', true) = 'on');
-
--- ── deliberate exemptions (carry a tenant_id column but are PLATFORM rows) ────────────────
--- The boot gate (src/db/scope.rs::boot_gate) refuses to serve if a table with a tenant_id column
--- is NOT protected, unless it is listed here WITH a reason. Two tables qualify:
---   * users          — the legacy tenant-hierarchy login, keyed on tenants.id (not on accounts.id)
---   * knowledge_base — global help content; its tenant_id is NULL on every row
-CREATE TABLE IF NOT EXISTS public.tenant_exempt_tables (
-    table_name text PRIMARY KEY,
-    reason text NOT NULL
-);
-COMMENT ON TABLE public.tenant_exempt_tables IS
-    'Tables that carry tenant_id but are deliberately GLOBAL. Read by the boot gate; every row needs a reason.';
-INSERT INTO public.tenant_exempt_tables (table_name, reason) VALUES
-    ('users', 'legacy tenant-hierarchy login keyed on tenants.id, not on accounts.id'),
-    ('knowledge_base', 'global help content (tenant_id NULL on every row)')
-ON CONFLICT (table_name) DO UPDATE SET reason = EXCLUDED.reason;
 
 -- The probe table: same policy, so the acceptance test exercises the real rule.
 ALTER TABLE public.rls_probes ENABLE ROW LEVEL SECURITY;

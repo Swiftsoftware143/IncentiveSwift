@@ -3,7 +3,7 @@
 #
 # WHY (kanban t_5a0bd4fa, David 2026-12-09): the app used to connect as `swift`, a SUPERUSER with
 # BYPASSRLS. Row-level security is silently inert for such a role, so every tenant policy in
-# migrations/20261209_tenant_isolation.sql would protect nothing. The app role must therefore:
+# migrations/zzzz_tenant_isolation.sql would protect nothing. The app role must therefore:
 #   * NOT be a superuser and NOT carry BYPASSRLS (otherwise the policy is skipped),
 #   * NOT own the tables (ownership is the other silent bypass; the SQL uses FORCE too),
 #   * hold only the four DML privileges on the schema, plus sequence usage.
