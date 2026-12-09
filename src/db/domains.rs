@@ -44,9 +44,27 @@ pub struct DomainRow {
 }
 
 /// The column list every read uses, so a new column cannot be added to one arm and missed in
-/// another (that drift is how the portfolio handler once lost `subdomain`).
-const COLUMNS: &str = "id, tenant_id, domain, target_type, verification_token, \
-                       verified_at, ssl_provisioned_at, is_active, created_at, updated_at";
+/// another (that drift is how the portfolio handler once lost `subdomain`). A `macro_rules!` (not
+/// a `const`) so `concat!` can fold it into a whole compile-time query literal.
+macro_rules! domain_columns {
+    () => {
+        "id, tenant_id, domain, target_type, verification_token, \
+         verified_at, ssl_provisioned_at, is_active, created_at, updated_at"
+    };
+}
+
+/// Each read is ONE compile-time literal: `concat!` expands the macro at build time, so the column
+/// list stays written once and no query text is assembled at run time (gate 5d).
+const SQL_LIST_FOR_TENANT: &str = concat!(
+    "SELECT ",
+    domain_columns!(),
+    " FROM custom_domains WHERE tenant_id = $1 ORDER BY created_at DESC"
+);
+const SQL_FETCH_BY_ID: &str = concat!(
+    "SELECT ",
+    domain_columns!(),
+    " FROM custom_domains WHERE id = $1"
+);
 
 /// The workspace a custom host serves, as the request path needs it.
 #[derive(Debug, Clone)]
@@ -58,10 +76,7 @@ pub struct ServedHost {
 /// Every custom domain owned by `account_id`, newest first, with the owner resolved the shared way.
 pub async fn list_for_account(pool: &PgPool, account_id: Uuid) -> Result<Vec<DomainRow>, AppError> {
     let tenant_id = crate::handlers::api_keys::resolve_owner_account_id(pool, account_id).await?;
-    let sql = format!(
-        "SELECT {COLUMNS} FROM custom_domains WHERE tenant_id = $1 ORDER BY created_at DESC"
-    );
-    let rows = sqlx::query_as::<_, DomainRow>(&sql)
+    let rows = sqlx::query_as::<_, DomainRow>(SQL_LIST_FOR_TENANT)
         .bind(tenant_id)
         .fetch_all(pool)
         .await?;
@@ -326,8 +341,7 @@ pub fn normalise_request_host(raw: &str) -> String {
 }
 
 async fn fetch_by_id(pool: &PgPool, id: Uuid) -> Result<DomainRow, AppError> {
-    let sql = format!("SELECT {COLUMNS} FROM custom_domains WHERE id = $1");
-    sqlx::query_as::<_, DomainRow>(&sql)
+    sqlx::query_as::<_, DomainRow>(SQL_FETCH_BY_ID)
         .bind(id)
         .fetch_one(pool)
         .await
