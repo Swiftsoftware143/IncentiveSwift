@@ -54,6 +54,7 @@ mod anti_fraud;
 pub mod billing;
 mod body_deadline;
 pub mod branding;
+mod custom_site;
 mod campaign_clock;
 mod campaign_emails;
 mod campaign_gallery;
@@ -318,6 +319,12 @@ async fn main() -> anyhow::Result<()> {
         )
         // Public routes
         .route("/api/v1/health", get(handlers::health::health_check))
+        // The customer's OWN hostname (fleet rule, David 2026-12-08: a screen that saves a row
+        // nothing reads is decorative). `custom_domains` had no reader in the request path, so a
+        // verified domain saved and then served nothing. This route is that reader: a Host matching
+        // a verified, active row renders that workspace's public home; any other Host answers 404,
+        // so the platform's own roots stay nginx's (`src/custom_site.rs`).
+        .route("/", get(crate::custom_site::root_page))
         // MCP door (kanban t_bfdfdd25). Mounted PUBLIC: the door is its OWN credential boundary —
         // it answers 401 with the JSON-RPC unauthorized code on a missing/bogus/revoked key, and a
         // valid api key is resolved to its owning account by `crate::mcp`. `default_deny` must not

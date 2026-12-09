@@ -34,21 +34,6 @@ pub struct WidgetSnippet {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// A custom domain record.
-#[derive(Debug, Serialize, sqlx::FromRow)]
-pub struct CustomDomain {
-    pub id: Uuid,
-    pub tenant_id: Uuid,
-    pub domain: String,
-    pub target_type: String,
-    pub verification_token: String,
-    pub verified_at: Option<chrono::DateTime<chrono::Utc>>,
-    pub ssl_provisioned_at: Option<chrono::DateTime<chrono::Utc>>,
-    pub is_active: bool,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
-}
-
 /// A loyalty member record for the dashboard.
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct LoyaltyMemberRow {
@@ -1254,64 +1239,21 @@ pub async fn register_domain(
     let user_id = Uuid::parse_str(&user.account_id)
         .map_err(|_| AppError::BadRequest("Invalid user ID".to_string()))?;
 
-    // Owner resolution is shared with the api_keys path — see `resolve_owner_account_id`
-    // (kanban t_9a9ba67a). Binding `accounts.tenant_id` raw would file the row under a uuid no
-    // account resolves to, so the account's own list would come back empty.
-    let tenant_id = resolve_owner_account_id(&state.db, user_id).await?;
-
-    let id = Uuid::new_v4();
-    let target_type = body
-        .target_type
-        .unwrap_or_else(|| "incentiveswift".to_string());
-
-    // MEASURED DEFECT, 2026-11-01: this route bound `body.domain` STRAIGHT into the table, so a
-    // real customer's POST of `https://Evil.Example.COM/some/path?x=1`, `asdf not a site` and `""`
-    // were all answered 200 and stored — hosts that can never be verified, with verification
-    // instructions the customer cannot act on (and a second `""` answering a bare 500 off the
-    // unique index). Refused BEFORE the write, in the same request, with a sentence the console
-    // shows; a pasted URL is salvaged down to the host it names.
-    let domain =
-        crate::security::domain_name::normalise_host(&body.domain).map_err(AppError::BadRequest)?;
-
-    sqlx::query(
-        r#"INSERT INTO custom_domains (id, tenant_id, domain, target_type)
-           VALUES ($1, $2, $3, $4)"#,
+    // ONE implementation, shared with MCP (`incentiveswift_create_domain`) and the reconcile script
+    // (fleet rule 2026-12-08, door 3). Owner resolution, host normalisation and the duplicate-host
+    // sentence all live in `db::domains`, so no door can drift from another: MCP `create_domain`
+    // used to bind the raw argument and store `asdf not a site`, which this door refused.
+    let (domain, verification_instructions) = crate::db::domains::create_for_account(
+        &state.db,
+        user_id,
+        &body.domain,
+        body.target_type.as_deref(),
     )
-    .bind(id)
-    .bind(tenant_id)
-    .bind(&domain)
-    .bind(&target_type)
-    .execute(&state.db)
-    .await
-    .map_err(|e| match e {
-        // The host is UNIQUE platform-wide (`custom_domains_domain_key`): a duplicate used to
-        // surface as `500 Database error`, which tells the customer nothing. Say what happened.
-        sqlx::Error::Database(ref db_err)
-            if db_err.constraint() == Some("custom_domains_domain_key") =>
-        {
-            AppError::Conflict(format!(
-                "`{domain}` is already registered. Each host can serve one workspace — remove it \
-                 from the account that holds it first."
-            ))
-        }
-        other => AppError::from(other),
-    })?;
-
-    let domain = sqlx::query_as::<_, CustomDomain>(
-        r#"SELECT id, tenant_id, domain, target_type, verification_token,
-                  verified_at, ssl_provisioned_at, is_active, created_at, updated_at
-           FROM custom_domains WHERE id = $1"#,
-    )
-    .bind(id)
-    .fetch_one(&state.db)
     .await?;
 
     Ok(Json(json!({
         "domain": domain,
-        "verification_instructions": format!(
-            "Add a TXT record for _swift-verify.{} with value '{}'",
-            domain.domain, domain.verification_token
-        ),
+        "verification_instructions": verification_instructions,
     })))
 }
 
@@ -1326,17 +1268,7 @@ pub async fn remove_domain(
     let user_id = Uuid::parse_str(&user.account_id)
         .map_err(|_| AppError::BadRequest("Invalid user ID".to_string()))?;
 
-    let tenant_id = resolve_owner_account_id(&state.db, user_id).await?;
-
-    let result = sqlx::query("DELETE FROM custom_domains WHERE id = $1 AND tenant_id = $2")
-        .bind(domain_id)
-        .bind(tenant_id)
-        .execute(&state.db)
-        .await?;
-
-    if result.rows_affected() == 0 {
-        return Err(AppError::NotFound("Domain not found".to_string()));
-    }
+    crate::db::domains::remove_for_account(&state.db, user_id, domain_id).await?;
 
     Ok(Json(json!({ "status": "removed", "id": id })))
 }
@@ -1352,86 +1284,12 @@ pub async fn verify_domain(
     let user_id = Uuid::parse_str(&user.account_id)
         .map_err(|_| AppError::BadRequest("Invalid user ID".to_string()))?;
 
-    let tenant_id = resolve_owner_account_id(&state.db, user_id).await?;
-
-    let domain = sqlx::query(
-        r#"SELECT id, domain, verification_token, verified_at, is_active
-           FROM custom_domains WHERE id = $1 AND tenant_id = $2"#,
-    )
-    .bind(domain_id)
-    .bind(tenant_id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Domain not found".to_string()))?;
-
-    let domain_name: String = domain.get("domain");
-    let verification_token: String = domain.get("verification_token");
-    let verified_at: Option<chrono::DateTime<chrono::Utc>> = domain.get("verified_at");
-
-    if verified_at.is_some() {
-        return Ok(Json(json!({
-            "status": "already_verified",
-            "message": "This domain has already been verified"
-        })));
-    }
-
-    // Try to verify via DNS TXT record lookup
-    let verified = check_dns_verification(&domain_name, &verification_token).await;
-
-    if verified {
-        sqlx::query(
-            r#"UPDATE custom_domains
-               SET verified_at = now(), is_active = true, updated_at = now()
-               WHERE id = $1"#,
-        )
-        .bind(domain_id)
-        .execute(&state.db)
-        .await?;
-
-        Ok(Json(json!({
-            "status": "verified",
-            "domain": domain_name,
-            "verified_at": chrono::Utc::now(),
-        })))
-    } else {
-        Ok(Json(json!({
-            "status": "pending",
-            "domain": domain_name,
-            "message": format!(
-                "DNS verification record not found. Please add a TXT record for _swift-verify.{} with value '{}'",
-                domain_name, verification_token
-            ),
-            "verification_token": verification_token,
-        })))
-    }
-}
-
-/// Attempt DNS TXT record lookup for domain verification.
-async fn check_dns_verification(domain: &str, token: &str) -> bool {
-    let lookup_name = format!("_swift-verify.{}", domain);
-    let result = tokio::net::lookup_host(&lookup_name).await;
-    match result {
-        Ok(_) => {
-            // DNS lookup succeeded — use system `dig` to check TXT records
-            let output = std::process::Command::new("dig")
-                .arg("TXT")
-                .arg(&lookup_name)
-                .arg("+short")
-                .output();
-
-            match output {
-                Ok(out) => {
-                    let stdout = String::from_utf8_lossy(&out.stdout);
-                    stdout.contains(token)
-                }
-                Err(_) => {
-                    // dig not available, assume verification is manual
-                    false
-                }
-            }
-        }
-        Err(_) => false,
-    }
+    // Same DNS check, same wording, same "already verified" arm on every door — the MCP
+    // `incentiveswift_verify_domain` tool calls this exact function (door 3).
+    let outcome = crate::db::domains::verify_for_account(&state.db, user_id, domain_id).await?;
+    Ok(Json(serde_json::to_value(outcome).map_err(|e| {
+        AppError::Internal(format!("could not serialise the verification result: {e}"))
+    })?))
 }
 
 /// GET /api/v1/admin/plans/{id}/domains
