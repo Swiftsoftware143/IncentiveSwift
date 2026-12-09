@@ -102,6 +102,7 @@ pub mod secret_box;
 pub mod security;
 mod smtp;
 pub mod state;
+pub mod subdomains;
 mod template_render;
 pub mod template_types;
 pub mod theme;

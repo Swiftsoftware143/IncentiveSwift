@@ -21,12 +21,24 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
-async fn campaign_id(state: &AppState, slug: &str) -> Result<(Uuid, String), AppError> {
-    let row = sqlx::query("SELECT id, name FROM campaigns WHERE slug = $1 AND status = 'active'")
-        .bind(slug)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Campaign not found".into()))?;
+async fn campaign_id(
+    state: &AppState,
+    slug: &str,
+    tenant: Option<Uuid>,
+) -> Result<(Uuid, String), AppError> {
+    // A tenant host may only open ITS OWN campaign (kanban t_a3b25c31): on
+    // `<sub>.incentiveswift.com` a slug belonging to another workspace answers the same 404 as a
+    // slug that does not exist, so a hostname can never be walked into another customer's pages.
+    let row = sqlx::query(
+        "SELECT id, name FROM campaigns \
+          WHERE slug = $1 AND status = 'active' \
+            AND ($2::uuid IS NULL OR account_id = $2)",
+    )
+    .bind(slug)
+    .bind(tenant)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Campaign not found".into()))?;
     Ok((row.get("id"), row.get("name")))
 }
 
@@ -70,8 +82,10 @@ async fn standings(state: &AppState, cid: Uuid) -> Result<Vec<Value>, AppError> 
 pub async fn get_gallery(
     State(state): State<AppState>,
     Path(slug): Path<String>,
+    headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
-    let (cid, name) = campaign_id(&state, &slug).await?;
+    let tenant = tenant_scope(&state, &headers).await?;
+    let (cid, name) = campaign_id(&state, &slug, tenant).await?;
     let (enabled, per_voter) = settings(&state, cid).await?;
     Ok(Json(json!({
         "campaign": name,
@@ -99,7 +113,8 @@ pub async fn cast_vote(
     // Same door guard as every other public capture: a vote is a write and a script magnet.
     anti_fraud::guard_capture("gallery_vote", &headers, body.email.as_deref())?;
 
-    let (cid, _) = campaign_id(&state, &slug).await?;
+    let tenant = tenant_scope(&state, &headers).await?;
+    let (cid, _) = campaign_id(&state, &slug, tenant).await?;
     let (enabled, per_voter) = settings(&state, cid).await?;
     if !enabled {
         return Err(AppError::BadRequest(
@@ -218,8 +233,10 @@ pub async fn results(
 pub async fn gallery_page(
     State(state): State<AppState>,
     Path(slug): Path<String>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, AppError> {
-    let (cid, name) = campaign_id(&state, &slug).await?;
+    let tenant = tenant_scope(&state, &headers).await?;
+    let (cid, name) = campaign_id(&state, &slug, tenant).await?;
     let (enabled, per_voter) = settings(&state, cid).await?;
     let rows = if enabled {
         standings(&state, cid).await?
@@ -278,4 +295,13 @@ fn sha256_hex(input: &str) -> String {
     let mut h = Sha256::new();
     h.update(input.as_bytes());
     format!("{:x}", h.finalize())
+}
+
+/// The tenant a request's OWN Host names, for the public gallery arms (kanban t_a3b25c31).
+/// `None` on the platform's own hosts keeps the path-based surface working exactly as before.
+async fn tenant_scope(state: &AppState, headers: &HeaderMap) -> Result<Option<Uuid>, AppError> {
+    let host = crate::subdomains::request_host(headers);
+    Ok(crate::subdomains::tenant_for_host(&state.db, &host)
+        .await?
+        .map(|t| t.tenant_id))
 }

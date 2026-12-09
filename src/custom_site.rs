@@ -43,12 +43,17 @@ pub async fn root_page(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let host = request_host(&headers);
-    let served = crate::db::domains::active_host(&state.db, &host).await?;
+    // ONE resolver for both halves of a tenant's address (kanban t_a3b25c31): `<sub>.incentiveswift.com`
+    // by `accounts.subdomain`, and any other host by a VERIFIED custom domain. An unknown host
+    // resolves to `None` and answers 404 below — it never falls back to another tenant's content.
+    let served = crate::subdomains::tenant_for_host(&state.db, &host).await?;
 
     let Some(served) = served else {
-        // Not a custom host. Nothing on this app serves "/" for the platform's own names (nginx
-        // owns those roots); answering 200 here would invent a second surface for them.
-        return Ok((StatusCode::NOT_FOUND, "Not found").into_response());
+        // Not a tenant host. Nothing on this app serves "/" for the platform's own names (nginx
+        // owns those roots); answering 200 here would invent a second surface for them, and an
+        // UNKNOWN host must never be served another tenant's content. One branded 404 either way,
+        // naming no workspace.
+        return Ok((StatusCode::NOT_FOUND, Html(UNKNOWN_HOST_PAGE.to_string())).into_response());
     };
 
     let workspace: Option<String> = sqlx::query_scalar("SELECT name FROM accounts WHERE id = $1")
@@ -77,14 +82,14 @@ pub async fn root_page(
 
     let body = render(
         &workspace,
-        &served.domain,
+        &served.host,
         &brand,
         logo.as_deref(),
         &campaigns,
     );
 
     let mut res = Html(body).into_response();
-    if let Ok(value) = served.domain.parse() {
+    if let Ok(value) = served.host.parse() {
         res.headers_mut()
             .insert("X-IncentiveSwift-Served-Host", value);
     }
@@ -96,6 +101,15 @@ pub async fn root_page(
 }
 
 /// The request's own host, preferring the proxy's `X-Forwarded-Host` over `Host`.
+/// One branded page for an address that belongs to nobody. It names no workspace, no tenant count
+/// and no platform detail - a probe learns only "this host is not served".
+const UNKNOWN_HOST_PAGE: &str = r#"<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Not found</title>
+<style>body{font:16px/1.6 system-ui,sans-serif;max-width:34rem;margin:4rem auto;padding:0 1rem;color:#1e293b}</style>
+</head><body><h1>This address is not set up</h1>
+<p>No site is served here yet. If you were given this link, ask the business that sent it for their address.</p>
+</body></html>"#;
+
 fn request_host(headers: &HeaderMap) -> String {
     headers
         .get("x-forwarded-host")

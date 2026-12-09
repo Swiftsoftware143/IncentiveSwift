@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__QUIZ_NAME__</title>
+<!-- The address a customer shares is THEIR OWN host (kanban t_a3b25c31): the app fills this with
+     the host the page was requested on, so a search engine (and a link preview) records the tenant's
+     address, never the shared app host. -->
+<link rel="canonical" href="__QUIZ_CANONICAL__">
+<meta property="og:url" content="__QUIZ_CANONICAL__">
 <style>
   :root { --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --brand:#2563eb; }
   * { box-sizing:border-box; }

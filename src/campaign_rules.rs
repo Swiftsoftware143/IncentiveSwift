@@ -40,12 +40,23 @@ pub struct RulesBody {
 
 /// The row, or the campaign's defaults (no age gate, no value). A campaign with no row still answers
 /// the public page — an entrant must never hit a 404 where the rules should be.
-async fn load(state: &AppState, slug: &str) -> Result<(Uuid, String, RulesBody), AppError> {
-    let row = sqlx::query("SELECT id, name FROM campaigns WHERE slug = $1 AND status = 'active'")
-        .bind(slug)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Campaign not found".into()))?;
+async fn load(
+    state: &AppState,
+    slug: &str,
+    tenant: Option<Uuid>,
+) -> Result<(Uuid, String, RulesBody), AppError> {
+    // A tenant host may only open ITS OWN campaign (kanban t_a3b25c31): a foreign slug answers the
+    // same 404 as one that does not exist.
+    let row = sqlx::query(
+        "SELECT id, name FROM campaigns \
+          WHERE slug = $1 AND status = 'active' \
+            AND ($2::uuid IS NULL OR account_id = $2)",
+    )
+    .bind(slug)
+    .bind(tenant)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Campaign not found".into()))?;
     let id: Uuid = row.get("id");
     let name: String = row.get("name");
 
@@ -123,8 +134,10 @@ fn render_rules(campaign: &str, r: &RulesBody) -> String {
 pub async fn get_rules(
     State(state): State<AppState>,
     Path(slug): Path<String>,
+    headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
-    let (_, name, body) = load(&state, &slug).await?;
+    let tenant = tenant_scope(&state, &headers).await?;
+    let (_, name, body) = load(&state, &slug, tenant).await?;
     let text = render_rules(&name, &body);
     Ok(Json(json!({
         "campaign": name,
@@ -141,8 +154,10 @@ pub async fn get_rules(
 pub async fn rules_page(
     State(state): State<AppState>,
     Path(slug): Path<String>,
+    headers: HeaderMap,
 ) -> Result<impl IntoResponse, AppError> {
-    let (_, name, body) = load(&state, &slug).await?;
+    let tenant = tenant_scope(&state, &headers).await?;
+    let (_, name, body) = load(&state, &slug, tenant).await?;
     let text = render_rules(&name, &body);
     let escaped = text
         .replace('&', "&amp;")
@@ -218,4 +233,12 @@ pub async fn enforce_age_gate(
         ))),
         _ => Ok(()),
     }
+}
+
+/// The tenant a request's own Host names, for the public rules arms (kanban t_a3b25c31).
+async fn tenant_scope(state: &AppState, headers: &HeaderMap) -> Result<Option<Uuid>, AppError> {
+    let host = crate::subdomains::request_host(headers);
+    Ok(crate::subdomains::tenant_for_host(&state.db, &host)
+        .await?
+        .map(|t| t.tenant_id))
 }

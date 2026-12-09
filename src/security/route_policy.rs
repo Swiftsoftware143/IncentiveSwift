@@ -90,6 +90,10 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // customer's domain has no account here. The handler is a READ whose only authority is the Host
     // it was asked for, and an unknown Host answers 404 (`src/custom_site.rs`).
     "/",
+    // The address a customer wants, checked as they type (kanban t_a3b25c31). PUBLIC by design and
+    // read-only: it answers one boolean about one label and never names a tenant, so the signup
+    // form can use it before any session exists. Only GET is mounted on this path.
+    "/api/v1/subdomain-available",
     // The MCP door (kanban t_bfdfdd25). PUBLIC by necessity, not by accident: the door IS its own
     // credential boundary — `crate::mcp::ApiKeyResolver` resolves the bearer on every call and the
     // transport answers 401 with the JSON-RPC unauthorized code. If `default_deny` saw it first,

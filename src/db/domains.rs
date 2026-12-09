@@ -96,6 +96,28 @@ pub async fn create_for_account(
     target_type: Option<&str>,
 ) -> Result<(DomainRow, String), AppError> {
     let tenant_id = crate::handlers::api_keys::resolve_owner_account_id(pool, account_id).await?;
+
+    // ── The PLAN ROW decides (David, 2026-12-08, kanban t_a3b25c31) ────────────────────────────
+    // "I can change which plan gets access to custom domains. It's not hard coded, that can be
+    // changed in the admin account." So this reads the caller's OWN tier row at request time and
+    // never compares a plan slug. The check lives HERE, in the one writer every door calls (REST
+    // console, MCP tool, reconcile script), so no door can bypass it and no deploy is needed to
+    // change who is allowed: the operator flips the toggle on the Plan tiers screen.
+    let allowed: bool = sqlx::query_scalar(
+        "SELECT COALESCE(pt.custom_domain_allowed, false) \
+           FROM accounts a LEFT JOIN plan_tiers pt ON pt.id = a.plan_tier_id \
+          WHERE a.id = $1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await?
+    .unwrap_or(false);
+    if !allowed {
+        return Err(AppError::Forbidden(
+            "Your plan does not include custom domains. Upgrade to add your own.".to_string(),
+        ));
+    }
+
     let domain =
         crate::security::domain_name::normalise_host(raw_domain).map_err(AppError::BadRequest)?;
     let target_type = target_type.unwrap_or("incentiveswift").to_string();

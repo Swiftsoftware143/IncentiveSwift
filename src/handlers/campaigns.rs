@@ -248,6 +248,12 @@ pub async fn create_campaign(
     let account_id = uuid::Uuid::parse_str(&user.account_id)
         .map_err(|_| AppError::BadRequest("Invalid account ID".to_string()))?;
 
+    // ── The address gate (David, 2026-12-08, kanban t_a3b25c31) ────────────────────────────────
+    // HARD BLOCK: a workspace without a subdomain cannot create anything customers are meant to
+    // open, because every campaign lives on that workspace's own link. The refusal is a 409 with
+    // the sentence the console shows, and it is checked FIRST so nothing is inserted first.
+    crate::subdomains::require_address(&state.db, account_id).await?;
+
     // ── Identity validation (kanban t_a56c03a1) ────────────────────────────────────────────
     // Measured live 2026-10-02 on binary f03d7fe8: this route answered 200 for `name: ""` and
     // created a campaign whose console row renders as a blank <td>, and 200 for `tag_namespace: ""`,

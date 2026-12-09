@@ -107,6 +107,7 @@ mod secret_box;
 pub mod security;
 mod smtp;
 mod state;
+pub mod subdomains;
 mod template_render;
 pub mod template_types;
 mod theme;
@@ -1887,6 +1888,20 @@ async fn run() -> anyhow::Result<()> {
         .route(
             "/api/v1/account/export",
             get(handlers::account_export::export_account),
+        )
+        // The tenant's OWN address (`<sub>.incentiveswift.com`) — the console's setup step and
+        // Settings field (kanban t_a3b25c31). Reading and saving are the caller's own rows; the
+        // availability check below is the only PUBLIC arm and names no tenant.
+        .route(
+            "/api/v1/account/subdomain",
+            get(handlers::subdomain_handler::get_address)
+                .put(handlers::subdomain_handler::set_address),
+        )
+        // Public, read-only: the signup/setup field asks it as the customer types. Answers one
+        // boolean about one label and carries no tenant data (see the handler's own note).
+        .route(
+            "/api/v1/subdomain-available",
+            get(handlers::subdomain_handler::available),
         )
         // Settings routes
         .route(

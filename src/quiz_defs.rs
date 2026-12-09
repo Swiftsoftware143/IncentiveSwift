@@ -576,6 +576,10 @@ pub async fn publish_for_campaign(
     published_by: Option<Uuid>,
 ) -> Result<Published, AppError> {
     let (quiz_id, tenant_id) = ensure_quiz(pool, campaign_id).await?;
+    // The address gate (kanban t_a3b25c31): publishing is what makes a quiz openable at
+    // `<sub>.incentiveswift.com/q/<slug>`, so a workspace with no address cannot publish. Same
+    // sentence, same 409, on every door that reaches this function (REST + MCP).
+    crate::subdomains::require_address(pool, tenant_id).await?;
     let (draft_id, draft) = ensure_draft(pool, quiz_id, tenant_id).await?;
     validate_document(&draft)?;
     let sum = checksum(&draft);
