@@ -389,6 +389,9 @@ const PlanTiers = () => {
           </div>
           <div class="text-sm text-gray-500">${t.slug}</div>
           <div class="text-sm font-medium mt-1">$${t.price_monthly ?? 0}<span class="text-xs text-gray-400">/mo</span></div>
+          <!-- The custom-domain entitlement is a ROW (plan_tiers.custom_domain_allowed), shown here the
+               same way the runtime reads it; the operator flips it on the Edit tier dialog. -->
+          <div class="text-xs mt-1 ${t.custom_domain_allowed ? 'text-green-600' : 'text-gray-400'}" data-tier-custom-domains=${t.custom_domain_allowed ? 'yes' : 'no'}>Custom domains: ${t.custom_domain_allowed ? 'Yes' : 'No'}</div>
           <div class="mt-2"><button class="btn btn-sm btn-outline" onClick=${(e) => { e.stopPropagation(); openEdit(t); }}>Edit tier</button></div>
         </div>`)}
         ${(st.tiers || []).length === 0 && html`<div class="card text-center text-gray-400 py-8">No tiers found.</div>`}
@@ -401,6 +404,7 @@ const PlanTiers = () => {
               <span>Campaigns: <b>${selected.max_campaigns ?? '—'}</b></span>
               <span>Entries/month: <b>${selected.max_entries_per_month ?? '—'}</b></span>
               <span>Annual: <b>$${selected.price_annual ?? 0}</b></span>
+              <span>Custom domains: <b>${selected.custom_domain_allowed ? 'Yes' : 'No'}</b></span>
             </div>
           </div>
           ${catKeys.map(cat => html`<div class="card mb-4">
@@ -425,7 +429,7 @@ const PlanTiers = () => {
         <h3 class="text-lg font-bold mb-4">Edit Tier</h3>
         ${(() => {
           let t = st.editTier;
-          let name = t.name || '', slug = t.slug || '', pm = t.price_monthly ?? '', pa = t.price_annual ?? '', mc = t.max_campaigns ?? '', me = t.max_entries_per_month ?? '', active = t.is_active !== false;
+          let name = t.name || '', slug = t.slug || '', pm = t.price_monthly ?? '', pa = t.price_annual ?? '', mc = t.max_campaigns ?? '', me = t.max_entries_per_month ?? '', active = t.is_active !== false, cd = t.custom_domain_allowed === true;
           return html`<div class="space-y-3">
             <div><label class="text-sm font-medium block mb-1">Name</label><input class="input" value=${name} onInput=${e => name = e.target.value} /></div>
             <div><label class="text-sm font-medium block mb-1">Slug</label><input class="input" value=${slug} onInput=${e => slug = e.target.value} /></div>
@@ -438,9 +442,13 @@ const PlanTiers = () => {
               <div><label class="text-sm font-medium block mb-1">Max Entries/Month (-1 unlimited)</label><input type="number" class="input" value=${me} onInput=${e => me = e.target.value} /></div>
             </div>
             <label class="flex items-center gap-2 text-sm"><input type="checkbox" checked=${active} onChange=${e => active = e.target.checked} /> Active</label>
+            <div class="border-t border-gray-100 pt-3">
+              <label class="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked=${cd} onChange=${e => cd = e.target.checked} data-field="custom_domain_allowed" /> Custom domains</label>
+              <p class="text-xs text-gray-500 mt-1">Customers on this plan can point their own domain (for example offers.yourbusiness.com) at their pages. Off means the Domains screen shows them an upgrade panel instead of a form. Saving takes effect on the next request — no deploy, no restart.</p>
+            </div>
             <div class="flex gap-2 justify-end mt-4">
               <button class="btn btn-outline" onClick=${closeEdit}>Cancel</button>
-              <button class="btn" onClick=${() => saveTier({ name, slug, price_monthly: pm === '' ? null : parseFloat(pm), price_annual: pa === '' ? null : parseFloat(pa), max_campaigns: mc === '' ? null : parseInt(mc, 10), max_entries_per_month: me === '' ? null : parseInt(me, 10), is_active: active })}>Save</button>
+              <button class="btn" onClick=${() => saveTier({ name, slug, price_monthly: pm === '' ? null : parseFloat(pm), price_annual: pa === '' ? null : parseFloat(pa), max_campaigns: mc === '' ? null : parseInt(mc, 10), max_entries_per_month: me === '' ? null : parseInt(me, 10), is_active: active, custom_domain_allowed: cd })}>Save</button>
             </div>
           </div>`;
         })()}

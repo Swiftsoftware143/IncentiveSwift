@@ -32,14 +32,47 @@ import { API, html, renderApp, viewState, register } from '../core.js';
 // prefix for historical reasons but is tenant-scoped (see the header): the rows below are the
 // caller's own.
 const DomainsView = () => {
-  const st = viewState('domains', { list: [], loaded: false, status: '', bad: false, newDomain: '', adding: false, busy: '' });
+  const st = viewState('domains', { list: [], loaded: false, status: '', bad: false, newDomain: '', adding: false, busy: '',
+    // The tenant's own platform address (kanban t_a3b25c31): `GET /api/v1/account/subdomain` answers
+    // {subdomain, suggestion, available, url, base_domain, custom_domains_allowed, plan_name}. The
+    // SAME payload decides whether the custom-domain form below is a form or an upgrade panel, so the
+    // gate is one row read, never a plan slug comparison in this file.
+    addr: null, addrDraft: '', addrStatus: '', addrBad: false, addrSaving: false, addrFree: null, addrChecking: false });
   const load = async () => {
     try { const d = await API.get('/admin/domains'); st.list = (d && d.domains) || []; }
     catch (e) { st.list = []; st.status = 'Could not load your domains: ' + e.message; st.bad = true; }
+    try { st.addr = await API.get('/account/subdomain'); }
+    catch (e) { st.addr = null; }
+    if (st.addr && st.addrDraft === '') st.addrDraft = st.addr.subdomain || st.addr.suggestion || '';
     st.loaded = true; renderApp();
   };
   if (!st.loaded) load();
   const say = (msg, bad) => { st.status = msg; st.bad = !!bad; renderApp(); };
+  // Availability is checked as the customer types, with the public route (it answers one boolean
+  // about one label — never whose it is). 350 ms debounce so a typed word is one request.
+  const addrCheck = (v) => {
+    st.addrDraft = v;
+    if (st._t) clearTimeout(st._t);
+    st._t = setTimeout(async () => {
+      const name = (v || '').trim();
+      if (!name) { st.addrFree = null; st.addrChecking = false; renderApp(); return; }
+      st.addrChecking = true; renderApp();
+      try {
+        const d = await API.get('/subdomain-available?name=' + encodeURIComponent(name));
+        st.addrFree = !!(d && d.available); st.addrStatus = (d && d.reason) || ''; st.addrChecking = false; renderApp();
+      } catch (e) { st.addrFree = null; st.addrChecking = false; renderApp(); }
+    }, 350);
+  };
+  const addrSave = async () => {
+    const label = (st.addrDraft || '').trim();
+    if (!label) { st.addrStatus = 'Type the address you want first.'; st.addrBad = true; renderApp(); return; }
+    st.addrSaving = true; renderApp();
+    try {
+      const r = await API.put('/account/subdomain', { subdomain: label });
+      st.addrSaving = false; st.addrDraft = ''; st.addrStatus = 'Saved. Your pages now live at ' + ((r && r.url) || label) + '.'; st.addrBad = false;
+      load();
+    } catch (e) { st.addrSaving = false; st.addrStatus = e.message; st.addrBad = true; renderApp(); }
+  };
   // POST /api/v1/admin/domains — the server normalises what is pasted (a full URL is salvaged down to
   // its host) and refuses what can never be verified; its sentence is shown as-is.
   const add = async () => {
@@ -79,14 +112,41 @@ const DomainsView = () => {
       <div><h2 class="text-xl font-bold">Domains</h2><p class="text-sm text-gray-500">Serve your campaigns, loyalty pages and embeds on your own host instead of ours.</p></div>
     </div>
     ${st.status ? html`<div class="text-sm mb-3 ${st.bad ? 'text-red-600' : 'text-green-600'}">${st.status}</div>` : null}
-    <div class="card">
+    <!-- YOUR ADDRESS (kanban t_a3b25c31). Every campaign, quiz, gallery and rules page is served on
+         this own host, so the customer always knows the link they hand out. The suggestion comes from
+         their business name; they confirm or edit it, availability is checked as they type, and the
+         preview updates live. -->
+    <div class="card" id="domains-address-card">
+      <label class="block text-xs font-medium text-gray-600 mb-1">Your address</label>
+      <p class="text-xs text-gray-400 mb-2">Your quizzes, campaigns and pages live on your own link. Pick the word in front of <code class="font-mono">.${(st.addr && st.addr.base_domain) || 'incentiveswift.com'}</code>.</p>
+      ${st.addr ? html`<div>
+        <div class="text-sm mb-2">Currently: ${st.addr.url ? html`<a class="text-blue-600 break-all" href=${st.addr.url} target="_blank" rel="noopener">${st.addr.url}</a>` : html`<span class="text-amber-600">not chosen yet</span>`}</div>
+        <div class="flex gap-2">
+          <input class="input" id="addrInput" aria-label="Your address" maxlength="30" value=${st.addrDraft} onInput=${e => addrCheck(e.target.value)} />
+          <button class="bg-blue-600 text-white px-4 py-2 rounded text-sm" id="addrSave" disabled=${st.addrSaving} onClick=${addrSave}>${st.addrSaving ? 'Saving…' : 'Save'}</button>
+        </div>
+        <p class="text-xs mt-1 ${st.addrBad ? 'text-red-600' : (st.addrFree === false ? 'text-amber-600' : 'text-green-600')}" role="status">
+          ${st.addrChecking ? 'Checking…' : (st.addrBad && st.addrStatus ? st.addrStatus : st.addrFree === false ? 'That address is already taken. Try another one.' : st.addrFree === true ? 'That address is free.' : '')}
+        </p>
+        <p class="text-sm mt-2">Preview: <b id="addrPreview">https://${(st.addrDraft || '').toLowerCase()}.${st.addr.base_domain}</b></p>
+        ${st.addr.subdomain ? html`<p class="text-xs text-amber-600 mt-1">Changing this stops every link built on the old address. Anything already printed or shared will stop working.</p>` : null}
+      </div>` : html`<div class="text-sm text-gray-400">Could not read your address. Reload the page and try again.</div>`}
+    </div>
+    ${st.addr && st.addr.custom_domains_allowed === false
+      ? html`<div class="card" id="domains-upgrade-panel">
+          <h3 class="font-bold text-sm mb-1">Custom domains</h3>
+          <p class="text-sm text-gray-600">Your plan${st.addr.plan_name ? html` (<b>${st.addr.plan_name}</b>)` : ''} does not include custom domains. Upgrade to add your own.</p>
+          <p class="text-xs text-gray-400 mt-1">With a paid plan you point a domain you already own (for example offers.yourbusiness.com) at these same pages. Until then your address above is the link to share.</p>
+          <div class="mt-3"><button class="btn btn-sm" onClick=${() => { if (window._goMyPlan) window._goMyPlan(); }}>See plans</button></div>
+        </div>`
+      : html`<div class="card">
       <label class="block text-xs font-medium text-gray-600 mb-1">Add a domain you own</label>
       <div class="flex gap-2">
         <input class="input" placeholder="offers.example.com" value=${st.newDomain} onInput=${e => { st.newDomain = e.target.value; renderApp(); }} />
         <button class="bg-blue-600 text-white px-4 py-2 rounded text-sm" disabled=${st.adding} onClick=${add}>${st.adding ? 'Adding…' : 'Add'}</button>
       </div>
       <p class="text-xs text-gray-400 mt-2">Paste the bare host (or a full address — we keep the host). After adding it, put the TXT record below in your DNS, wait for it to go live, then press Verify.</p>
-    </div>
+    </div>`}
     <div class="space-y-3">
       ${st.list.map(row => html`<div class="card p-3" data-domain-id=${row.id} data-domain-name=${row.domain} data-domain-verified=${row.verified_at ? '1' : '0'}>
         <div class="flex items-start justify-between gap-3">
@@ -189,6 +249,6 @@ register({
    David's rule: the guide lives where the user does the thing. Keeping it here means the
    screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
-  "domains": { title: "Domains", desc: "Your own hostnames, pointed at this account: add a domain you own, put the TXT record it gives you into your DNS, then press Verify until it reads Verified. A verified host serves your campaigns, loyalty pages and embeds instead of ours; Remove frees the host again for any account to register.", actions: ["Add a domain you own", "Copy the TXT record and press Verify", "Remove a host you no longer use"], guideHref: '/admin-guide.html#domains' },
+  "domains": { title: "Domains", desc: "Your address is the link every quiz, campaign and page lives on: <your-word>.incentiveswift.com. Pick the word, confirm it, and it is live immediately — changing it later stops the old links. Below it are your own hostnames: pasting a domain you own and pressing Verify is what makes it serve these pages. Whether that second box is a form or an upgrade notice comes from your plan row, so an operator can include custom domains on any plan from Plan Tiers without a deploy.", actions: ["Choose or change your own address", "Add a domain you own", "Copy the TXT record and press Verify", "Remove a host you no longer use"], guideHref: '/admin-guide.html#domains' },
   "surfaces": { title: "Surfaces", desc: "The named places your experiences are embedded — a kiosk screen, a counter tablet, a widget. Create one per place, rename it when the place changes, and remove it when the device is gone. The surface's configuration document is read and written through the MCP tools, so it is not edited on this screen.", actions: ["Create a surface for each place you run", "Rename a surface whose place changed", "Remove a surface for a device that is gone"], guideHref: '/admin-guide.html#surfaces' }
 });

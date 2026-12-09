@@ -115,6 +115,7 @@ html[data-theme="dark"] .ws-theme-toggle{background:#1a1d27;color:#e8eaed;border
   </div>
 </div>
 <div style="max-width:1100px;margin:24px auto;padding:0 24px">
+  <div id="mount-address"></div>
   <div class="card">
     <h2 style="font-size:16px;font-weight:600;color:#1e293b;margin:0 0 12px">Dashboard</h2>
     <p style="color:#64748b;font-size:14px;margin:0">Welcome to IncentiveSwift. Your user portal is active.</p>
@@ -269,7 +270,7 @@ function dashBoot() {
   if (typeof fetchAccount === 'function') fetchAccount();
   ['ebLoad', 'ebRender', 'akLoad', 'mcpLoad', 'pbLoad', 'pbCheckoutReturn', 'loadStats',
    'loadActivity', 'loadUsage', 'loyLoad', 'wsLoad', 'loadWsSwitcher', 'inboxLoad',
-   'dnmLoad'].forEach(function (n) {
+   'addrLoad', 'dnmLoad'].forEach(function (n) {
     if (typeof window[n] === 'function') window[n]();
   });
 }
@@ -277,6 +278,7 @@ function dashBoot() {
 <script src="/dashboard/modules/activity.min.js"></script>
 <script src="/dashboard/modules/loyalty-summary.min.js"></script>
 <script src="/dashboard/modules/account.min.js"></script>
+<script src="/dashboard/modules/address.min.js"></script>
 <script src="/dashboard/modules/workspaces.min.js"></script>
 <script src="/dashboard/modules/inbox.min.js"></script>
 <script src="/dashboard/modules/mcp.min.js"></script>

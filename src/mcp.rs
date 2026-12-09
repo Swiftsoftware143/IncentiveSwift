@@ -1116,6 +1116,65 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         );
     }
 
+    // 17b ── the workspace's own address (kanban t_a3b25c31) ──────────────────
+    // The same `crate::subdomains` functions the dashboard and the REST door call, so the three
+    // doors can never answer a different sentence for the same label. A key belongs to ONE account,
+    // so a write here can only ever move that account's own address.
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_subdomain",
+                "The workspace's own public address (<subdomain>.incentiveswift.com), a suggested label, whether the current plan allows a custom domain, and the live URLs.",
+            ),
+            move |ctx, _args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let info = crate::subdomains::info(&pool, account)
+                        .await
+                        .map_err(tool_err)?;
+                    Ok(json!({
+                        "subdomain": info.subdomain,
+                        "suggestion": info.suggestion,
+                        "url": info.url,
+                        "custom_domain_allowed": info.custom_domains_allowed,
+                    }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_set_subdomain",
+                "Save or change the workspace's own public address label (3-30 characters, letters, digits and hyphens). Refuses a taken or reserved label in words.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "subdomain": { "type": "string" } },
+                "required": ["subdomain"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let raw = ctx.str_arg(&args, "subdomain")?;
+                    let label = crate::subdomains::set_for_account(&pool, account, raw)
+                        .await
+                        .map_err(tool_err)?;
+                    Ok(json!({
+                        "status": "saved",
+                        "subdomain": label,
+                        "url": crate::subdomains::url_for(&label),
+                    }))
+                })
+            },
+        );
+    }
+
     // 18 ── list_email_suppressions ────────────────────────────────────────────
     {
         let pool = pool.clone();

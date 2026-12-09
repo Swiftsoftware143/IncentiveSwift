@@ -1347,10 +1347,11 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 <section id="plan-tiers">
   <h2 class="sec-title"><span class="sec-num">S20</span> 🗂️ Plan Tiers</h2>
   <div class="card">
-    <p>Add or subtract features per tier. Each tier shows its name, whether it is <strong>Active</strong> or <strong>Off</strong>, its slug, its monthly price, and — when selected — the feature limits that tier actually enforces: campaigns, entries per month and the annual price.</p>
+    <p>Add or subtract features per tier. Each tier shows its name, whether it is <strong>Active</strong> or <strong>Off</strong>, its slug, its monthly price, whether <strong>Custom domains</strong> are allowed, and — when selected — the feature limits that tier actually enforces: campaigns, entries per month and the annual price.</p>
     <ul>
       <li>Select a tier to read its limits, then <strong>Edit tier</strong> to change them.</li>
       <li>Changes hit the live runtime gate immediately, so a limit you lower is enforced on the next request.</li>
+      <li><strong>Custom domains</strong> is a switch in the same dialog. On means customers on that plan may add their own domain on the Domains screen; off means that screen shows them an upgrade panel instead of a form. Saving changes the gate on the next request — no deploy and no restart. Seeded free = off, pro and enterprise = on; the row is the authority, so no plan name is ever compared in code.</li>
       <li>The top tier gets everything; the screen is the definition, the runtime is the enforcer.</li>
     </ul>
   </div>
@@ -1533,8 +1534,10 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 <section id="domains">
   <h2 class="sec-title"><span class="sec-num">S35</span> 🌐 Domains</h2>
   <div class="card">
-    <p>Your own hostnames, pointed at this account. An account that owns a domain can serve its campaigns, loyalty pages and embeds on that host instead of ours, which is what keeps the experience in your brand rather than in ours.</p>
+    <p>Your own hostnames, pointed at this account. Above the list is <strong>Your address</strong> — the platform host the tenant always has (<code>their-word.incentiveswift.com</code>), which they choose themselves (the suggestion comes from their business name) and which every quiz, campaign, gallery and rules page is served on. A tenant cannot create a campaign or publish a quiz until that address is saved, so <strong>no workspace is ever left without a link</strong>.</p>
     <ul>
+      <li><strong>Your address</strong> is validated on the server: lower-case letters, digits and hyphens, 3–30 characters, with infrastructure words (<code>app</code>, <code>admin</code>, <code>www</code>, <code>api</code>, …) refused and duplicates refused in words. The box shows the resulting URL before saving and warns that changing it stops the old links.</li>
+      <li><strong>Custom domains are plan data, not code.</strong> The add form is shown only when the account's <code>plan_tiers.custom_domain_allowed</code> row is true; otherwise the panel names the plan that includes it and links to the plans. Flip the switch on <a href="#plan-tiers">Plan Tiers</a> and this screen follows on the next request — no deploy.</li>
       <li><strong>Add</strong> takes a host you own — paste the bare host (<code>offers.example.com</code>) or a full address; only the host is kept. The server refuses anything that can never be verified (a host with a path, a query string, or no dot) and says why.</li>
       <li>Each domain that is not yet verified shows the exact TXT record to create: <code>_swift-verify.&lt;your domain&gt;</code> with the token as its value. Put it in your DNS first.</li>
       <li><strong>Verify</strong> re-runs the DNS check. It reports one of three outcomes — verified, already verified, or still waiting for the record — and the row then shows <em>Verified</em> with its certificate state.</li>

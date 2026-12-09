@@ -30,6 +30,10 @@ pub struct TierListItem {
     pub sort_order: i32,
     pub max_campaigns: Option<i32>,
     pub max_entries_per_month: Option<i32>,
+    /// The row the runtime reads to decide whether a customer on this tier may attach their own
+    /// domain (kanban t_a3b25c31). Data, not a slug comparison: the operator flips it here and the
+    /// Domains screen and the register endpoint answer from the same column on the next request.
+    pub custom_domain_allowed: bool,
 }
 
 /// A feature joined with its per-tier state.
@@ -77,6 +81,9 @@ pub struct UpdateTierInput {
     pub sort_order: Option<i32>,
     pub max_campaigns: Option<i32>,
     pub max_entries_per_month: Option<i32>,
+    /// "Customers on this plan can point their own domain at their pages." Optional: omitted leaves
+    /// the stored value untouched (the console sends it when the switch is moved).
+    pub custom_domain_allowed: Option<bool>,
 }
 
 /// Resolve a tier id string to a `Uuid` (400 on malformed).
@@ -108,7 +115,8 @@ pub async fn list_tiers(
         r#"SELECT id, slug, name,
                   COALESCE(price_monthly::float8, 0.0) AS price_monthly,
                   COALESCE(price_annual::float8, 0.0) AS price_annual,
-                  is_active, sort_order, max_campaigns, max_entries_per_month
+                  is_active, sort_order, max_campaigns, max_entries_per_month,
+                  custom_domain_allowed
            FROM plan_tiers
            ORDER BY sort_order, name"#,
     )
@@ -127,6 +135,7 @@ pub async fn list_tiers(
             sort_order: r.get("sort_order"),
             max_campaigns: r.get("max_campaigns"),
             max_entries_per_month: r.get("max_entries_per_month"),
+            custom_domain_allowed: r.get("custom_domain_allowed"),
         })
         .collect();
 
@@ -227,7 +236,8 @@ pub async fn update_tier(
 
     let existing = sqlx::query(
         r#"SELECT name, slug, price_monthly::float8, price_annual::float8,
-                  is_active, sort_order, max_campaigns, max_entries_per_month
+                  is_active, sort_order, max_campaigns, max_entries_per_month,
+                  custom_domain_allowed
            FROM plan_tiers WHERE id = $1"#,
     )
     .bind(tier_id)
@@ -247,13 +257,17 @@ pub async fn update_tier(
     let max_entries_per_month: Option<i32> = body
         .max_entries_per_month
         .or_else(|| existing.get("max_entries_per_month"));
+    let custom_domain_allowed: bool = body
+        .custom_domain_allowed
+        .unwrap_or_else(|| existing.get("custom_domain_allowed"));
 
     sqlx::query(
         r#"UPDATE plan_tiers SET
                name = $1, slug = $2, price_monthly = $3, price_annual = $4,
                is_active = $5, sort_order = $6,
-               max_campaigns = $7, max_entries_per_month = $8
-           WHERE id = $9"#,
+               max_campaigns = $7, max_entries_per_month = $8,
+               custom_domain_allowed = $9
+           WHERE id = $10"#,
     )
     .bind(&name)
     .bind(&slug)
@@ -263,6 +277,7 @@ pub async fn update_tier(
     .bind(sort_order)
     .bind(max_campaigns)
     .bind(max_entries_per_month)
+    .bind(custom_domain_allowed)
     .bind(tier_id)
     .execute(&state.db)
     .await?;
@@ -280,6 +295,7 @@ pub async fn update_tier(
             "sort_order": sort_order,
             "max_campaigns": max_campaigns,
             "max_entries_per_month": max_entries_per_month,
+            "custom_domain_allowed": custom_domain_allowed,
         },
     })))
 }
