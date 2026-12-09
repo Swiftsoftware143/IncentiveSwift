@@ -68,6 +68,7 @@ pub mod referral_vesting;
 pub mod branding;
 pub mod compliance;
 pub mod config;
+pub mod custom_site;
 pub mod db;
 pub mod delivery;
 mod email;

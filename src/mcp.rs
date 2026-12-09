@@ -144,6 +144,26 @@ impl ApiKeyResolver {
 // Tools
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Build a write tool with its JSON schema in one call. Every custom-domain arm below uses it, so
+/// the four doors pass the same argument shape to the same server functions.
+fn spec_with_schema(name: &str, description: &str, schema: Value) -> ToolSpec {
+    ToolSpec::write(name, description).schema(schema)
+}
+
+/// Map the shared domain module's [`crate::error::AppError`] onto the door's error vocabulary, so a
+/// refusal reads the same over MCP as it does in the console (a bad host is INVALID, a missing row is
+/// NOT FOUND, a database failure is UNAVAILABLE) instead of every arm inventing its own sentence.
+fn tool_err(e: crate::error::AppError) -> ToolError {
+    use crate::error::AppError as A;
+    match e {
+        A::NotFound(m) => ToolError::Invalid(m),
+        A::BadRequest(m) | A::Validation(m) | A::UnprocessableEntity(m) | A::Conflict(m) => {
+            ToolError::Invalid(m)
+        }
+        other => ToolError::Unavailable(other.to_string()),
+    }
+}
+
 /// The single account id a key resolves to. A key maps to exactly one account, so every read is a
 /// fully parameterized `= $1` on this id (never a scope clause assembled into a SQL string).
 fn account_id(ctx: &Ctx) -> Result<Uuid, ToolError> {
@@ -3617,135 +3637,143 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         );
     }
 
-    // ── W14 custom_domains: create / update / archive ─────────────────────────
+    // ── W14 custom_domains: create / update / archive / verify ─────────────────
+    // Every arm calls `crate::db::domains`, the SAME functions the REST console calls (fleet rule
+    // 2026-12-08, door 3). Before this, create/update/archive carried their own SQL here: create
+    // bound the raw argument (so `asdf not a site` was stored over MCP and refused on REST), update
+    // rewrote a hostname with no normalisation, and none of them resolved the owner account the way
+    // the console does — so the two doors disagreed about the same workspace's rows.
     {
         let pool = pool.clone();
         reg = reg.with_fn(
-            ToolSpec::write(
-                "incentiveswift_create_domain",
-                "Create a sending domain for this workspace (the domain is unverified until DNS proves ownership).",
-            )
-            .schema(json!({
-                "type": "object",
-                "properties": {
-                    "domain": {"type": "string"},
-                    "target_type": {"type": "string"}
+            spec_with_schema(
+                    "incentiveswift_create_domain",
+                    "Register a custom hostname for this workspace. It serves the workspace's public \
+                     home once its DNS TXT record is verified.",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "domain": {"type": "string"},
+                        "target_type": {"type": "string"}
+                    },
+                    "required": ["domain"],
+                    "additionalProperties": false
+                })),
+                move |ctx, args| {
+                    let pool = pool.clone();
+                    Box::pin(async move {
+                        let account = account_id(&ctx)?;
+                        let raw = ctx.str_arg(&args, "domain")?;
+                        let target = opt_str(&args, "target_type");
+                        let (row, instructions) = crate::db::domains::create_for_account(
+                            &pool,
+                            account,
+                            raw,
+                            target.as_deref(),
+                        )
+                        .await
+                        .map_err(tool_err)?;
+                        Ok(json!({
+                            "id": row.id,
+                            "domain": row.domain,
+                            "target_type": row.target_type,
+                            "is_active": row.is_active,
+                            "verification_instructions": instructions,
+                        }))
+                    })
                 },
-                "required": ["domain"],
-                "additionalProperties": false
-            })),
-            move |ctx, args| {
-                let pool = pool.clone();
-                Box::pin(async move {
-                    let account = account_id(&ctx)?;
-                    let domain = ctx.str_arg(&args, "domain")?.trim().to_lowercase();
-                    if domain.is_empty() {
-                        return Err(ToolError::Invalid("domain is required".into()));
-                    }
-                    let target = opt_str(&args, "target_type")
-                        .unwrap_or("incentiveswift")
-                        .to_string();
-                    let id = Uuid::new_v4();
-                    sqlx::query(
-                        "INSERT INTO custom_domains (id, tenant_id, domain, target_type) \
-                         VALUES ($1, $2, $3, $4) \
-                         RETURNING verification_token",
-                    )
-                    .bind(id)
-                    .bind(account)
-                    .bind(&domain)
-                    .bind(&target)
-                    .fetch_one(&pool)
-                    .await
-                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                    Ok(json!({ "id": id, "domain": domain, "is_active": false }))
-                })
-            },
         );
     }
     {
         let pool = pool.clone();
         reg = reg.with_fn(
-            ToolSpec::write(
-                "incentiveswift_update_domain",
-                "Update a domain's hostname or target type by id, scoped to this workspace.",
-            )
-            .schema(json!({
-                "type": "object",
-                "properties": {
-                    "id": {"type": "string"},
-                    "domain": {"type": "string"},
-                    "target_type": {"type": "string"}
+            spec_with_schema(
+                    "incentiveswift_update_domain",
+                    "Update a domain's hostname or target type by id, scoped to this workspace. The \
+                     hostname is normalised exactly as the console normalises it.",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "domain": {"type": "string"},
+                        "target_type": {"type": "string"}
+                    },
+                    "required": ["id"],
+                    "additionalProperties": false
+                })),
+                move |ctx, args| {
+                    let pool = pool.clone();
+                    Box::pin(async move {
+                        let account = account_id(&ctx)?;
+                        let id = ctx.uuid_arg(&args, "id")?;
+                        let domain = opt_str(&args, "domain");
+                        let target = opt_str(&args, "target_type");
+                        let row = crate::db::domains::update_for_account(
+                            &pool,
+                            account,
+                            id,
+                            domain.as_deref(),
+                            target.as_deref(),
+                        )
+                        .await
+                        .map_err(tool_err)?;
+                        Ok(json!({ "id": row.id, "domain": row.domain, "updated": true }))
+                    })
                 },
-                "required": ["id"],
-                "additionalProperties": false
-            })),
-            move |ctx, args| {
-                let pool = pool.clone();
-                Box::pin(async move {
-                    let account = account_id(&ctx)?;
-                    let id = ctx.uuid_arg(&args, "id")?;
-                    let domain = opt_str(&args, "domain").map(|s| s.trim().to_lowercase());
-                    let target = opt_str(&args, "target_type").map(|s| s.to_string());
-                    let res = sqlx::query(
-                        "UPDATE custom_domains SET domain = COALESCE($2, domain), \
-                         target_type = COALESCE($3, target_type) \
-                         WHERE id = $1 AND tenant_id = $4",
-                    )
-                    .bind(id)
-                    .bind(domain)
-                    .bind(target)
-                    .bind(account)
-                    .execute(&pool)
-                    .await
-                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                    if res.rows_affected() == 0 {
-                        return Err(ToolError::NotFound);
-                    }
-                    Ok(json!({ "id": id, "updated": true }))
-                })
-            },
         );
     }
     {
         let pool = pool.clone();
         reg = reg.with_fn(
-            ToolSpec::write(
-                "incentiveswift_archive_domain",
-                "Archive a sending domain by id (soft) or hard-delete it with the hard_delete flag.",
-            )
-            .schema(json!({
-                "type": "object",
-                "properties": {"id": {"type": "string"}, "hard_delete": {"type": "boolean"}},
-                "required": ["id"],
-                "additionalProperties": false
-            })),
-            move |ctx, args| {
-                let pool = pool.clone();
-                Box::pin(async move {
-                    let account = account_id(&ctx)?;
-                    let id = ctx.uuid_arg(&args, "id")?;
-                    let res = if opt_bool(&args, "hard_delete") {
-                        sqlx::query("DELETE FROM custom_domains WHERE id = $1 AND tenant_id = $2")
-                            .bind(id)
-                            .bind(account)
-                            .execute(&pool)
+            spec_with_schema(
+                    "incentiveswift_archive_domain",
+                    "Stop a domain serving: archive it (soft) or hard-delete it with the hard_delete \
+                     flag. Either way the host stops resolving and is freed for any account.",
+                json!({
+                    "type": "object",
+                    "properties": {"id": {"type": "string"}, "hard_delete": {"type": "boolean"}},
+                    "required": ["id"],
+                    "additionalProperties": false
+                })),
+                move |ctx, args| {
+                    let pool = pool.clone();
+                    Box::pin(async move {
+                        let account = account_id(&ctx)?;
+                        let id = ctx.uuid_arg(&args, "id")?;
+                        let hard = opt_bool(&args, "hard_delete");
+                        crate::db::domains::archive_for_account(&pool, account, id, hard)
                             .await
-                            .map_err(|e| ToolError::Unavailable(e.to_string()))?
-                    } else {
-                        sqlx::query("UPDATE custom_domains SET is_active = false WHERE id = $1 AND tenant_id = $2")
-                            .bind(id)
-                            .bind(account)
-                            .execute(&pool)
+                            .map_err(tool_err)?;
+                        Ok(json!({ "id": id, "archived": true }))
+                    })
+                },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            spec_with_schema(
+                    "incentiveswift_verify_domain",
+                    "Re-run the DNS TXT check for a domain. On success it is marked verified and \
+                     starts serving this workspace's public home at its root.",
+                json!({
+                    "type": "object",
+                    "properties": {"id": {"type": "string"}},
+                    "required": ["id"],
+                    "additionalProperties": false
+                })),
+                move |ctx, args| {
+                    let pool = pool.clone();
+                    Box::pin(async move {
+                        let account = account_id(&ctx)?;
+                        let id = ctx.uuid_arg(&args, "id")?;
+                        let outcome = crate::db::domains::verify_for_account(&pool, account, id)
                             .await
-                            .map_err(|e| ToolError::Unavailable(e.to_string()))?
-                    };
-                    if res.rows_affected() == 0 {
-                        return Err(ToolError::NotFound);
-                    }
-                    Ok(json!({ "id": id, "archived": true }))
-                })
-            },
+                            .map_err(tool_err)?;
+                        serde_json::to_value(outcome)
+                            .map_err(|e| ToolError::Unavailable(e.to_string()))
+                    })
+                },
         );
     }
 
