@@ -40,7 +40,7 @@ pub const SWEEP_BATCH: i64 = 50;
 /// Boot-time worker, started from `main` after the pool connects. A failure inside one sweep is
 /// logged and the loop continues — a janitor must never take the app down.
 pub fn spawn_probe_sweeper(pool: PgPool) {
-    tokio::spawn(async move {
+    crate::db::spawn_service(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(SWEEP_INTERVAL_SECS));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {

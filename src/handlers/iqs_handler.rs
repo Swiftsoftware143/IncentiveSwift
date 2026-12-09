@@ -1085,7 +1085,7 @@ pub async fn submit_funnel(
     let push_account_id = funnel.account_id;
     let push_funnel_id = funnel.id;
     let push_tags: Vec<String> = collected_tags.to_vec();
-    tokio::spawn(async move {
+    crate::db::spawn_service(async move {
         crate::delivery::coreswift_external::push_iqs_submission_to_coreswift(
             &state_clone,
             &push_account_id,

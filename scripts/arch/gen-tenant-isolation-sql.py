@@ -1,0 +1,476 @@
+#!/usr/bin/env python3
+"""Generate the tenant-isolation migration (RLS) for IncentiveSwift.
+
+WHY a generator: the schema has ~150 tables and the tenant key differs per table (an
+`account_id`, a `campaign_id`, a `member_id`, ...). A hand-written list drifts; this file is the
+ONE classification, and it both (a) proves the backfill covers every row and (b) emits the SQL
+that migrations/20261209_tenant_isolation.sql is committed from.
+
+Run:  python3 scripts/arch/gen-tenant-isolation-sql.py --dry-run     # coverage, rolled back
+      python3 scripts/arch/gen-tenant-isolation-sql.py > migrations/20261209_tenant_isolation.sql
+
+The connection is the OWNING role (DDL): OWNER_DATABASE_URL or DATABASE_URL.
+"""
+import argparse
+import os
+import subprocess
+import sys
+
+# ── classification ────────────────────────────────────────────────────────────────────────────
+# LEVEL 0 — the row names its account directly. tenant_id := that column.
+DIRECT = {
+    "account_industries": "account_id",
+    "api_credentials": "account_id",
+    "campaigns": "account_id",
+    "chat_sessions": "account_id",
+    "checkout_sessions": "account_id",
+    "contact_tenants": "account_id",
+    "credit_transactions": "account_id",
+    "earn_channels": "account_id",
+    "email_changes": "account_id",
+    "inbound_messages": "account_id",  # legacy rows: 0 account_id -> tenant_id stays NULL (fail closed)
+    "integration_targets": "account_id",
+    "iqs_assets": "account_id",
+    "iqs_funnels": "account_id",
+    "loyalty_programs": "account_id",
+    "password_resets": "account_id",
+    "payment_processor_settings": "account_id",
+    "payment_providers": "account_id",
+    "payment_webhook_events": "account_id",
+    "pending_emails": "account_id",
+    "portfolio_companies": "account_id",
+    "provider_keys": "account_id",
+    "referral_credits": "account_id",
+    "referral_fraud_flags": "account_id",
+    "stripe_checkout_sessions": "account_id",
+    "tag_groups": "account_id",
+    "tags": "account_id",
+    "verified_purchases": "account_id",
+    "surfaces": "account_id",  # has both; account_id is the populated one
+    "account_erasures": "account_id",
+    "coreswift_push_queue": "account_id",
+    "loyalty_badges": "account_id",
+    "member_badges": "account_id",
+}
+
+# LEVEL 1 — parent already carries tenant_id (or is `accounts`).
+LEVEL1 = {
+    "campaign_crm_mapping": ("campaign_id", "campaigns"),
+    "campaign_custom_fields": ("campaign_id", "campaigns"),
+    "campaign_daily_limits": ("campaign_id", "campaigns"),
+    "campaign_daily_stats": ("campaign_id", "campaigns"),
+    "campaign_email_fires": ("campaign_id", "campaigns"),
+    "campaign_email_templates": ("campaign_id", "campaigns"),
+    "campaign_gallery_settings": ("campaign_id", "campaigns"),
+    "campaign_gallery_votes": ("campaign_id", "campaigns"),
+    "campaign_integrations": ("campaign_id", "campaigns"),
+    "campaign_milestones": ("campaign_id", "campaigns"),
+    "campaign_milestones_achieved": ("campaign_id", "campaigns"),
+    "campaign_points_balance": ("campaign_id", "campaigns"),
+    "campaign_prize_inventory": ("campaign_id", "campaigns"),
+    "campaign_redirect_pages": ("campaign_id", "campaigns"),
+    "campaign_referrals": ("campaign_id", "campaigns"),
+    "campaign_rules": ("campaign_id", "campaigns"),
+    "campaign_secret_codes": ("campaign_id", "campaigns"),
+    "campaign_secret_code_redemptions": ("campaign_id", "campaigns"),
+    "campaign_streaks": ("campaign_id", "campaigns"),
+    "campaign_wins": ("campaign_id", "campaigns"),
+    "entries": ("campaign_id", "campaigns"),
+    "questions": ("campaign_id", "campaigns"),
+    "widget_snippets": ("campaign_id", "campaigns"),
+    "business_pledges": ("campaign_id", "campaigns"),
+    "treasury_holds": ("campaign_id", "campaigns"),
+    "referral_credit_log": ("campaign_id", "campaigns"),
+    "referral_reward_log": ("campaign_id", "campaigns"),
+    "earn_click_log": ("campaign_id", "campaigns"),
+    "iqs_questions": ("funnel_id", "iqs_funnels"),
+    "iqs_submissions": ("funnel_id", "iqs_funnels"),
+    "loyalty_members": ("program_id", "loyalty_programs"),
+    "loyalty_events": ("program_id", "loyalty_programs"),
+    "loyalty_enrollments": ("program_id", "loyalty_programs"),
+    "loyalty_reward_tiers": ("program_id", "loyalty_programs"),
+    "loyalty_secret_codes": ("program_id", "loyalty_programs"),
+    "loyalty_scans": ("program_id", "loyalty_programs"),
+    "business_loyalty_deals": ("program_id", "loyalty_programs"),
+    "point_issuance_log": ("program_id", "loyalty_programs"),
+    "point_redemption_log": ("program_id", "loyalty_programs"),
+    "supplier_tier_config": ("program_id", "loyalty_programs"),
+    "loyalty_milestones": ("loyalty_program_id", "loyalty_programs"),
+    "loyalty_tiers": ("loyalty_program_id", "loyalty_programs"),
+    "support_ticket_messages": ("ticket_id", "support_tickets"),
+    "api_key_events": ("key_id", "api_keys"),
+    "private_email_message_labels": ("message_id", "private_email_messages"),
+    "account_erasure_billing_docs": ("erasure_id", "account_erasures"),
+    "user_avatars": ("user_id", "accounts"),
+    "contact_tags": ("tag_id", "tags"),
+}
+
+# LEVEL 2 — the parent is itself level-1: its tenant_id is already filled.
+LEVEL2 = {
+    "answers": ("entry_id", "entries"),
+    "delivery_log": ("entry_id", "entries"),
+    "loyalty_checkins": ("entry_id", "entries"),
+    "loyalty_activity": ("member_id", "loyalty_members"),
+    "loyalty_online_actions": ("member_id", "loyalty_members"),
+    "loyalty_rewards_earned": ("member_id", "loyalty_members"),
+    "loyalty_milestones_completed": ("member_id", "loyalty_members"),
+    "loyalty_secret_code_redemptions": ("member_id", "loyalty_members"),
+}
+
+# Tables that ALREADY carry tenant_id and therefore only need RLS + a policy.
+EXISTING_TENANT = [
+    "api_keys", "calendar_events", "call_logs", "categories", "custom_domains",
+    "email_consent", "email_message_log", "email_suppressions", "feedback",
+    "journal_entries", "leads", "offers", "private_email_api_keys",
+    "private_email_attachments", "private_email_boxes", "private_email_domains",
+    "private_email_folders", "private_email_labels", "private_email_messages",
+    "private_email_storage_notices",    "api_key_reveals", "quiz_delivery_jobs", "quiz_integrations",
+    "quiz_sessions", "quiz_versions", "quizzes", "reviews", "support_tickets",
+    "tenant_email_limits", "tenant_email_signatures", "tenant_logos", "tenant_settings",
+    "workspaces",
+]
+
+# Deliberately GLOBAL (no tenant filter), with the reason. RLS on any of these would either hide
+# platform configuration from every tenant or break a shared-by-design pool.
+GLOBAL = {
+    "_migrations": "migration bookkeeping",
+    "tenants": "the tenant registry itself (accounts.tenant_id -> tenants.id)",
+    "users": "legacy tenant-hierarchy login table keyed on tenants.id, not on accounts",
+    "accounts": "THE tenant root — policied on id = app.tenant_id, never on a tenant_id column",
+    "contacts": "SHARED identity pool by design; visibility is the contact_tenants link table",
+    "knowledge_base": "global help content (14 rows, tenant_id NULL)",
+    "admin_settings": "platform configuration",
+    "available_providers": "provider catalogue",
+    "integration_provider_presets": "provider catalogue",
+    "features": "feature catalogue",
+    "tier_features": "plan catalogue join",
+    "plans": "public price list",
+    "plan_tiers": "plan catalogue",
+    "industries": "marketplace taxonomy",
+    "category_redeem_caps": "platform loyalty policy",
+    "point_treasury": "platform loyalty float",
+    "business_point_ledger": "business-domain ledger (business_id, not an account)",
+    "supplier_milestones": "business-domain (business_id)",
+    "treasury_funding": "business-domain (business_id)",
+    "referrals": "business-domain referral record (referrer_id names no account)",
+    "loyalty_plans": "platform loyalty price list",
+    "point_expiry_audit": "platform job audit",
+    "email_send_log": "delivery log with no owner column",
+    "campaign_email_defaults": "platform default templates",
+    "login_attempts": "credential throttle keyed on the attempted identifier",
+    "login_lockouts": "credential throttle keyed on the attempted identifier",
+    "fleet_data_backfills": "fleet bookkeeping",
+    "email_templates": "holds BOTH the platform default templates (aid NULL, 41 rows) and per-account ones; RLS would hide the defaults from every tenant",
+    "tenant_scope_map": "the parent map this migration installs",
+    "tenant_exempt_tables": "the deliberate-exemption list read by the boot gate",
+    "rls_probes": "cross-tenant test instrument (two columns, no customer data)",
+}
+
+POLICY = """tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
+                           OR current_setting('app.service', true) = 'on'"""
+
+
+def esc(s: str) -> str:
+    return s.replace("'", "''")
+
+
+def psql(url: str, sql: str) -> str:
+    out = subprocess.run(
+        ["psql", url, "-v", "ON_ERROR_STOP=1", "-tA", "-q", "-c", sql],
+        capture_output=True, text=True,
+    )
+    if out.returncode != 0:
+        sys.exit(f"psql failed: {out.stderr.strip()[:800]}")
+    return out.stdout.strip()
+
+
+HEADER = """-- 20261209_tenant_isolation.sql — tenant separation AT THE DATABASE (kanban t_5a0bd4fa).
+--
+-- WHY THE DATABASE AND NOT ONLY THE HANDLERS
+--   `WHERE account_id = $1` in every query is one forgotten WHERE away from a breach. The backstop
+--   is the database itself: the app connects as `app_incentiveswift`, a role that does NOT own these
+--   tables and does NOT carry BYPASSRLS (scripts/arch/provision-app-role.sh). An OWNER connection or
+--   a BYPASSRLS role makes ROW LEVEL SECURITY silently inert — which is exactly the state this app
+--   was measured in on 2026-12-09: DATABASE_URL named `swift`, rolsuper=t rolbypassrls=t.
+--
+-- HOW A QUERY IS SCOPED
+--   src/db/scope.rs sets, on EVERY connection checkout, one of two session variables:
+--     app.tenant_id = '<uuid>'  — an authenticated tenant request: only that account's rows exist
+--     app.service   = 'on'      — system work (boot, workers, the public/anonymous doors, the MCP
+--                                 door, the platform-admin console) which are cross-tenant by nature
+--   NEITHER set (any query outside a declared scope) matches NOTHING: the policy fails CLOSED.
+--   `nullif(current_setting('app.tenant_id', true), '')::uuid` is NULL when the GUC is unset or
+--   empty, and `tenant_id = NULL` is NULL — not true — so the row is invisible. There is no
+--   "unset means everything" arm on purpose.
+--
+-- FORCE, not just ENABLE
+--   Without FORCE the table OWNER bypasses the policy; FORCE binds the owner too. Only the
+--   migration role (`swift`) is exempt, and it runs no customer query.
+--
+-- WHAT THE TENANT IS IN THIS APP
+--   The ACCOUNT is the tenant (access/claims.rs: "in this app the account IS the tenant"). Tables
+--   that carried `account_id` get a `tenant_id` backfilled from it; child tables get theirs from
+--   their parent through `tenant_scope_map` + the `isw_set_tenant_id()` trigger, so a writer never
+--   has to know the tenant and can never store a row under the wrong one.
+--
+-- IDEMPOTENT: re-running drops and recreates the same policies/triggers and re-asserts the flags.
+-- It touches NO customer row beyond filling the new tenant_id column from data already present.
+"""
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--url", default=os.environ.get("OWNER_DATABASE_URL")
+                    or os.environ.get("DATABASE_URL", ""))
+    args = ap.parse_args()
+    if not args.url:
+        sys.exit("set OWNER_DATABASE_URL (the owning role)")
+
+    all_tables = set(psql(args.url, "select relname from pg_class where relkind='r' "
+                                    "and relnamespace='public'::regnamespace").split())
+    classified = set(DIRECT) | set(LEVEL1) | set(LEVEL2) | set(EXISTING_TENANT) | set(GLOBAL)
+    missing = sorted(all_tables - classified)
+    overlap = (set(DIRECT) & set(LEVEL1)) | (set(DIRECT) & set(EXISTING_TENANT)) | (set(LEVEL1) & set(EXISTING_TENANT))
+    if missing:
+        sys.exit("UNCLASSIFIED tables (every table must be scoped or justified global): " + ", ".join(missing))
+    if overlap:
+        sys.exit("table classified twice: " + ", ".join(sorted(overlap)))
+
+    # ── coverage probe, ONE transaction, rolled back ────────────────────────────────────────────
+    probe = ["BEGIN;"]
+    for tbl, col in DIRECT.items():
+        probe.append(f"ALTER TABLE public.{tbl} ADD COLUMN IF NOT EXISTS tenant_id uuid;")
+        probe.append(f"UPDATE public.{tbl} SET tenant_id = {col} WHERE tenant_id IS NULL AND {col} IS NOT NULL;")
+    for level in (LEVEL1, LEVEL2):
+        for tbl, (col, parent) in level.items():
+            probe.append(f"ALTER TABLE public.{tbl} ADD COLUMN IF NOT EXISTS tenant_id uuid;")
+            probe.append(
+                f"UPDATE public.{tbl} c SET tenant_id = p.tenant_id FROM public.{parent} p "
+                f"WHERE c.{col} = p.id AND c.tenant_id IS NULL;")
+    probe.append("UPDATE public.api_key_events SET tenant_id = owner_id WHERE tenant_id IS NULL AND owner_id IS NOT NULL;")
+    checks = " UNION ALL ".join(
+        f"SELECT '{t}' AS tbl, count(*) AS n FROM public.{t} WHERE tenant_id IS NULL" for t in sorted(set(DIRECT) | set(LEVEL1) | set(LEVEL2)))
+    probe.append(f"SELECT tbl, n FROM ({checks}) s WHERE n > 0 ORDER BY tbl;")
+    probe.append("ROLLBACK;")
+    r = subprocess.run(["psql", args.url, "-v", "ON_ERROR_STOP=1", "-tA", "-F", ":", "-q"],
+                       input="\n".join(probe), capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit("coverage probe failed: " + r.stderr.strip()[:1200])
+    unattributed = [ln for ln in r.stdout.splitlines() if ln.strip()]
+    print("coverage: " + ("every row attributed" if not unattributed else "UNATTRIBUTED -> " + " ".join(unattributed)),
+          file=sys.stderr)
+
+    if args.dry_run:
+        for tbl, col in DIRECT.items():
+            print(f"  DEPLOY HERE: {tbl} <- {col}", file=sys.stderr)
+        return
+
+    # ── emit the migration ──────────────────────────────────────────────────────────────────────
+    out = [HEADER]
+
+    out.append("""
+-- The write arm's instrument: two columns that matter (tenant_id + note) and nothing else.
+-- The cross-tenant acceptance (scripts/arch/cross-tenant-rls-test.sh) proves the READ and the WRITE
+-- arm here without writing into a customer table.
+CREATE TABLE IF NOT EXISTS public.rls_probes (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    note text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE public.rls_probes IS
+    'Probe table for the cross-tenant RLS acceptance (scripts/arch/cross-tenant-rls-test.sh). Carries NO customer data.';
+
+-- Which parent a child table derives its tenant from. Read by isw_set_tenant_id().
+CREATE TABLE IF NOT EXISTS public.tenant_scope_map (
+    child_table text PRIMARY KEY,
+    parent_column text NOT NULL,
+    parent_table text NOT NULL,
+    note text
+);
+COMMENT ON TABLE public.tenant_scope_map IS
+    'child table -> (parent_column, parent_table). The trigger fills child.tenant_id from the parent''s tenant_id so no writer has to know the tenant.';
+""")
+
+    for tbl, col in sorted(DIRECT.items()):
+        out.append(f"ALTER TABLE public.{tbl} ADD COLUMN IF NOT EXISTS tenant_id uuid;")
+        out.append(f"COMMENT ON COLUMN public.{tbl}.tenant_id IS 'Tenant (accounts.id). Filled from {col}; enforced by the tenant_isolation policy.';")
+    for level in (LEVEL1, LEVEL2):
+        for tbl in sorted(level):
+            out.append(f"ALTER TABLE public.{tbl} ADD COLUMN IF NOT EXISTS tenant_id uuid;")
+            out.append(f"COMMENT ON COLUMN public.{tbl}.tenant_id IS 'Tenant (accounts.id). Filled from its parent by isw_set_tenant_id(); enforced by the tenant_isolation policy.';")
+
+    out.append("\n-- ── backfill, parents before children ────────────────────────────────────────────────────")
+    for tbl, col in sorted(DIRECT.items()):
+        out.append(f"UPDATE public.{tbl} SET tenant_id = {col} WHERE tenant_id IS NULL AND {col} IS NOT NULL;")
+    for level in (LEVEL1, LEVEL2):
+        for tbl in sorted(level):
+            col, parent = level[tbl]
+            out.append(f"UPDATE public.{tbl} c SET tenant_id = p.tenant_id FROM public.{parent} p "
+                       f"WHERE c.{col} = p.id AND c.tenant_id IS NULL;")
+
+    # A few tables name their account in a second column as well; use it when the parent is gone
+    # (an audit row whose api key was deleted still belongs to the account that issued it).
+    out.append("UPDATE public.api_key_events SET tenant_id = owner_id WHERE tenant_id IS NULL AND owner_id IS NOT NULL;")
+    out.append("\n-- ── NOT NULL where every row is attributed ──────────────────────────────────────────────")
+    nullable = set()
+    for ln in unattributed:
+        nullable.add(ln.split(":")[0])
+    for tbl in sorted(set(DIRECT) | set(LEVEL1) | set(LEVEL2)):
+        if tbl in nullable:
+            out.append(f"-- {tbl}: legacy rows with no owning account stay NULL and INVISIBLE to every tenant\n"
+                       f"--           (the policy matches nothing); visible only in the service scope.\n")
+            continue
+        out.append(f"ALTER TABLE public.{tbl} ALTER COLUMN tenant_id SET NOT NULL;")
+
+    out.append("""
+-- ── the trigger: a child row's tenant comes from its parent, never from the caller ──────────
+CREATE OR REPLACE FUNCTION public.isw_set_tenant_id() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+    m record;
+    pid uuid;
+    t uuid;
+BEGIN
+    SELECT * INTO m FROM public.tenant_scope_map WHERE child_table = TG_TABLE_NAME;
+    IF NOT FOUND THEN
+        RETURN NEW;
+    END IF;
+    pid := (to_jsonb(NEW) ->> m.parent_column)::uuid;
+    IF pid IS NULL THEN
+        RETURN NEW;
+    END IF;
+    -- Runs as the INVOKER, so the parent row is visible only when the caller may see it: a tenant
+    -- writing a child row under ANOTHER tenant's parent reads nothing here and the WITH CHECK
+    -- refusal follows. The service scope reads every parent.
+    EXECUTE format('SELECT tenant_id FROM public.%I WHERE id = $1', m.parent_table) INTO t USING pid;
+    IF t IS NOT NULL THEN
+        NEW.tenant_id := t;
+    END IF;
+    RETURN NEW;
+END $$;
+COMMENT ON FUNCTION public.isw_set_tenant_id() IS
+    'BEFORE INSERT/UPDATE trigger: derive the row tenant from its parent (tenant_scope_map). Never lets a writer choose a tenant.';
+""")
+
+    for tbl in sorted(set(LEVEL1) | set(LEVEL2)):
+        col, parent = (LEVEL1 | LEVEL2)[tbl]
+        out.append(f"INSERT INTO public.tenant_scope_map (child_table, parent_column, parent_table) "
+                   f"VALUES ('{tbl}', '{col}', '{parent}') "
+                   f"ON CONFLICT (child_table) DO UPDATE SET parent_column = EXCLUDED.parent_column, "
+                   f"parent_table = EXCLUDED.parent_table;")
+    out.append("")
+    for tbl in sorted(set(LEVEL1) | set(LEVEL2)):
+        col, _ = (LEVEL1 | LEVEL2)[tbl]
+        out.append(f"DROP TRIGGER IF EXISTS set_tenant_id ON public.{tbl};")
+        out.append(f"CREATE TRIGGER set_tenant_id BEFORE INSERT OR UPDATE OF {col} ON public.{tbl} "
+                   f"FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_id();")
+
+    out.append("\n-- ── deliberate globals: NO row level security (an earlier experiment left RLS enabled\n--    without a policy on `contacts`, which hides the whole shared pool from a non-owner role) ──")
+    for tbl in sorted(GLOBAL):
+        if tbl == "rls_probes":
+            continue
+        out.append(f"ALTER TABLE public.{tbl} DISABLE ROW LEVEL SECURITY;")
+    out.append("\n-- ── ENABLE + FORCE ROW LEVEL SECURITY, one policy per table ──────────────────────────────")
+    scoped = sorted(set(DIRECT) | set(LEVEL1) | set(LEVEL2) | set(EXISTING_TENANT))
+    for tbl in scoped:
+        out.append(f"""ALTER TABLE public.{tbl} ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.{tbl} FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON public.{tbl};
+CREATE POLICY tenant_isolation ON public.{tbl} FOR ALL
+    USING ({POLICY})
+    WITH CHECK ({POLICY});""")
+
+    out.append("""
+-- The tenant ROOT: a customer request may see exactly its own account row. `tenant_id` on this
+-- table points at the legacy `tenants` hierarchy, so the policy keys on the row's id.
+ALTER TABLE public.accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.accounts FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON public.accounts;
+CREATE POLICY tenant_isolation ON public.accounts FOR ALL
+    USING (id = nullif(current_setting('app.tenant_id', true), '')::uuid
+           OR current_setting('app.service', true) = 'on')
+    WITH CHECK (id = nullif(current_setting('app.tenant_id', true), '')::uuid
+           OR current_setting('app.service', true) = 'on');
+
+-- ── deliberate exemptions (carry a tenant_id column but are PLATFORM rows) ────────────────
+-- The boot gate (src/db/scope.rs::boot_gate) refuses to serve if a table with a tenant_id column
+-- is NOT protected, unless it is listed here WITH a reason. Two tables qualify:
+--   * users          — the legacy tenant-hierarchy login, keyed on tenants.id (not on accounts.id)
+--   * knowledge_base — global help content; its tenant_id is NULL on every row
+CREATE TABLE IF NOT EXISTS public.tenant_exempt_tables (
+    table_name text PRIMARY KEY,
+    reason text NOT NULL
+);
+COMMENT ON TABLE public.tenant_exempt_tables IS
+    'Tables that carry tenant_id but are deliberately GLOBAL. Read by the boot gate; every row needs a reason.';
+INSERT INTO public.tenant_exempt_tables (table_name, reason) VALUES
+    ('users', 'legacy tenant-hierarchy login keyed on tenants.id, not on accounts.id'),
+    ('knowledge_base', 'global help content (tenant_id NULL on every row)')
+ON CONFLICT (table_name) DO UPDATE SET reason = EXCLUDED.reason;
+
+-- The probe table: same policy, so the acceptance test exercises the real rule.
+ALTER TABLE public.rls_probes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rls_probes FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation ON public.rls_probes;
+CREATE POLICY tenant_isolation ON public.rls_probes FOR ALL
+    USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
+           OR current_setting('app.service', true) = 'on')
+    WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
+           OR current_setting('app.service', true) = 'on');
+""")
+
+    out.append("""
+-- ── retire the public-role policies that defeated the tenant policy ─────────────────────────
+-- PostgreSQL ORs PERMISSIVE policies, so a leftover `USING (status = 'active')` policy on
+-- `campaigns` made EVERY active campaign visible to every tenant — measured live 2026-12-09:
+-- tenant A saw all three campaigns through `public_read_active_campaigns`. Those policies existed
+-- because the public/participant pages used to run unscoped; since `db::scope::request_scope` those
+-- doors run in the SERVICE scope, so the policies are redundant AND dangerous. They are dropped;
+-- role-scoped policies for OTHER roles (e.g. `mcp_reader`) are left alone — they widen nothing for
+-- the app role.
+DO $$
+DECLARE p record;
+BEGIN
+    FOR p IN
+        SELECT schemaname, tablename, policyname
+          FROM pg_policies
+         WHERE schemaname = 'public'
+           AND policyname <> 'tenant_isolation'
+           AND roles::text = '{public}'
+    LOOP
+        EXECUTE format('DROP POLICY %I ON %I.%I', p.policyname, p.schemaname, p.tablename);
+        RAISE NOTICE 'dropped public-role policy %.% (widened every tenant request)', p.tablename, p.policyname;
+    END LOOP;
+END $$;
+""")
+    out.append("-- ── hot-path indexes: every tenant read starts with tenant_id ───────────────────────────")
+    for tbl in scoped + ["accounts"]:
+        out.append(f"CREATE INDEX IF NOT EXISTS idx_{tbl}_tenant ON public.{tbl} (tenant_id);")
+    out.append("CREATE INDEX IF NOT EXISTS idx_accounts_id_tenant ON public.accounts (id);")
+    out.append("CREATE INDEX IF NOT EXISTS idx_entries_campaign_tenant ON public.entries (campaign_id, tenant_id);")
+    out.append("CREATE INDEX IF NOT EXISTS idx_campaigns_account_tenant ON public.campaigns (account_id, tenant_id);")
+    out.append("CREATE INDEX IF NOT EXISTS idx_contacts_tenant_link ON public.contact_tenants (account_id, contact_id);")
+
+    out.append("""
+-- ── the boot gate's input: what SHOULD be protected, asserted by the app at startup ─────────
+-- src/db/scope.rs::boot_gate() reads these two flags for every table that carries tenant_id and
+-- REFUSES to serve if one is missing, so a future migration cannot quietly add an unprotected
+-- tenant table.
+DO $$
+DECLARE n int;
+BEGIN
+    SELECT count(*) INTO n
+      FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
+     WHERE ns.nspname = 'public' AND c.relkind = 'r'
+       AND c.relrowsecurity IS DISTINCT FROM true;
+    RAISE NOTICE 'rls: % public relation(s) without ENABLE ROW LEVEL SECURITY (global tables by design)', n;
+END $$;
+""")
+
+    print("\n".join(out))
+
+
+if __name__ == "__main__":
+    main()

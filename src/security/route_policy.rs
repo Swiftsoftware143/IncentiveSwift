@@ -412,7 +412,7 @@ pub async fn default_deny(
 /// Arm 3 of the credential rule: the shared internal key, in either spelling the app already
 /// accepts for it (`admin_guard` uses the first, `business_handler::verify_business_auth` the
 /// second).
-fn presents_internal_key(state: &crate::state::AppState, req: &Request) -> bool {
+pub(crate) fn presents_internal_key(state: &crate::state::AppState, req: &Request) -> bool {
     let configured = state.config.internal_sync_key.as_str();
     if configured.is_empty() {
         return false;
@@ -423,7 +423,7 @@ fn presents_internal_key(state: &crate::state::AppState, req: &Request) -> bool 
 }
 
 /// The `Bearer` value of the `Authorization` header, if it is one.
-fn bearer_token(req: &Request) -> Option<&str> {
+pub(crate) fn bearer_token(req: &Request) -> Option<&str> {
     req.headers()
         .get("Authorization")
         .and_then(|v| v.to_str().ok())

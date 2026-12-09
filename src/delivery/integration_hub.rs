@@ -961,12 +961,12 @@ mod entry_probe_tests {
             .await
             .expect("bind responder");
         let port = listener.local_addr().expect("addr").port();
-        tokio::spawn(async move {
+        crate::db::spawn_service(async move {
             loop {
                 let Ok((mut sock, _)) = listener.accept().await else {
                     return;
                 };
-                tokio::spawn(async move {
+                crate::db::spawn_service(async move {
                     use tokio::io::{AsyncReadExt, AsyncWriteExt};
                     let mut buf = [0u8; 4096];
                     let _ = sock.read(&mut buf).await;

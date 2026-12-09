@@ -744,7 +744,7 @@ pub async fn enqueue_completed(pool: &PgPool, c: &Completed) {
 // ── the worker ───────────────────────────────────────────────────────────────────────────────────
 
 pub fn spawn_worker(state: AppState) {
-    tokio::spawn(async move {
+    crate::db::spawn_service(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(WORKER_TICK_SECS));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {

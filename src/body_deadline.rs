@@ -424,7 +424,7 @@ mod tests {
             .await
             .expect("bind");
         let addr = listener.local_addr().expect("addr");
-        tokio::spawn(async move {
+        crate::db::spawn_service(async move {
             let _ = axum::serve(listener, router).await;
         });
         addr
@@ -440,7 +440,7 @@ mod tests {
         let (mut rd, mut wr) = tokio::io::split(sock);
         // Detached: a write that outlives the server's interest in it (an over-limit body, say) must
         // not hang the test — dropping the read half at the end drops the connection under it.
-        tokio::spawn(async move {
+        crate::db::spawn_service(async move {
             let _ = wr.write_all(&request).await;
             let _ = wr.flush().await;
         });

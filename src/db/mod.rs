@@ -14,3 +14,6 @@ pub mod raffles;
 pub mod viral;
 
 pub mod migrations;
+
+pub mod scope;
+pub use scope::{service_scope, spawn_service};

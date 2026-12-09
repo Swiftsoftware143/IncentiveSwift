@@ -187,7 +187,7 @@ mod platform_deadline_tests {
     async fn silent_sink() -> u16 {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        tokio::spawn(async move {
+        crate::db::spawn_service(async move {
             // Accept, hold the socket open, never write — the "accepts and says nothing" sink.
             if let Ok((stream, _)) = listener.accept().await {
                 tokio::time::sleep(Duration::from_secs(60)).await;
@@ -237,7 +237,7 @@ mod platform_deadline_tests {
     async fn a_lone_250_continuation_on_ehlo_is_abandoned_at_the_bound() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        tokio::spawn(async move {
+        crate::db::spawn_service(async move {
             if let Ok((stream, _)) = listener.accept().await {
                 let (r, mut w) = stream.into_split();
                 let _ = w.write_all(b"220 probe-smtp-sink ESMTP\r\n").await;

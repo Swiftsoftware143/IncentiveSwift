@@ -99,7 +99,7 @@ pub async fn seat_portfolio_top_tier(pool: &PgPool) -> Result<u64, sqlx::Error> 
 
 /// Boot-time worker. A janitor must never take the app down, so the failure path is a log line.
 pub fn spawn_plan_seater(pool: PgPool) {
-    tokio::spawn(async move {
+    crate::db::spawn_service(async move {
         match seat_unseated_accounts(&pool).await {
             Ok(0) => {}
             Ok(n) => tracing::info!(

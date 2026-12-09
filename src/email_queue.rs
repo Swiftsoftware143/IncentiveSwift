@@ -666,7 +666,7 @@ pub async fn process_due_emails(state: &AppState) -> usize {
 
 /// Background ticker — flush due emails every 30s.
 pub fn spawn_email_ticker(state: AppState) {
-    tokio::spawn(async move {
+    crate::db::spawn_service(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(30));
         // first tick immediately
         interval.tick().await;

@@ -1,7 +1,6 @@
 //! Shared application state passed to all handlers.
 
 use crate::config::AppConfig;
-use sqlx::postgres::PgPoolOptions;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -22,14 +21,29 @@ pub struct AppState {
 
 impl AppState {
     pub async fn new(config: &Arc<AppConfig>) -> Result<Self, anyhow::Error> {
-        let pool = PgPoolOptions::new()
-            .min_connections(config.db_min_connections)
-            .max_connections(config.db_max_connections)
-            .connect(&config.database_url)
-            .await?;
+        // THE APPLICATION POOL — the non-owner role, scoped on every checkout (kanban t_5a0bd4fa).
+        // `before_acquire` means a pooled connection can never carry the previous request's tenant.
+        let pool = crate::db::scope::connect_app(
+            &config.database_url,
+            config.db_min_connections,
+            config.db_max_connections,
+        )
+        .await?;
 
-        // Run database migrations (filename-based, idempotent)
-        crate::db::migrations::run_migrations(&pool).await;
+        // MIGRATIONS RUN AS THE OWNER (`MIGRATION_DATABASE_URL`), on their own small pool: the app
+        // role deliberately has no DDL rights, and a migration must not borrow a request connection.
+        let owner_pool = crate::db::scope::connect_owner(&config.migration_database_url).await?;
+        crate::db::migrations::run_migrations(&owner_pool).await;
+
+        // THE BOOT GATE: refuse to serve a database where the policy would be inert (superuser /
+        // BYPASSRLS role, or a tenant table without ENABLE+FORCE RLS).
+        let app_role = crate::db::scope::role_of(&config.database_url);
+        if let Err(reason) = crate::db::scope::boot_gate(&pool, &app_role).await {
+            tracing::error!(reason = %reason, "TENANT GATE FAILED — refusing to serve");
+            return Err(anyhow::anyhow!("tenant gate: {reason}"));
+        }
+        tracing::info!(app_role = %app_role, owner_role = %crate::db::scope::role_of(&config.migration_database_url),
+            "Database roles: app (request) and owner (migrations) are distinct");
 
         // Posture line: a missing master key means BYOK writes fail closed by design. Say so
         // in the boot log instead of discovering it on the first customer write.

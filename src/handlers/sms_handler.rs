@@ -101,7 +101,7 @@ pub async fn channel_inbound_webhook(
         Ok(Some((session_id, _, campaign_slug, step, collected_data, campaign_id_opt))) => {
             // We have an active session — route this message to the chat
             let cid = campaign_id_opt.unwrap_or(Uuid::nil());
-            tokio::spawn({
+            crate::db::spawn_service({
                 let state = state.clone();
                 let sid = session_id;
                 let slug = campaign_slug.clone();
@@ -181,7 +181,7 @@ pub async fn channel_inbound_webhook(
                     // Send first bot reply
                     let slug_spawn = slug.clone();
                     let slug_json = slug.clone();
-                    tokio::spawn({
+                    crate::db::spawn_service({
                         let state = state.clone();
                         let phone = from_clean.clone();
                         let cfg = cfg.clone();
@@ -754,7 +754,7 @@ async fn complete_chat_funnel(
     let phone_owned = phone_val.to_string();
     let campaign_id_owned = *campaign_id;
 
-    tokio::spawn({
+    crate::db::spawn_service({
         let state = state.clone();
         async move {
             crate::delivery::output_actions::execute_output_actions(

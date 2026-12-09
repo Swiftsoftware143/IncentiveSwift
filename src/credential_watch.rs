@@ -53,7 +53,7 @@ pub const BATCH: i64 = 5;
 /// Boot-time worker, started from `main` next to the probe sweeper and the plan seater. A failure
 /// inside one pass is logged and the loop continues — an alerter must never take the app down.
 pub fn spawn_credential_watch(pool: PgPool) {
-    tokio::spawn(async move {
+    crate::db::spawn_service(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(WATCH_INTERVAL_SECS));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {

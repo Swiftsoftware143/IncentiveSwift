@@ -468,7 +468,7 @@ pub async fn submit_quiz(
             let lname = input.contact.last_name.clone();
             let cid = contact_id;
             let mail_score = score;
-            tokio::spawn(async move {
+            crate::db::spawn_service(async move {
                 let vars = crate::lifecycle_emails::entry_email_vars(
                     &state_clone,
                     &campaign_clone,
@@ -502,7 +502,7 @@ pub async fn submit_quiz(
         let push_campaign_id = campaign.id;
         let push_entry_id = entry_id;
         let push_tags: Vec<String> = vec![quiz_tag.clone()];
-        tokio::spawn(async move {
+        crate::db::spawn_service(async move {
             crate::delivery::coreswift_external::push_entry_to_coreswift(
                 &state_clone,
                 &push_contact_id,
@@ -538,7 +538,7 @@ pub async fn submit_quiz(
         let utm_campaign = input.source.as_ref().and_then(|s| s.utm_campaign.clone());
         let referrer_url = input.source.as_ref().and_then(|s| s.referrer_url.clone());
         let page_url = input.source.as_ref().and_then(|s| s.page_url.clone());
-        tokio::spawn(async move {
+        crate::db::spawn_service(async move {
             crate::delivery::output_actions::execute_output_actions(
                 &state_clone,
                 &oa_campaign_id,

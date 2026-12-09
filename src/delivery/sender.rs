@@ -599,7 +599,7 @@ mod smtp_deadline_tests {
     async fn a_silent_sink_is_abandoned_at_the_deadline() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        tokio::spawn(async move {
+        crate::db::spawn_service(async move {
             // Accept, hold the socket open, never write: the "accepts and says nothing" sink.
             if let Ok((stream, _)) = listener.accept().await {
                 tokio::time::sleep(Duration::from_secs(60)).await;

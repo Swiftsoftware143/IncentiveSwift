@@ -291,7 +291,7 @@ pub async fn create_entry(
                 let fname = body.contact.first_name.clone();
                 let lname = body.contact.last_name.clone();
                 let cid = contact_id;
-                tokio::spawn(async move {
+                crate::db::spawn_service(async move {
                     // Both stages (immediate + the 24h row queued below) render from THIS
                     // var set, built from what the platform can actually answer for the
                     // entry — kanban t_375c8c40.
@@ -328,7 +328,7 @@ pub async fn create_entry(
         let push_campaign_id = campaign.id;
         let push_entry_id = entry_id;
         let push_tags: Vec<String> = tags_applied.iter().map(|t| t.to_string()).collect();
-        tokio::spawn(async move {
+        crate::db::spawn_service(async move {
             crate::delivery::coreswift_external::push_entry_to_coreswift(
                 &state_clone,
                 &push_contact_id,
@@ -409,7 +409,7 @@ pub async fn create_entry(
     let website = body.contact.website.as_deref().unwrap_or("");
     let business_name = body.contact.business_name.as_deref().unwrap_or("");
 
-    tokio::spawn({
+    crate::db::spawn_service({
         let state = state.clone();
         let campaign_id = campaign.id;
         let campaign_name = campaign.name.clone();

@@ -238,7 +238,7 @@ pub async fn spin(
     };
 
     // Campaign referral loop (kanban t_6723eb30) — placed right after the contact is
-    // resolved/created, before the win arm's `tokio::spawn(async move ...)` takes `state` and part
+    // resolved/created, before the win arm's `crate::db::spawn_service(async move ...)` takes `state` and part
     // of `campaign` by value.
     //
     // `POST /api/v1/entries` wires both directions (t_ad98b6ab); a spin_wheel campaign is the
@@ -409,7 +409,7 @@ pub async fn spin(
     let bn1 = contact.business_name.as_deref().unwrap_or("").to_string();
     let outcome_str = outcome.to_string();
 
-    tokio::spawn({
+    crate::db::spawn_service({
         let state = state.clone();
         let campaign_id = campaign.id;
         let contact_id = contact_id;
@@ -606,7 +606,7 @@ pub async fn spin(
         // only correct owner of the delivery_log row and of the entry_id the
         // integration payload carries — the hub used to invent one.
         let win_entry_id = result.entry_id;
-        tokio::spawn(async move {
+        crate::db::spawn_service(async move {
             if let Some(entry_id) = win_entry_id {
                 campaign_integrations::fire_campaign_integrations(
                     &state,

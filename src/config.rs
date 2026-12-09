@@ -3,6 +3,9 @@
 #[derive(Clone, Debug)]
 pub struct AppConfig {
     pub database_url: String,
+    /// The OWNING role's URL — migrations and boot DDL only (kanban t_5a0bd4fa). The app role in
+    /// `database_url` cannot run DDL and must not: an app role that owns its tables bypasses RLS.
+    pub migration_database_url: String,
     pub redis_url: String,
     pub host: String,
     pub port: u16,
@@ -35,6 +38,14 @@ impl AppConfig {
         Ok(Self {
             database_url: std::env::var("DATABASE_URL")
                 .map_err(|_| ConfigError::MissingVar("DATABASE_URL".to_string()))?,
+            migration_database_url: {
+                let app_url = std::env::var("DATABASE_URL")
+                    .map_err(|_| ConfigError::MissingVar("DATABASE_URL".to_string()))?;
+                std::env::var("MIGRATION_DATABASE_URL")
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or(app_url)
+            },
 
             redis_url: std::env::var("REDIS_URL")
                 .unwrap_or_else(|_| "redis://localhost:6379".to_string()),

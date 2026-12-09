@@ -142,6 +142,15 @@ fn cors_allowed_origins(allowed: &[String]) -> tower_http::cors::AllowOrigin {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // EVERY boot-time code path runs in the SERVICE scope (kanban t_5a0bd4fa): the boot backfills,
+    // the at-rest sealing passes and the host-side applier are cross-tenant system work, and a
+    // pool connection checked out with NO declared scope is deliberately fail-closed (it sees no
+    // rows). Per-connection HTTP tasks do not inherit this scope — each request gets its own from
+    // `db::scope::request_scope` — so this widens nothing for a caller.
+    crate::db::service_scope(run()).await
+}
+
+async fn run() -> anyhow::Result<()> {
     // Initialize tracing
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
@@ -2143,6 +2152,14 @@ async fn main() -> anyhow::Result<()> {
         // text/plain, so handler-written JSON errors pass through untouched.
         .layer(middleware::map_response(
             security::body_rejection::as_app_json,
+        ))
+        // TENANT SCOPE (kanban t_5a0bd4fa) — OUTERMOST on purpose. Every layer beneath it
+        // (`default_deny`, `admin_guard`, the body deadline) and every handler runs with a DECIDED
+        // database scope: tenant for a customer session, service for the public doors / the
+        // operator console / the shared internal key, and NO scope (fail closed) for anything else.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::db::scope::request_scope,
         ))
         .with_state(state);
 

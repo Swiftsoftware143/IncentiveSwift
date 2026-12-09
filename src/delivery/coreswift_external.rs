@@ -1362,7 +1362,7 @@ pub fn spawn_contact_sync(
     source: &'static str,
 ) {
     let rt = SyncRuntime::from_state(&state);
-    tokio::spawn(async move {
+    crate::db::spawn_service(async move {
         sync_contact(
             &rt,
             account_id,
@@ -1387,7 +1387,7 @@ pub fn spawn_contact_sync_rt(
     fields: Value,
     source: &'static str,
 ) {
-    tokio::spawn(async move {
+    crate::db::spawn_service(async move {
         sync_contact(
             &rt,
             account_id,
@@ -1421,7 +1421,7 @@ pub fn spawn_lead_sync(
     phone: Option<String>,
     source: &'static str,
 ) {
-    tokio::spawn(async move {
+    crate::db::spawn_service(async move {
         let settings = load_sync_settings(&rt.db, account_id).await;
         if !settings.enabled {
             return;
@@ -1470,7 +1470,7 @@ const PUSH_SWEEP_BATCH: usize = 20;
 /// continues.
 pub fn spawn_push_retry_worker(state: AppState) {
     let rt = SyncRuntime::from_state(&state);
-    tokio::spawn(async move {
+    crate::db::spawn_service(async move {
         let mut ticker =
             tokio::time::interval(std::time::Duration::from_secs(PUSH_SWEEP_INTERVAL_SECS));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

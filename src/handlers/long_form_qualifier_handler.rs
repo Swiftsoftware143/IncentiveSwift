@@ -244,7 +244,7 @@ pub async fn long_form_qualifier(
             // allowlist + daily cap applied) and the send follows no redirects (kanban t_52b93eb7).
             let pool = state.db.clone();
             let owner = campaign.account_id;
-            tokio::spawn(async move {
+            crate::db::spawn_service(async move {
                 if !crate::security::webhook_security::outbound_webhook_allowed(
                     &pool, &owner, &hook,
                 )

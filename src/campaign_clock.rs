@@ -48,7 +48,7 @@ struct ClockCampaign {
 /// Start the scanner. 5-minute cadence: the tightest thing it must catch is a 24-hour boundary, and
 /// a campaign page load must never wait on this.
 pub fn spawn_campaign_clock(state: AppState) {
-    tokio::spawn(async move {
+    crate::db::spawn_service(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(300));
         interval.tick().await; // first tick completes immediately
         loop {
