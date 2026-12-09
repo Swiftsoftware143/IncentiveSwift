@@ -161,7 +161,7 @@ const DomainsView = () => {
           </div>
         </div>
       </div>`)}
-      ${!st.list.length ? html`<div class="card text-center text-gray-400 py-8 text-sm">No custom domains yet. Add one above and it will appear here.</div>` : null}
+      ${!st.list.length ? html`<div class="card text-center text-gray-400 py-8 text-sm" id="domains-empty">${st.addr && st.addr.custom_domains_allowed === false ? 'No custom domains yet. Your plan does not include custom domains.' : 'No custom domains yet. Add one above and it will appear here.'}</div>` : null}
     </div>
   </div>`;
 };
