@@ -17,7 +17,9 @@ import subprocess
 import sys
 
 # ── classification ────────────────────────────────────────────────────────────────────────────
-# LEVEL 0 — the row names its account directly. tenant_id := that column.
+# LEVEL 0 — the row names its account directly. tenant_id := that column, derived by the
+# `isw_set_tenant_from_own_account()` trigger emitted for this class below, never by the caller
+# (kanban t_7e78af3b: the NOT NULL landed with no writer-side binds, so `auth/register` 500'd).
 DIRECT = {
     "account_industries": "account_id",
     "api_credentials": "account_id",
@@ -388,6 +390,33 @@ COMMENT ON FUNCTION public.isw_set_tenant_id() IS
         out.append(f"DROP TRIGGER IF EXISTS set_tenant_id ON public.{tbl};")
         out.append(f"CREATE TRIGGER set_tenant_id BEFORE INSERT OR UPDATE OF {col} ON public.{tbl} "
                    f"FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_id();")
+
+    # ── LEVEL 0: the row's tenant IS its own account column (kanban t_7e78af3b) ─────────────
+    # The backfill above writes `tenant_id = account_id` for existing rows; this trigger keeps that
+    # rule true for NEW rows. Without it the NOT NULL refuses every writer that does not bind the
+    # column itself — measured: all ~60 `INSERT INTO <DIRECT table>` statements in src/ omit it,
+    # and `POST /api/v1/auth/register` answered HTTP 500 on `account_industries`.
+    # `inbound_messages` is excluded on purpose: its tenant_id is nullable (legacy rows with a NULL
+    # account_id stay unattributed), so it is not of the NOT NULL class.
+    out.append("""
+-- ── the DIRECT-class trigger: tenant_id := the row's own account column, never the caller's ──
+CREATE OR REPLACE FUNCTION public.isw_set_tenant_from_own_account() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.account_id IS NOT NULL THEN
+        NEW.tenant_id := NEW.account_id;
+    END IF;
+    RETURN NEW;
+END $$;
+COMMENT ON FUNCTION public.isw_set_tenant_from_own_account() IS
+    'BEFORE INSERT/UPDATE trigger for DIRECT tables: tenant_id := the row''s own account_id (the backfill rule). Never lets a writer choose a tenant.';
+""")
+    for tbl, col in sorted(DIRECT.items()):
+        if tbl == "inbound_messages":
+            continue
+        out.append(f"DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.{tbl};")
+        out.append(f"CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF {col} "
+                   f"ON public.{tbl} FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();")
 
     out.append("\n-- ── deliberate globals: NO row level security (an earlier experiment left RLS enabled\n--    without a policy on `contacts`, which hides the whole shared pool from a non-owner role) ──")
     for tbl in sorted(GLOBAL):

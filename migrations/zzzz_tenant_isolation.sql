@@ -641,6 +641,81 @@ CREATE TRIGGER set_tenant_id BEFORE INSERT OR UPDATE OF user_id ON public.user_a
 DROP TRIGGER IF EXISTS set_tenant_id ON public.widget_snippets;
 CREATE TRIGGER set_tenant_id BEFORE INSERT OR UPDATE OF campaign_id ON public.widget_snippets FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_id();
 
+-- ── the DIRECT-class trigger: tenant_id := the row's own account column, never the caller's ──
+CREATE OR REPLACE FUNCTION public.isw_set_tenant_from_own_account() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.account_id IS NOT NULL THEN
+        NEW.tenant_id := NEW.account_id;
+    END IF;
+    RETURN NEW;
+END $$;
+COMMENT ON FUNCTION public.isw_set_tenant_from_own_account() IS
+    'BEFORE INSERT/UPDATE trigger for DIRECT tables: tenant_id := the row''s own account_id (the backfill rule). Never lets a writer choose a tenant.';
+
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.account_erasures;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.account_erasures FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.account_industries;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.account_industries FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.api_credentials;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.api_credentials FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.campaigns;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.campaigns FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.chat_sessions;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.chat_sessions FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.checkout_sessions;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.checkout_sessions FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.contact_tenants;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.contact_tenants FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.coreswift_push_queue;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.coreswift_push_queue FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.credit_transactions;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.credit_transactions FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.earn_channels;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.earn_channels FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.email_changes;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.email_changes FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.integration_targets;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.integration_targets FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.iqs_assets;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.iqs_assets FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.iqs_funnels;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.iqs_funnels FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.loyalty_badges;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.loyalty_badges FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.loyalty_programs;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.loyalty_programs FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.member_badges;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.member_badges FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.password_resets;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.password_resets FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.payment_processor_settings;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.payment_processor_settings FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.payment_providers;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.payment_providers FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.payment_webhook_events;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.payment_webhook_events FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.pending_emails;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.pending_emails FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.portfolio_companies;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.portfolio_companies FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.provider_keys;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.provider_keys FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.referral_credits;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.referral_credits FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.referral_fraud_flags;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.referral_fraud_flags FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.stripe_checkout_sessions;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.stripe_checkout_sessions FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.surfaces;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.surfaces FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.tag_groups;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.tag_groups FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.tags;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.tags FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.verified_purchases;
+CREATE TRIGGER set_tenant_id_from_account BEFORE INSERT OR UPDATE OF account_id ON public.verified_purchases FOR EACH ROW EXECUTE FUNCTION public.isw_set_tenant_from_own_account();
+
 -- ── deliberate globals: NO row level security (an earlier experiment left RLS enabled
 --    without a policy on `contacts`, which hides the whole shared pool from a non-owner role) ──
 ALTER TABLE public._migrations DISABLE ROW LEVEL SECURITY;
