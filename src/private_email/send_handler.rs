@@ -9,6 +9,62 @@ use crate::access::claims::Claims;
 use crate::error::{ApiResult, AppError};
 use crate::state::AppState;
 
+/// The sentence a person reads when their message was never sent because the address they typed
+/// can never receive mail. ONE wording, so the compose box, the reply arm and any future caller
+/// tell the customer the same thing.
+pub const UNDELIVERABLE_RECIPIENT: &str = "That address cannot receive mail — nothing was sent.";
+
+/// THE RECIPIENT-SIDE GUARD FOR PERSON-COMPOSED MAIL (kanban t_9549809d).
+///
+/// The app's own transactional path (`email_provider::deliver`) has refused provably
+/// undeliverable recipients since kanban t_f56f4a79, but the PRIVATE-EMAIL path had ZERO guard
+/// calls: a person typing `someone@example.invalid` (or a fleet harness domain) into the composer
+/// handed that address to the real relay. Mailgun ACCEPTS such a message (2xx) and then bounces
+/// it, and every bounce is charged to the ONE sending domain all of this app's companies share —
+/// reputation the customers did not spend.
+///
+/// The decision reuses the fleet's existing harness predicate, [`harness_domain`], which covers
+/// the RFC-2606 class the composer can be pointed at (`example.com/.net/.org`, `*.invalid`,
+/// `*.test`) plus the fleet's own dev domains (`swiftsoftware.dev/.net/.local`) and handler-minted
+/// local parts at the brand domain. `*.local` (the local SMTP sink every content harness uses) is
+/// deliberately NOT suppressed by that predicate, and this guard does not add it: silencing it
+/// would delete the only harness that can prove a send still works.
+///
+/// Scope and behaviour:
+///   * `to`, `cc` and `bcc` are ALL checked — a person can reach an undeliverable address by
+///     typing it into any of the three, and the bounce cost is identical. A field may carry a
+///     comma/semicolon separated list (the composer sends arrays, the API takes free text), so
+///     every address in it is checked rather than only the last one.
+///   * The refusal is an ordinary 400 whose sentence the console prints in the composer; NOTHING
+///     is sent, no Sent row is written, and no provider request is made.
+///   * Only the DOMAIN is logged (the fleet keeps recipients' local parts out of log lines).
+pub fn refuse_undeliverable_recipients(
+    to: &str,
+    cc: &[String],
+    bcc: &[String],
+) -> Result<(), AppError> {
+    for field in std::iter::once(to)
+        .chain(cc.iter().map(String::as_str))
+        .chain(bcc.iter().map(String::as_str))
+    {
+        for addr in field.split([',', ';']) {
+            let addr = addr.trim();
+            if addr.is_empty() {
+                continue;
+            }
+            if let Some(domain) = crate::security::probe_addr::harness_domain(addr) {
+                tracing::info!(
+                    domain = %domain,
+                    "private-email send refused: recipient is a harness address that can never \
+                     receive mail (no provider request made)"
+                );
+                return Err(AppError::BadRequest(UNDELIVERABLE_RECIPIENT.to_string()));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The ONE place mail leaves this account.
 ///
 /// Every sender funnels here — `POST /send`, the reply arm of the inbox, and (later) automation —
@@ -27,6 +83,13 @@ pub async fn deliver(
     in_reply_to: Option<&str>,
     include_signature: bool,
 ) -> Result<Option<String>, AppError> {
+    // ── THE RECIPIENT-SIDE GUARD (kanban t_9549809d) ───────────────────────────────────────────
+    // FIRST, before any mailbox read, signature render or provider call: an address that can never
+    // receive mail is refused with the sentence the composer prints. Both callers (`POST /send` and
+    // the inbox's reply/forward arm) come through here, so the rule cannot be skipped by using the
+    // other door — see `refuse_undeliverable_recipients` for the decision and the vocabulary.
+    refuse_undeliverable_recipients(to, cc, bcc)?;
+
     let mailbox = sqlx::query_as::<_, PrivateEmailBox>(
         "SELECT * FROM private_email_boxes WHERE tenant_id = $1 AND email_address = $2 AND status = 'active'",
     )
@@ -472,4 +535,76 @@ fn html_to_text(html: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&#39;", "'");
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod recipient_guard_tests {
+    use super::*;
+
+    fn refusal(to: &str, cc: &[&str], bcc: &[&str]) -> Option<String> {
+        let cc: Vec<String> = cc.iter().map(|s| s.to_string()).collect();
+        let bcc: Vec<String> = bcc.iter().map(|s| s.to_string()).collect();
+        match refuse_undeliverable_recipients(to, &cc, &bcc) {
+            Ok(()) => None,
+            Err(AppError::BadRequest(msg)) => Some(msg),
+            Err(other) => panic!("a refusal must be a 400 with a sentence, got {other:?}"),
+        }
+    }
+
+    /// The gap this guard closes (kanban t_9549809d): these addresses were handed to the relay.
+    #[test]
+    fn a_recipient_that_can_never_receive_mail_is_refused_with_the_sentence_the_console_prints() {
+        for bad in [
+            "someone@example.invalid",
+            "Customer@EXAMPLE.INVALID",
+            "someone@example.com",
+            "someone@sub.example.net",
+            "someone@probe.test",
+            "someone@swiftsoftware.dev",
+            "realcustomer-1795025399@swiftsoftware.com",
+        ] {
+            let msg = refusal(bad, &[], &[]).unwrap_or_else(|| panic!("{bad} must be refused"));
+            assert_eq!(msg, UNDELIVERABLE_RECIPIENT);
+            assert_eq!(msg, "That address cannot receive mail — nothing was sent.");
+        }
+    }
+
+    /// A person can reach the same wasted bounce by typing the address into Cc or Bcc, or by
+    /// pasting a list into To — every entry is checked, not just the last one.
+    #[test]
+    fn every_field_and_every_entry_in_a_list_is_checked() {
+        assert_eq!(
+            refusal("real@customer.com", &["someone@example.invalid"], &[]).as_deref(),
+            Some(UNDELIVERABLE_RECIPIENT)
+        );
+        assert_eq!(
+            refusal("real@customer.com", &[], &["someone@probe.test"]).as_deref(),
+            Some(UNDELIVERABLE_RECIPIENT)
+        );
+        assert_eq!(
+            refusal("someone@example.invalid, real@customer.com", &[], &[]).as_deref(),
+            Some(UNDELIVERABLE_RECIPIENT)
+        );
+        assert_eq!(
+            refusal(" real@customer.com ; someone@example.org ", &[], &[]).as_deref(),
+            Some(UNDELIVERABLE_RECIPIENT)
+        );
+    }
+
+    /// The positive side that keeps the guard honest: real addresses, the fleet brand domain's own
+    /// mailbox, and the `*.local` sink harness all still go to the provider.
+    #[test]
+    fn routable_and_sink_addresses_still_send() {
+        for ok in [
+            "real.customer+trial@gmail.com",
+            "owner@albert-tire.com",
+            "david@swiftsoftware.com",
+            "support@incentiveswift.com",
+            "cr1sink0a1b@probe.local",
+            "user@münchen.de",
+        ] {
+            assert!(refusal(ok, &[], &[]).is_none(), "{ok} must still send");
+        }
+        assert!(refusal("", &["  "], &[]).is_none());
+    }
 }
