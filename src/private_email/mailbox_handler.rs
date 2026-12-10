@@ -529,3 +529,30 @@ async fn ensure_mailgun_route(
 
     Ok(repair_id.unwrap_or_default())
 }
+
+#[cfg(test)]
+mod route_expression_tests {
+    use super::expression_selects_only;
+
+    /// The fleet's catch-all, verbatim in shape (kanban t_b71e39bf).
+    const CATCH_ALL: &str =
+        r#"match_recipient(".*@(swiftsoftware\.net|zaarhub\.com|coreswiftcrm\.com)")"#;
+
+    #[test]
+    fn a_shared_catch_all_is_never_this_apps_to_take_over() {
+        // Before this guard, a mailbox create here rewrote the catch-all to one domain and pointed
+        // it at this app, so every other domain on it hard-bounced 550 5.0.1.
+        assert!(!expression_selects_only(CATCH_ALL, "incentiveswift.com"));
+        assert!(!expression_selects_only(CATCH_ALL, "coreswiftcrm.com"));
+        // exactly-one-domain routes are still repairable
+        assert!(expression_selects_only(
+            r#"match_recipient(".*@incentiveswift\.com")"#,
+            "incentiveswift.com"
+        ));
+        // an exact-address route is not a domain route: leave it alone
+        assert!(!expression_selects_only(
+            r#"match_recipient("support@incentiveswift\.com")"#,
+            "incentiveswift.com"
+        ));
+    }
+}
