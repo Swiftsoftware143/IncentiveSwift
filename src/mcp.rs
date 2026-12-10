@@ -7161,6 +7161,7 @@ mod tests {
             pool.clone(),
             std::sync::Arc::new(crate::config::AppConfig {
                 database_url: String::new(),
+                migration_database_url: String::new(),
                 redis_url: String::new(),
                 host: String::new(),
                 port: 0,
