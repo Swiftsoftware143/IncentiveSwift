@@ -90,6 +90,7 @@ pub mod payment_processors;
 /// No account is ever left without a named plan tier (measured 2026-11-14: one real customer and
 /// two canaries carried `plan_tier_id = NULL`, so their console showed no plan at all).
 mod plan_seating;
+mod play_page;
 /// The private inbox (multi-address mail on the customer's own domain) and the workspace model,
 /// ported from CoreSwift/ADASwift (kanban t_101cd6ca).
 pub mod private_email;
@@ -1110,6 +1111,10 @@ fn build_router(state: state::AppState) -> Router {
             post(crate::quiz_defs::backfill),
         )
         .route("/q/:slug", get(crate::quiz_player::quiz_page))
+        // The customer's player on the Host it was asked for (kanban t_fad1d4ce): the app host
+        // keeps nginx's static /play/ shell, while a tenant host (which proxies every path here)
+        // gets the same shell ONLY for a campaign its own account owns.
+        .route("/play/:slug", get(crate::play_page::play_page))
         .route(
             "/api/v1/quizzes/:slug/version",
             get(crate::quiz_defs::get_published),

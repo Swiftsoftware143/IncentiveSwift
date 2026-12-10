@@ -178,6 +178,11 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // The public quiz player page (/q/<slug>): a visitor must be able to open a quiz without an
     // account — the page itself only renders the published definition.
     "/q/:slug",
+    // The public campaign player page (/play/<slug>), served by the APP since kanban t_fad1d4ce:
+    // a tenant host proxies every path here, and the handler answers 200 only for a campaign the
+    // Host's OWN account owns (a foreign slug is the same branded 404 as a missing one). Anonymous
+    // by necessity — the visitor being handed a campaign link has no account here.
+    "/play/:slug",
     "/api/v1/campaigns/:slug/rules",
     "/rules/:slug",
     "/api/v1/play/:id/dashboard",
@@ -901,6 +906,9 @@ mod tests {
             "/api/v1/channels/inbound",
             "/api/v1/treasury/rules",
             "/api/v1/business/0a1b2c3d/stats",
+            // The campaign player page, on the customer's own Host (kanban t_fad1d4ce).
+            "/play/some-slug",
+            "/q/some-slug",
         ] {
             assert!(is_public_route(p), "{p} must stay reachable anonymously");
         }
