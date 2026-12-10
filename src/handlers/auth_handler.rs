@@ -1948,7 +1948,46 @@ pub async fn erase_data(
             .execute(&mut *tx)
             .await?;
 
-        // 4. The account row itself. Every remaining FK to `accounts(id)` CASCADEs from here
+        // 4. The quiz RESTRICT chain, cleared BEFORE the account row so the cascade cannot stop
+        //    dead on it (kanban t_67a2a2cb, 2026-12-10). `quizzes` cascades from `accounts`, but
+        //    `quiz_versions.quiz_id` and `quiz_sessions.quiz_version_id` are BOTH ON DELETE
+        //    RESTRICT — the only two RESTRICT foreign keys in this database — so any owner who
+        //    ever built a quiz got a 500 (`quiz_versions_quiz_id_fkey`) instead of an erasure.
+        //    ORDER IS THE POINT: sessions first, then break the circular
+        //    `quizzes.active_version_id` reference, then the versions, then the quizzes. The
+        //    audit row written in step 1 is what makes a PUBLISHED version deletable here and
+        //    nowhere else (`quiz_version_is_immutable()` permits it only inside the transaction
+        //    that records this account's erasure — migrations/zzzzzz_is46_*).
+        sqlx::query(
+            r#"DELETE FROM quiz_sessions
+                WHERE quiz_version_id IN (
+                    SELECT qv.id FROM quiz_versions qv
+                      JOIN quizzes q ON q.id = qv.quiz_id
+                     WHERE q.tenant_id IN ($1, $2))"#,
+        )
+        .bind(account_uuid)
+        .bind(tenant_key)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("UPDATE quizzes SET active_version_id = NULL WHERE tenant_id IN ($1, $2)")
+            .bind(account_uuid)
+            .bind(tenant_key)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "DELETE FROM quiz_versions WHERE quiz_id IN (SELECT id FROM quizzes WHERE tenant_id IN ($1, $2))",
+        )
+        .bind(account_uuid)
+        .bind(tenant_key)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM quizzes WHERE tenant_id IN ($1, $2)")
+            .bind(account_uuid)
+            .bind(tenant_key)
+            .execute(&mut *tx)
+            .await?;
+
+        // 5. The account row itself. Every remaining FK to `accounts(id)` CASCADEs from here
         //    (campaigns, entries, tags, offers, workspaces, api_keys, api_credentials, …). Sessions
         //    and keys die with the row: the boundary read refuses a token whose `sub` names a gone
         //    account, and the CASCADE revokes every issued key.
