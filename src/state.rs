@@ -61,11 +61,7 @@ impl AppState {
         // could 30x to `169.254.169.254` or `127.0.0.1` and be a free hop past it — the same
         // policy the test-webhook route set on its own client (kanban t_016c839c). No first-party
         // destination we talk to (CoreSwift, Telnyx, the LLM providers) needs a redirect.
-        let http_client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(15))
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent("IncentiveSwift/0.1.0")
-            .build()?;
+        let http_client = shared_http_client()?;
 
         let mcp_door = std::sync::Arc::new(
             crate::mcp::build_door(pool.clone(), Arc::clone(config), http_client.clone())
@@ -84,6 +80,55 @@ impl AppState {
             mcp_door,
         })
     }
+
+    /// CONSTRUCT-ONLY state for `<bin> check-routes` (kanban t_8f2e81d9; the boot proof in
+    /// /opt/swift/rules/bootproof/incentiveswift.sh, deploy step 0f).
+    ///
+    /// The SAME shape `new()` builds, with the ONE structural difference the proof exists for: the
+    /// pool is LAZY (`connect_lazy` parses the URL and dials nothing), `run_migrations` is NEVER
+    /// called, and nothing here queries, binds or spawns. That is what lets the route graph be judged
+    /// with **no database at all** — before a migration can advance the schema — so a refused probe
+    /// leaves `_sqlx_migrations` exactly as it was and the last-good image still startable.
+    ///
+    /// Nothing in the graph dereferences a secret while CONSTRUCTING, hence the placeholder config
+    /// (`config::AppConfig::from_env_construct_only`).
+    pub fn construct_only(config: &Arc<AppConfig>) -> Result<Self, anyhow::Error> {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .min_connections(0)
+            .max_connections(1)
+            .connect_lazy(&config.database_url)
+            .map_err(|e| {
+                anyhow::anyhow!("check-routes: DATABASE_URL is not a parseable pool URL: {e}")
+            })?;
+
+        let http_client = shared_http_client()?;
+
+        let mcp_door = std::sync::Arc::new(
+            crate::mcp::build_door(pool.clone(), Arc::clone(config), http_client.clone())
+                .map_err(|e| anyhow::anyhow!("check-routes: mcp door refused to construct: {e}"))?,
+        );
+
+        let login_throttle = crate::login_throttle::LoginThrottle::new(pool.clone());
+
+        Ok(Self {
+            db: pool.clone(),
+            pool,
+            config: Arc::clone(config),
+            http_client,
+            login_throttle,
+            mcp_door,
+        })
+    }
+}
+
+/// THE shared outbound client, built in ONE place so the live boot (`new`) and the construct-only
+/// proof (`construct_only`) can never disagree about its timeouts or redirect policy.
+fn shared_http_client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("IncentiveSwift/0.1.0")
+        .build()
 }
 
 impl std::fmt::Debug for AppState {

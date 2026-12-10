@@ -152,6 +152,19 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn run() -> anyhow::Result<()> {
+    // ── CONSTRUCT-ONLY ROUTE PROOF (`<bin> check-routes`) ───────────────────────────────────────
+    // Dispatched BEFORE the tracing subscriber, BEFORE the config's pools are dialled and BEFORE
+    // `run_migrations` (kanban t_8f2e81d9; /opt/swift/rules/bootproof/incentiveswift.sh, deploy
+    // step 0f). On 2026-12-09 a build compiled clean and then panicked WHILE axum CONSTRUCTED this
+    // router (a duplicate mount), after migrations 0068-0070 had already been applied: the site
+    // 502'd, the last-good image refused to start (sqlx VersionMissing — schema newer than the
+    // binary) and the only exit was a fix-forward build. This mode builds the same graph with lazy
+    // pools that never connect, so the class is refused at deploy time with `_sqlx_migrations`
+    // untouched. `--self-test-overlap` is the positive control: it must panic.
+    if std::env::args().nth(1).as_deref() == Some("check-routes") {
+        return check_routes_mode().await;
+    }
+
     // Initialize tracing
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
@@ -280,8 +293,63 @@ async fn run() -> anyhow::Result<()> {
         config.stripe_webhook_tolerance_secs
     );
 
-    // Build router
-    let app = Router::new()
+    // Build router. The graph itself lives in `build_router` so the construct-only proof
+    // (`check-routes`, rules/bootproof/incentiveswift.sh) builds the SAME graph with no database.
+    let app = build_router(state);
+
+    // Start background email ticker (flushes scheduled follow-ups/reminders)
+    // Start server
+    let addr = format!("{}:{}", config.host, config.port);
+    tracing::info!("Starting IncentiveSwift API on {}", addr);
+
+    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+
+    Ok(())
+}
+
+/// THE CONSTRUCT-ONLY MODE (`<bin> check-routes`, kanban t_8f2e81d9). It builds the COMPLETE
+/// router graph and exits: it executes no query, binds no listener and spawns no worker. The pools
+/// it hands the graph are `connect_lazy` — a URL is parsed, nothing is dialled — so the proof runs
+/// with **no database at all**, structurally before any migration could advance the schema.
+///
+/// `--self-test-overlap` is the POSITIVE CONTROL: it mounts one path+method twice on a throwaway
+/// router and lets axum panic while constructing. The shell probe requires that panic FIRST, so a
+/// green on the real graph can never come from an instrument nobody has seen fire.
+async fn check_routes_mode() -> anyhow::Result<()> {
+    if std::env::args().any(|a| a == "--self-test-overlap") {
+        eprintln!(
+            "SELFTEST: mounting GET /__bootproof/overlap twice on a throwaway router — axum must panic"
+        );
+        let _planted = Router::<()>::new()
+            .route("/__bootproof/overlap", get(|| async { "first" }))
+            .route("/__bootproof/overlap", get(|| async { "second" }));
+        // Unreachable on a working axum: the second `.route` panics (`Overlapping method route`).
+        anyhow::bail!(
+            "SELFTEST FAILED: the duplicate mount did NOT panic — the instrument cannot fire, so a \
+             pass on the real graph would prove nothing"
+        );
+    }
+
+    // A missing boot secret becomes a placeholder in this mode only: nothing in the route graph
+    // dereferences JWT_SECRET / AES_ENCRYPTION_KEY while CONSTRUCTING. DATABASE_URL is required to
+    // be a parseable URL but is never dialled.
+    let config = Arc::new(config::AppConfig::from_env_construct_only()?);
+    let state = state::AppState::construct_only(&config)?;
+    let _app = build_router(state);
+    println!("ROUTES-OK");
+    Ok(())
+}
+
+/// THE ROUTER GRAPH, in ONE place (kanban t_8f2e81d9). The live boot calls this, and so does
+/// `<bin> check-routes` (rules/bootproof/incentiveswift.sh) — which is why a duplicate mount is
+/// refused at DEPLOY time instead of after migrations: axum panics WHILE CONSTRUCTING, so the
+/// proof constructs the very same graph the server serves.
+fn build_router(state: state::AppState) -> Router {
+    let config = Arc::clone(&state.config);
+    Router::new()
         // ── Workspaces and the private inbox (kanban t_101cd6ca, ported from ADASwift) ──────
         // Two sub-routers, each carrying this app's own credential boundary as a middleware
         // (`access::claims`) so every handler reads the SESSION's account and nothing else.
@@ -2176,19 +2244,7 @@ async fn run() -> anyhow::Result<()> {
             state.clone(),
             crate::db::scope::request_scope,
         ))
-        .with_state(state);
-
-    // Start background email ticker (flushes scheduled follow-ups/reminders)
-    // Start server
-    let addr = format!("{}:{}", config.host, config.port);
-    tracing::info!("Starting IncentiveSwift API on {}", addr);
-
-    let listener = tokio::net::TcpListener::bind(&addr).await?;
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
-
-    Ok(())
+        .with_state(state)
 }
 
 async fn shutdown_signal() {

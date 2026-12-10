@@ -32,20 +32,46 @@ pub struct AppConfig {
 
 impl AppConfig {
     pub fn from_env() -> Result<Self, ConfigError> {
+        Self::load(false)
+    }
+
+    /// CONSTRUCT-ONLY (`<bin> check-routes`, kanban t_8f2e81d9; /opt/swift/rules/bootproof/
+    /// incentiveswift.sh): the SAME parser, but a value the route graph never READS while it is being
+    /// CONSTRUCTED falls back to a placeholder instead of refusing to start. That is what lets the
+    /// boot proof run with only `DATABASE_URL` set — pointed at an unreachable endpoint — so it can
+    /// never prove the graph against the schema it is about to migrate.
+    pub fn from_env_construct_only() -> Result<Self, ConfigError> {
+        Self::load(true)
+    }
+
+    fn load(probe: bool) -> Result<Self, ConfigError> {
         // Try loading .env file, ignore if not found
         let _ = dotenvy::dotenv();
 
+        // In probe mode a missing required value becomes a placeholder: nothing in the route graph
+        // dereferences JWT_SECRET or AES_ENCRYPTION_KEY at construction time, and requiring them
+        // would make the proof demand more than the card's shape
+        // (`DATABASE_URL=<unreachable> MIGRATION_DATABASE_URL=$DATABASE_URL <bin> check-routes`).
+        let required = |key: &str| -> Result<String, ConfigError> {
+            match std::env::var(key) {
+                Ok(v) if !v.trim().is_empty() => Ok(v),
+                _ if probe => Ok(match key {
+                    "DATABASE_URL" | "MIGRATION_DATABASE_URL" => {
+                        "postgresql://bootproof@127.0.0.1:1/none".to_string()
+                    }
+                    _ => "bootproof-placeholder".to_string(),
+                }),
+                _ => Err(ConfigError::MissingVar(key.to_string())),
+            }
+        };
+
+        let database_url = required("DATABASE_URL")?;
         Ok(Self {
-            database_url: std::env::var("DATABASE_URL")
-                .map_err(|_| ConfigError::MissingVar("DATABASE_URL".to_string()))?,
-            migration_database_url: {
-                let app_url = std::env::var("DATABASE_URL")
-                    .map_err(|_| ConfigError::MissingVar("DATABASE_URL".to_string()))?;
-                std::env::var("MIGRATION_DATABASE_URL")
-                    .ok()
-                    .filter(|v| !v.trim().is_empty())
-                    .unwrap_or(app_url)
-            },
+            migration_database_url: std::env::var("MIGRATION_DATABASE_URL")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .unwrap_or_else(|| database_url.clone()),
+            database_url,
 
             redis_url: std::env::var("REDIS_URL")
                 .unwrap_or_else(|_| "redis://localhost:6379".to_string()),
@@ -54,13 +80,12 @@ impl AppConfig {
                 .unwrap_or_else(|_| "8082".to_string())
                 .parse()
                 .map_err(|e| ConfigError::InvalidValue(format!("PORT: {}", e)))?,
-            aes_encryption_key: std::env::var("AES_ENCRYPTION_KEY")
-                .map_err(|_| ConfigError::MissingVar("AES_ENCRYPTION_KEY".to_string()))?,
+            aes_encryption_key: required("AES_ENCRYPTION_KEY")?,
             db_min_connections: std::env::var("DB_MIN_CONNECTIONS")
                 .unwrap_or_else(|_| "5".to_string())
                 .parse()
                 .map_err(|e| ConfigError::InvalidValue(format!("DB_MIN_CONNECTIONS: {}", e)))?,
-            jwt_secret: std::env::var("JWT_SECRET").expect("JWT_SECRET is required"),
+            jwt_secret: required("JWT_SECRET")?,
 
             internal_sync_key: std::env::var("INTERNAL_SYNC_KEY").unwrap_or_else(|_| String::new()),
 
