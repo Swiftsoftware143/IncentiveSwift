@@ -16,7 +16,7 @@
   var mount, html;
   mount = document.getElementById('mount-workspaces');
   if (mount) {
-    html = "  \u003c!-- \u2500\u2500 Workspaces (kanban t_101cd6ca) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n       The workspace model the fleet runs, on this app: one business account can hold several\n       workspaces, exactly one of them the default a fresh session opens. Backed by\n       GET|POST /api/v1/workspaces and PATCH|DELETE /api/v1/workspaces/:id. The server owns every\n       rule (a plan ceiling answers 402 with its own sentence, a duplicate name 409, \"keep at least\n       one\" 400), so this screen shows the server's sentence and never invents one. -->\n  \u003cdiv class=\"card\" id=\"workspaces-card\">\n    \u003ch2 style=\"font-size:16px;font-weight:600;color:#1e293b;margin:0 0 12px\">\ud83d\uddc2\ufe0f Workspaces\u003c/h2>\n    \u003cp style=\"color:#64748b;font-size:14px;margin:0 0 14px\">A workspace is a separate drawer inside this business account. Your plan says how many you may have, and the first one is always the default a new sign-in opens.\u003c/p>\n    \u003cdiv id=\"wsList\" style=\"color:#64748b;font-size:14px\">Loading your workspaces&hellip;\u003c/div>\n    \u003cdiv style=\"display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;align-items:flex-end\">\n      \u003cdiv style=\"flex:1;min-width:200px\">\n        \u003clabel style=\"display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px\" for=\"wsName\">Workspace name\u003c/label>\n        \u003cinput type=\"text\" id=\"wsName\" maxlength=\"120\" placeholder=\"e.g. Miami office\"\n               style=\"width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px\">\n      \u003c/div>\n      \u003cbutton class=\"btn\" id=\"wsCreate\" onclick=\"wsCreateSubmit()\">Create workspace\u003c/button>\n    \u003c/div>\n    \u003cdiv id=\"wsMsg\" role=\"status\" style=\"font-size:13px;margin-top:10px\">\u003c/div>\n  \u003c/div>\n";
+    html = "  \u003c!-- \u2500\u2500 Workspaces (kanban t_101cd6ca) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n       The workspace model the fleet runs, on this app: one business account can hold several\n       workspaces, exactly one of them the default a fresh session opens. Backed by\n       GET|POST /api/v1/workspaces and PATCH|DELETE /api/v1/workspaces/:id. The server owns every\n       rule (a plan ceiling answers 402 with its own sentence, a duplicate name 409, \"keep at least\n       one\" 400), so this screen shows the server's sentence and never invents one. -->\n  \u003cdiv class=\"card\" id=\"workspaces-card\">\n    \u003ch2 style=\"font-size:16px;font-weight:600;color:#1e293b;margin:0 0 12px\">\ud83d\uddc2\ufe0f Workspaces\u003c/h2>\n    \u003cp style=\"color:#64748b;font-size:14px;margin:0 0 14px\">A workspace is a separate drawer inside this business account. Your plan says how many you may have, and the first one is always the default a new sign-in opens.\u003c/p>\n    \u003cdiv id=\"wsList\" style=\"color:#64748b;font-size:14px\">Loading your workspaces&hellip;\u003c/div>\n    \u003cdiv style=\"display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;align-items:flex-end\">\n      \u003cdiv style=\"flex:1;min-width:200px\">\n        \u003clabel style=\"display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px\" for=\"wsName\">Workspace name\u003c/label>\n        \u003cinput type=\"text\" id=\"wsName\" maxlength=\"120\" placeholder=\"e.g. Miami office\"\n               style=\"width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px\">\n      \u003c/div>\n      \u003cdiv style=\"flex:1;min-width:200px\">\n        \u003clabel style=\"display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px\" for=\"wsRedirect\">Redirect URL\u003c/label>\n        \u003cinput type=\"url\" id=\"wsRedirect\" maxlength=\"500\" placeholder=\"https://example.com\"\n               style=\"width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px\">\n      \u003c/div>\n      \u003cbutton class=\"btn\" id=\"wsCreate\" onclick=\"wsCreateSubmit()\">Create workspace\u003c/button>\n    \u003c/div>\n    \u003cdiv id=\"wsMsg\" role=\"status\" style=\"font-size:13px;margin-top:10px\">\u003c/div>\n  \u003c/div>\n";
     mount.innerHTML = html;
   }
 })();
@@ -61,6 +61,7 @@ function wsRender() {
       + '</div>'
       + '<div style="display:flex;gap:8px">'
       + (admin && !w.is_default ? '<button class="btn btn-sm" style="background:#64748b" onclick="wsDefault(\'' + id + '\')">Make default</button>' : '')
+      + (admin ? '<button class="btn btn-sm" style="background:#64748b" onclick="wsEdit(\'' + id + '\')">Edit</button>' : '')
       + (admin ? '<button class="btn btn-sm" style="background:#64748b" onclick="wsRename(\'' + id + '\')">Rename</button>' : '')
       + (admin ? '<button class="btn btn-sm" style="background:#b91c1c" onclick="wsDelete(\'' + id + '\')">Delete</button>' : '')
       + '</div></div>';
@@ -72,13 +73,16 @@ function wsCreateSubmit() {
   var name = ((input || {}).value || '').trim();
   if (!name) { wsNote('Give the workspace a name first.', false); return; }
   var btn = document.getElementById('wsCreate');
+  var redirectEl = document.getElementById('wsRedirect');
+  var redirect = ((redirectEl || {}).value || '').trim();
   if (btn) btn.disabled = true;
   apiCall('/api/v1/workspaces', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: name })
+    body: JSON.stringify({ name: name, redirect_url: redirect })
   }).then(function () {
     if (input) input.value = '';
+    if (redirectEl) redirectEl.value = '';
     wsNote('Workspace created.', true);
     wsLoad();
   }).catch(function (e) { wsNote(e.message, false); })
@@ -108,6 +112,62 @@ function wsDelete(id) {
   apiCall('/api/v1/workspaces/' + id, { method: 'DELETE' })
     .then(function () { wsNote('Workspace deleted.', true); wsLoad(); })
     .catch(function (e) { wsNote(e.message, false); });
+}
+
+/* ── Workspace settings: name + Redirect URL on ONE save (kanban t_a3b25c31) ───────────────
+   David's decision: the Redirect URL is offered when the workspace is created AND when it is
+   edited. Same field, same validation (the server owns the words), no helper paragraph on the
+   form — the guide explains it. */
+function wsEdit(id) {
+  var w = (WS.items.filter(function (x) { return String(x.id) === id; })[0] || {});
+  var old = document.getElementById('wsEditOverlay');
+  if (old) old.parentNode.removeChild(old);
+  var overlay = document.createElement('div');
+  overlay.id = 'wsEditOverlay';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+  overlay.innerHTML = '<div style="background:#fff;border-radius:12px;max-width:480px;width:100%;padding:20px;box-shadow:0 18px 48px rgba(0,0,0,.3)">'
+    + '<h3 style="margin:0 0 14px;font-size:16px;color:#1e293b">Edit workspace</h3>'
+    + '<label for="wsEditName" style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px">Workspace name</label>'
+    + '<input type="text" id="wsEditName" maxlength="120" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px">'
+    + '<label for="wsEditRedirect" style="display:block;font-size:13px;font-weight:600;color:#334155;margin:14px 0 6px">Redirect URL</label>'
+    + '<input type="url" id="wsEditRedirect" maxlength="500" placeholder="https://example.com" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px">'
+    + '<div id="wsEditMsg" role="status" style="font-size:13px;min-height:18px;margin-top:8px"></div>'
+    + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px">'
+    + '<button class="btn" style="background:#64748b" onclick="wsEditClose()">Cancel</button>'
+    + '<button class="btn" id="wsEditSave" onclick="wsEditSubmit(\'' + id + '\')">Save</button>'
+    + '</div></div>';
+  document.body.appendChild(overlay);
+  document.getElementById('wsEditName').value = w.name || '';
+  document.getElementById('wsEditRedirect').value = w.redirect_url || '';
+  overlay.addEventListener('click', function (e) { if (e.target === overlay) wsEditClose(); });
+  document.getElementById('wsEditName').focus();
+}
+
+function wsEditClose() {
+  var el = document.getElementById('wsEditOverlay');
+  if (el && el.parentNode) el.parentNode.removeChild(el);
+}
+
+function wsEditSubmit(id) {
+  var name = (document.getElementById('wsEditName').value || '').trim();
+  var redirect = (document.getElementById('wsEditRedirect').value || '').trim();
+  var msg = document.getElementById('wsEditMsg');
+  if (!name) { msg.style.color = '#b91c1c'; msg.textContent = 'Give the workspace a name first.'; return; }
+  var btn = document.getElementById('wsEditSave');
+  if (btn) btn.disabled = true;
+  apiCall('/api/v1/workspaces/' + id, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: name, redirect_url: redirect })
+  }).then(function () {
+    wsEditClose();
+    wsNote('Workspace saved.', true);
+    wsLoad();
+    if (typeof loadWsSwitcher === 'function') loadWsSwitcher();
+  }).catch(function (e) {
+    msg.style.color = '#b91c1c';
+    msg.textContent = e && e.message ? e.message : 'Could not save this workspace.';
+  }).then(function () { if (btn) btn.disabled = false; });
 }
 
 /* ── Top-bar workspace switcher ──────────────────────────────────────────────────────────────
@@ -255,4 +315,4 @@ async function wsDeleteIdx(idx) {
    The panel's key is the card's own anchor, so /dashboard opens the page-level entry and
    /dashboard#<card> opens that card's. Content lives here, never in the shell: deleting
    this module removes its card, its nav and its guide together. */
-Object.assign(window.appGuidePages = window.appGuidePages || {}, {"workspaces-card": {"title": "Workspaces", "desc": "The separate businesses under this account, each with its own campaigns, contacts and loyalty ledger. One is the default — the one a new sign-in opens on. The top-bar menu switches between them and adds, renames, deletes or makes one the default; the server refuses to delete the last one, or the one you are signed into.", "actions": ["Switch the workspace you are working in", "Add a workspace and name it", "Rename one, or make one the default", "Delete a workspace you no longer need"], "guideHref": "https://app.incentiveswift.com/guide.html#workspaces-inbox"}});
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {"workspaces-card": {"title": "Workspaces", "desc": "The separate businesses under this account, each with its own campaigns, contacts and loyalty ledger. One is the default — the one a new sign-in opens on. The top-bar menu switches between them and adds, renames, deletes or makes one the default; the server refuses to delete the last one, or the one you are signed into. Each workspace also carries a Redirect URL: when a campaign link is no longer live, or someone opens the workspace address itself, the visitor is sent there — or to the IncentiveSwift site when it is blank.", "actions": ["Switch the workspace you are working in", "Add a workspace and name it, with a Redirect URL for dead links", "Edit a workspace's name or Redirect URL at any time", "Rename one, or make one the default", "Delete a workspace you no longer need"], "guideHref": "https://app.incentiveswift.com/guide.html#workspaces-inbox"}});

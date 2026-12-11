@@ -299,6 +299,19 @@ async fn account_is_platform_admin(state: &AppState, account_id: &str) -> bool {
 pub async fn request_scope(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let path = req.uri().path();
 
+    // A tenant-host public PAGE resolves its workspace from the Host (the front door, a dead
+    // campaign path, a verified custom domain), so it needs the same service scope the other
+    // public pages get. Without this an UNMATCHED path would fall back with no scope, and the
+    // RLS-filtered `workspaces` read would answer "unknown workspace" for a workspace that
+    // exists — the exact 404 this card removes. `/api/*` is excluded and keeps its own rules.
+    let page_host = crate::subdomains::request_host(req.headers());
+    if !path.starts_with("/api/")
+        && path != "/mcp"
+        && !crate::subdomains::is_platform_host(&page_host)
+    {
+        return service_scope(next.run(req)).await;
+    }
+
     if crate::security::route_policy::is_public_route(path)
         || crate::security::route_policy::presents_internal_key(&state, &req)
     {

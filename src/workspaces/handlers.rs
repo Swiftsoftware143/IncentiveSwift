@@ -14,6 +14,10 @@ use crate::state::AppState;
 #[derive(Deserialize)]
 pub struct CreateWorkspace {
     pub name: String,
+    /// Where a dead link on this workspace goes (David, 2026-12-11). Blank means "the marketing
+    /// site"; a bare domain is normalised to https:// by `crate::workspace_redirect`.
+    #[serde(default)]
+    pub redirect_url: Option<String>,
     /// The workspace's address. David's rule: the workspace NAME's slug becomes its subdomain, and
     /// the customer confirms or edits it. Optional only so an older caller can create a bare
     /// workspace; onboarding always sends it.
@@ -24,6 +28,9 @@ pub struct CreateWorkspace {
 pub struct OnboardWorkspace {
     pub name: String,
     pub subdomain: String,
+    /// Offered on the SAME create step as the name and address (David's decision).
+    #[serde(default)]
+    pub redirect_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +45,10 @@ pub struct RenameWorkspace {
     /// the dedicated address door (`set_workspace_address`) is what the address screen calls.
     /// Both paths go through the ONE writer, `crate::subdomains::claim_address`.
     pub subdomain: Option<String>,
+    /// Redirect URL on the SAME save. Absent leaves it alone; an empty string clears it; a value
+    /// is normalised and stored. The validator is the ONE in `crate::workspace_redirect`.
+    #[serde(default)]
+    pub redirect_url: Option<String>,
 }
 
 fn tenant(claims: &Claims) -> Result<Uuid, AppError> {
@@ -81,11 +92,13 @@ fn protected_marker(name: &str, slug: &str) -> Option<&'static str> {
 
 fn row_json(r: &sqlx::postgres::PgRow) -> serde_json::Value {
     let subdomain: Option<String> = r.try_get("subdomain").ok().flatten();
+    let redirect_url: Option<String> = r.try_get("redirect_url").ok().flatten();
     json!({
         "id": r.get::<Uuid, _>("id"),
         "name": r.get::<String, _>("name"),
         "is_default": r.get::<bool, _>("is_default"),
         "subdomain": subdomain,
+        "redirect_url": redirect_url,
         "url": subdomain.as_deref().map(crate::subdomains::url_for),
     })
 }
@@ -97,7 +110,7 @@ pub async fn list_workspaces(
 ) -> ApiResult<Json<serde_json::Value>> {
     let tid = tenant(&claims)?;
     let rows = sqlx::query(
-        "SELECT id, name, is_default, subdomain FROM workspaces WHERE tenant_id = $1 \
+        "SELECT id, name, is_default, subdomain, redirect_url FROM workspaces WHERE tenant_id = $1 \
          ORDER BY is_default DESC, lower(name)",
     )
     .bind(tid)
@@ -117,6 +130,11 @@ pub async fn create_workspace(
 ) -> ApiResult<Json<serde_json::Value>> {
     let tid = tenant(&claims)?;
     let name = clean_name(&req.name)?;
+    // Validated BEFORE the row is written: a refused Redirect URL must not leave a half-created
+    // workspace behind. Blank clears (there is nothing to clear on create) and is allowed.
+    let redirect_url =
+        crate::workspace_redirect::normalise(req.redirect_url.as_deref().unwrap_or(""))
+            .map_err(AppError::BadRequest)?;
 
     // ONE PRESS AT A TIME PER ACCOUNT (cron 2026-11-17). The ceiling count, the duplicate-name
     // probe and the INSERT are three separate statements, so two overlapping presses — a
@@ -173,11 +191,12 @@ pub async fn create_workspace(
     // the very first workspace is always the default
     let make_default = count == 0;
     let row = sqlx::query(
-        "INSERT INTO workspaces (tenant_id, name, is_default) VALUES ($1, $2, $3) RETURNING id, name, is_default, subdomain",
+        "INSERT INTO workspaces (tenant_id, name, is_default, redirect_url) VALUES ($1, $2, $3, $4) RETURNING id, name, is_default, subdomain, redirect_url",
     )
     .bind(tid)
     .bind(&name)
     .bind(make_default)
+    .bind(&redirect_url)
     .fetch_one(&mut *tx)
     .await
     // The advisory lock above already serialises this per account, so this arm should be
@@ -205,11 +224,13 @@ pub async fn create_workspace(
     {
         crate::subdomains::claim_address(&state.db, tid, workspace_id, raw).await?;
     }
-    let row = sqlx::query("SELECT id, name, is_default, subdomain FROM workspaces WHERE id = $1")
-        .bind(workspace_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(crate::error::db_error)?;
+    let row = sqlx::query(
+        "SELECT id, name, is_default, subdomain, redirect_url FROM workspaces WHERE id = $1",
+    )
+    .bind(workspace_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(crate::error::db_error)?;
     Ok(Json(json!({ "workspace": row_json(&row) })))
 }
 
@@ -227,6 +248,9 @@ pub async fn onboard_workspace(
     let tid = tenant(&claims)?;
     let name = clean_name(&req.name)?;
     let label = crate::subdomains::validate(&req.subdomain).map_err(AppError::BadRequest)?;
+    let redirect_url =
+        crate::workspace_redirect::normalise(req.redirect_url.as_deref().unwrap_or(""))
+            .map_err(AppError::BadRequest)?;
 
     // The account's existing / new workspace. A plain member may complete onboarding too: this is
     // setup, not administration, and refusing it would strand a member whose workspace has no
@@ -241,10 +265,11 @@ pub async fn onboard_workspace(
 
     let workspace_id = match existing {
         Some(id) => {
-            sqlx::query("UPDATE workspaces SET name = $1, updated_at = now() WHERE id = $2 AND tenant_id = $3")
+            sqlx::query("UPDATE workspaces SET name = $1, redirect_url = $4, updated_at = now() WHERE id = $2 AND tenant_id = $3")
                 .bind(&name)
                 .bind(id)
                 .bind(tid)
+                .bind(&redirect_url)
                 .execute(&state.db)
                 .await
                 .map_err(|e| match &e {
@@ -257,10 +282,11 @@ pub async fn onboard_workspace(
         }
         None => {
             let id: Uuid = sqlx::query_scalar(
-                "INSERT INTO workspaces (tenant_id, name, is_default) VALUES ($1, $2, true) RETURNING id",
+                "INSERT INTO workspaces (tenant_id, name, is_default, redirect_url) VALUES ($1, $2, true, $3) RETURNING id",
             )
             .bind(tid)
             .bind(&name)
+            .bind(&redirect_url)
             .fetch_one(&state.db)
             .await
             .map_err(crate::error::db_error)?;
@@ -388,11 +414,13 @@ pub async fn rename_workspace(
     {
         crate::subdomains::claim_address(&state.db, tid, workspace_id, raw).await?;
     }
-    let row = sqlx::query("SELECT id, name, is_default, subdomain FROM workspaces WHERE id = $1")
-        .bind(workspace_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(crate::error::db_error)?;
+    let row = sqlx::query(
+        "SELECT id, name, is_default, subdomain, redirect_url FROM workspaces WHERE id = $1",
+    )
+    .bind(workspace_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(crate::error::db_error)?;
     Ok(Json(json!({ "workspace": row_json(&row) })))
 }
 

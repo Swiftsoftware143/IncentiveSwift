@@ -21,6 +21,7 @@ pub async fn quiz_page(
     State(state): State<AppState>,
     Path(slug): Path<String>,
     headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
 ) -> Result<Response, AppError> {
     // ── Who is this Host? (kanban t_a3b25c31) ─────────────────────────────────────────────────
     // On `<sub>.incentiveswift.com` (or one of the account's verified custom domains) the player
@@ -64,10 +65,14 @@ pub async fn quiz_page(
     .fetch_optional(&state.db)
     .await?;
 
-    // A campaign that is not there is a 404, not a 200 stub: the page used to render an empty
-    // "Quiz" shell, which told an entrant (and a scanner) that the address exists.
+    // A campaign that is not there on a WORKSPACE that IS there is a dead campaign link, not a
+    // dead site (David, 2026-12-11): the visitor goes to the workspace's Redirect URL, or to the
+    // marketing site when it has none. The platform's own hosts keep their branded 404 above.
     let Some(r) = row else {
-        return Ok(not_found());
+        let target =
+            crate::workspace_redirect::destination_for(&state.db, workspace, &host, uri.path())
+                .await?;
+        return Ok(crate::workspace_redirect::found(&target));
     };
     let (name, path, version_no) = (
         r.get::<String, _>("name"),

@@ -1188,6 +1188,89 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         );
     }
 
+    // 17c ── the workspace's Redirect URL (kanban t_a3b25c31) ─────────────────
+    // Where a dead campaign link (or the bare workspace address) sends a visitor. The same
+    // validator the dashboard and the REST door use, so all three refuse in the same words.
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_redirect",
+                "The workspace's Redirect URL: where a dead campaign link or the bare address sends a visitor. Blank means https://incentiveswift.com/.",
+            ),
+            move |ctx, _args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let workspace = crate::subdomains::default_workspace(&pool, account)
+                        .await
+                        .map_err(tool_err)?
+                        .ok_or_else(|| {
+                            ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into())
+                        })?;
+                    let redirect: Option<String> = sqlx::query_scalar(
+                        "SELECT redirect_url FROM workspaces WHERE id = $1 AND tenant_id = $2",
+                    )
+                    .bind(workspace)
+                    .bind(account)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                    .flatten();
+                    Ok(json!({
+                        "workspace_id": workspace,
+                        "redirect_url": redirect,
+                        "fallback_url": crate::workspace_redirect::MARKETING_URL,
+                    }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_set_redirect",
+                "Save the workspace's Redirect URL — where a dead campaign link or the bare address sends a visitor. A bare domain becomes https://; an empty value clears it (the marketing site is then used). Refuses javascript:/data:, credentials and this platform's own service hosts in words.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "redirect_url": { "type": "string" } },
+                "required": ["redirect_url"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let raw = ctx.str_arg(&args, "redirect_url")?;
+                    let value = crate::workspace_redirect::normalise(raw)
+                        .map_err(ToolError::Invalid)?;
+                    let workspace = crate::subdomains::default_workspace(&pool, account)
+                        .await
+                        .map_err(tool_err)?
+                        .ok_or_else(|| {
+                            ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into())
+                        })?;
+                    sqlx::query(
+                        "UPDATE workspaces SET redirect_url = $1, updated_at = now() WHERE id = $2 AND tenant_id = $3",
+                    )
+                    .bind(&value)
+                    .bind(workspace)
+                    .bind(account)
+                    .execute(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    Ok(json!({
+                        "status": "saved",
+                        "redirect_url": value,
+                        "effective_url": value.clone().unwrap_or_else(|| crate::workspace_redirect::MARKETING_URL.to_string()),
+                    }))
+                })
+            },
+        );
+    }
+
     // 18 ── list_email_suppressions ────────────────────────────────────────────
     {
         let pool = pool.clone();

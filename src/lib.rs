@@ -107,3 +107,4 @@ pub mod subdomains;
 mod template_render;
 pub mod template_types;
 pub mod theme;
+pub mod workspace_redirect;

@@ -30,6 +30,7 @@ pub async fn play_page(
     State(state): State<AppState>,
     Path(slug): Path<String>,
     headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
 ) -> Result<Response, AppError> {
     let host = crate::subdomains::request_host(&headers);
 
@@ -56,8 +57,16 @@ pub async fn play_page(
     .bind(served.workspace_id)
     .fetch_optional(&state.db)
     .await?;
+    // A dead path on a live workspace is a dead LINK, not a dead site: same destination rule as `/`.
     let Some(path) = owned else {
-        return Ok(not_found());
+        let target = crate::workspace_redirect::destination_for(
+            &state.db,
+            served.workspace_id,
+            &host,
+            uri.path(),
+        )
+        .await?;
+        return Ok(crate::workspace_redirect::found(&target));
     };
 
     // Canonical: the workspace's own address when it has one, otherwise the host that served it

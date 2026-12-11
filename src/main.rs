@@ -113,6 +113,7 @@ pub mod subdomains;
 mod template_render;
 pub mod template_types;
 mod theme;
+pub mod workspace_redirect;
 pub mod workspaces;
 
 use axum::{
@@ -345,6 +346,59 @@ async fn check_routes_mode() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The public-page fallback (kanban t_a3b25c31).
+///
+/// A workspace address never answers a bare "not found": a dead campaign link on a business that
+/// still exists goes to that workspace's Redirect URL, or to https://incentiveswift.com/ when it
+/// has none. `/api/*` is untouched — an unknown API path is a JSON 404, and a write method is never
+/// redirected. The same rule covers a verified custom domain because `resolve_host` resolves both.
+async fn public_fallback(
+    axum::extract::State(state): axum::extract::State<state::AppState>,
+    req: axum::extract::Request,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let path = req.uri().path().to_string();
+    if path.starts_with("/api/") || path == "/mcp" {
+        return (
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({ "error": "Not found", "code": 404 })),
+        )
+            .into_response();
+    }
+    if req.method() != axum::http::Method::GET && req.method() != axum::http::Method::HEAD {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    }
+    let host = crate::subdomains::request_host(req.headers());
+    if crate::subdomains::is_platform_host(&host) {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    }
+    match crate::subdomains::resolve_host(&state.db, &host).await {
+        Ok(Some(served)) => {
+            let target = crate::workspace_redirect::destination_for(
+                &state.db,
+                served.workspace_id,
+                &host,
+                &path,
+            )
+            .await
+            .unwrap_or_else(|_| crate::workspace_redirect::MARKETING_URL.to_string());
+            crate::workspace_redirect::found(&target)
+        }
+        // A label on our own suffix that nobody holds is a dead link, not an unknown site.
+        Ok(None) if crate::subdomains::platform_label(&host).is_some() => {
+            crate::workspace_redirect::found(crate::workspace_redirect::MARKETING_URL)
+        }
+        // A host that belongs to nobody (an external domain) keeps the branded 404: it never
+        // borrows another tenant's page, and the platform is not its destination.
+        Ok(None) => (
+            axum::http::StatusCode::NOT_FOUND,
+            axum::response::Html(crate::custom_site::UNKNOWN_HOST_PAGE.to_string()),
+        )
+            .into_response(),
+        Err(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
 /// THE ROUTER GRAPH, in ONE place (kanban t_8f2e81d9). The live boot calls this, and so does
 /// `<bin> check-routes` (rules/bootproof/incentiveswift.sh) — which is why a duplicate mount is
 /// refused at DEPLOY time instead of after migrations: axum panics WHILE CONSTRUCTING, so the
@@ -405,6 +459,10 @@ fn build_router(state: state::AppState) -> Router {
         // a verified, active row renders that workspace's public home; any other Host answers 404,
         // so the platform's own roots stay nginx's (`src/custom_site.rs`).
         .route("/", get(crate::custom_site::root_page))
+        // Every public page an existing workspace does not have goes to its Redirect URL (else the
+        // marketing site). Mounted as the router fallback so a NEW public page is never a 404 by
+        // accident; `/api/*` keeps its own JSON 404.
+        .fallback(public_fallback)
         // MCP door (kanban t_bfdfdd25). Mounted PUBLIC: the door is its OWN credential boundary —
         // it answers 401 with the JSON-RPC unauthorized code on a missing/bogus/revoked key, and a
         // valid api key is resolved to its owning account by `crate::mcp`. `default_deny` must not
