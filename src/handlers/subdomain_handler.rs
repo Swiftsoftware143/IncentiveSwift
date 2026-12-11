@@ -25,12 +25,40 @@ fn account(user: &AuthenticatedUser) -> Result<Uuid, AppError> {
         .map_err(|_| AppError::BadRequest("Invalid account ID".to_string()))
 }
 
-/// GET /api/v1/account/subdomain
+/// Resolve the session's active WORKSPACE (David, 2026-12-11: the address belongs to the
+/// workspace, not the account). A token minted before the switcher, an API key or an impersonation
+/// session carries no `wsid`, so the account's default workspace answers.
+async fn active_workspace(
+    state: &AppState,
+    user: &AuthenticatedUser,
+    account_id: Uuid,
+) -> Result<Uuid, AppError> {
+    if let Some(wsid) = user.wsid.as_deref() {
+        if let Ok(id) = Uuid::parse_str(wsid) {
+            let found: Option<Uuid> =
+                sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 AND tenant_id = $2")
+                    .bind(id)
+                    .bind(account_id)
+                    .fetch_optional(&state.db)
+                    .await?;
+            if let Some(id) = found {
+                return Ok(id);
+            }
+        }
+    }
+    crate::subdomains::default_workspace(&state.db, account_id)
+        .await?
+        .ok_or_else(|| AppError::Conflict(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.to_string()))
+}
+
+/// GET /api/v1/account/subdomain — the ACTIVE workspace's address.
 pub async fn get_address(
     State(state): State<AppState>,
     user: AuthenticatedUser,
 ) -> Result<Json<Value>, AppError> {
-    let info = crate::subdomains::info(&state.db, account(&user)?).await?;
+    let account_id = account(&user)?;
+    let workspace_id = active_workspace(&state, &user, account_id).await?;
+    let info = crate::subdomains::info(&state.db, account_id, workspace_id).await?;
     Ok(Json(json!(info)))
 }
 
@@ -45,9 +73,12 @@ pub async fn set_address(
     user: AuthenticatedUser,
     Json(body): Json<SetAddressBody>,
 ) -> Result<Json<Value>, AppError> {
-    let id = account(&user)?;
-    let label = crate::subdomains::set_for_account(&state.db, id, &body.subdomain).await?;
-    let info = crate::subdomains::info(&state.db, id).await?;
+    let account_id = account(&user)?;
+    let workspace_id = active_workspace(&state, &user, account_id).await?;
+    let label =
+        crate::subdomains::claim_address(&state.db, account_id, workspace_id, &body.subdomain)
+            .await?;
+    let info = crate::subdomains::info(&state.db, account_id, workspace_id).await?;
     Ok(Json(json!({
         "status": "saved",
         "subdomain": label,

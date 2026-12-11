@@ -9,6 +9,12 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/",
             routing::get(handlers::list_workspaces).post(handlers::create_workspace),
         )
+        .route("/onboard", routing::post(handlers::onboard_workspace))
+        .route("/address", routing::get(handlers::get_active_address))
+        .route(
+            "/:id/address",
+            routing::put(handlers::set_workspace_address),
+        )
         .route(
             "/:id",
             routing::patch(handlers::rename_workspace).delete(handlers::delete_workspace),

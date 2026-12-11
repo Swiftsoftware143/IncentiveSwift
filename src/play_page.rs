@@ -79,7 +79,10 @@ pub async fn play_page(
 
 /// The campaign's workspace address and path, when the campaign is live and its workspace has an
 /// address. `None` means "nothing to point at" and the caller answers its normal 404.
-async fn canonical_path_for(state: &AppState, ident: &str) -> Result<Option<(String, String)>, AppError> {
+async fn canonical_path_for(
+    state: &AppState,
+    ident: &str,
+) -> Result<Option<(String, String)>, AppError> {
     let row = sqlx::query_as::<_, (String, String)>(
         "SELECT w.subdomain, c.path
            FROM campaigns c

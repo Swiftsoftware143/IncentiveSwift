@@ -56,8 +56,7 @@ pub async fn root_page(
         return Ok((StatusCode::NOT_FOUND, Html(UNKNOWN_HOST_PAGE.to_string())).into_response());
     };
 
-    let workspace: Option<String> =
-        sqlx::query_scalar("SELECT name FROM workspaces WHERE id = $1")
+    let workspace: Option<String> = sqlx::query_scalar("SELECT name FROM workspaces WHERE id = $1")
         .bind(served.workspace_id)
         .fetch_optional(&state.db)
         .await?;

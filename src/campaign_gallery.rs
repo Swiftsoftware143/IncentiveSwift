@@ -32,7 +32,7 @@ async fn campaign_id(
     let row = sqlx::query(
         "SELECT id, name FROM campaigns \
           WHERE slug = $1 AND status = 'active' \
-            AND ($2::uuid IS NULL OR account_id = $2)",
+            AND ($2::uuid IS NULL OR workspace_id = $2)",
     )
     .bind(slug)
     .bind(tenant)
@@ -299,9 +299,11 @@ fn sha256_hex(input: &str) -> String {
 
 /// The tenant a request's OWN Host names, for the public gallery arms (kanban t_a3b25c31).
 /// `None` on the platform's own hosts keeps the path-based surface working exactly as before.
+/// The scope is the WORKSPACE (David, 2026-12-11), not the account: two workspaces of one business
+/// may not see each other's campaigns.
 async fn tenant_scope(state: &AppState, headers: &HeaderMap) -> Result<Option<Uuid>, AppError> {
     let host = crate::subdomains::request_host(headers);
-    Ok(crate::subdomains::tenant_for_host(&state.db, &host)
+    Ok(crate::subdomains::resolve_host(&state.db, &host)
         .await?
-        .map(|t| t.tenant_id))
+        .map(|t| t.workspace_id))
 }

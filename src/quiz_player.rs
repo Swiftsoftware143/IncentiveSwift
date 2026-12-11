@@ -12,6 +12,7 @@ use crate::error::AppError;
 use crate::state::AppState;
 use axum::{
     extract::{Path, State},
+    http::{header, StatusCode},
     response::{Html, IntoResponse, Response},
 };
 use sqlx::Row;
@@ -27,45 +28,64 @@ pub async fn quiz_page(
     // does not exist, so a hostname can never be walked into another customer's quiz. On the
     // platform's own hosts `tenant` is `None` and the path-based surface behaves as before.
     let host = crate::subdomains::request_host(&headers);
-    let tenant = crate::subdomains::tenant_for_host(&state.db, &host)
-        .await?
-        .map(|t| t.tenant_id);
+
+    // The platform's own hosts never serve a customer quiz: point at the workspace address.
+    if crate::subdomains::is_platform_host(&host) {
+        if let Some((label, _)) = canonical_for(&state, &slug).await? {
+            let target = format!(
+                "https://{}.{}/q/{}",
+                label,
+                crate::subdomains::base_domain(),
+                slug
+            );
+            return Ok(
+                (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, target)]).into_response(),
+            );
+        }
+        return Ok(not_found());
+    }
+
+    let Some(served) = crate::subdomains::resolve_host(&state.db, &host).await? else {
+        return Ok(not_found());
+    };
+    let workspace = served.workspace_id;
 
     // Same resolution the API uses: a campaign that exists and is active, with a published version.
     let row = sqlx::query(
-        "SELECT c.name, v.version_number FROM campaigns c
+        "SELECT c.name, c.path, v.version_number FROM campaigns c
          JOIN quizzes q ON q.campaign_id = c.id
          JOIN quiz_versions v ON v.id = q.active_version_id
          WHERE c.slug = $1 AND c.status = 'active' AND q.tenant_id = c.account_id
-           AND ($2::uuid IS NULL OR c.account_id = $2)
+           AND c.workspace_id = $2
          LIMIT 1",
     )
     .bind(&slug)
-    .bind(tenant)
+    .bind(workspace)
     .fetch_optional(&state.db)
     .await?;
 
     // A campaign that is not there is a 404, not a 200 stub: the page used to render an empty
     // "Quiz" shell, which told an entrant (and a scanner) that the address exists.
     let Some(r) = row else {
-        return Ok((
-            axum::http::StatusCode::NOT_FOUND,
-            Html(
-                "<!doctype html><meta charset=\"utf-8\"><title>Not found</title>\
-                 <body style=\"font:16px/1.6 system-ui,sans-serif;max-width:36rem;margin:4rem auto;padding:0 1rem\">\
-                 <h1>Quiz not found</h1><p>This link is not live. Check the address you were given.</p></body>"
-                    .to_string(),
-            ),
-        )
-            .into_response());
+        return Ok(not_found());
     };
-    let (name, version_no) = (
+    let (name, path, version_no) = (
         r.get::<String, _>("name"),
+        r.get::<String, _>("path"),
         r.get::<i32, _>("version_number"),
     );
 
-    // The canonical address a customer shares is THEIR OWN host, never the shared app host.
-    let canonical = format!("https://{}/q/{}", host.trim_end_matches('.'), slug);
+    // The canonical address a customer shares is THEIR WORKSPACE's address, never the shared app
+    // host (David, 2026-12-11).
+    let canonical = match served.label.as_deref() {
+        Some(label) => format!(
+            "https://{}.{}/q/{}",
+            label,
+            crate::subdomains::base_domain(),
+            path
+        ),
+        None => format!("https://{}/q/{}", host.trim_end_matches('.'), path),
+    };
     let html = include_str!("../www-app/quiz-player.html")
         .replace("__QUIZ_SLUG__", &esc(&slug))
         .replace("__QUIZ_NAME__", &esc(&name))
@@ -73,6 +93,35 @@ pub async fn quiz_page(
         .replace("__QUIZ_CANONICAL__", &esc(&canonical));
 
     Ok(Html(html).into_response())
+}
+
+async fn canonical_for(
+    state: &AppState,
+    ident: &str,
+) -> Result<Option<(String, String)>, AppError> {
+    let row = sqlx::query_as::<_, (String, String)>(
+        "SELECT w.subdomain, c.path FROM campaigns c \
+           JOIN workspaces w ON w.id = c.workspace_id \
+          WHERE (c.slug = $1 OR lower(c.path) = lower($1)) AND c.status = 'active' \
+            AND w.subdomain IS NOT NULL LIMIT 1",
+    )
+    .bind(ident)
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(row)
+}
+
+fn not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Html(
+            "<!doctype html><meta charset=\"utf-8\"><title>Not found</title>\
+             <body style=\"font:16px/1.6 system-ui,sans-serif;max-width:36rem;margin:4rem auto;padding:0 1rem\">\
+             <h1>Quiz not found</h1><p>This link is not live. Check the address you were given.</p></body>"
+                .to_string(),
+        ),
+    )
+        .into_response()
 }
 
 fn esc(s: &str) -> String {

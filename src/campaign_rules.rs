@@ -50,7 +50,7 @@ async fn load(
     let row = sqlx::query(
         "SELECT id, name FROM campaigns \
           WHERE slug = $1 AND status = 'active' \
-            AND ($2::uuid IS NULL OR account_id = $2)",
+            AND ($2::uuid IS NULL OR workspace_id = $2)",
     )
     .bind(slug)
     .bind(tenant)
@@ -238,7 +238,7 @@ pub async fn enforce_age_gate(
 /// The tenant a request's own Host names, for the public rules arms (kanban t_a3b25c31).
 async fn tenant_scope(state: &AppState, headers: &HeaderMap) -> Result<Option<Uuid>, AppError> {
     let host = crate::subdomains::request_host(headers);
-    Ok(crate::subdomains::tenant_for_host(&state.db, &host)
+    Ok(crate::subdomains::resolve_host(&state.db, &host)
         .await?
-        .map(|t| t.tenant_id))
+        .map(|t| t.workspace_id))
 }

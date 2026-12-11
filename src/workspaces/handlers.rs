@@ -14,6 +14,21 @@ use crate::state::AppState;
 #[derive(Deserialize)]
 pub struct CreateWorkspace {
     pub name: String,
+    /// The workspace's address. David's rule: the workspace NAME's slug becomes its subdomain, and
+    /// the customer confirms or edits it. Optional only so an older caller can create a bare
+    /// workspace; onboarding always sends it.
+    pub subdomain: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct OnboardWorkspace {
+    pub name: String,
+    pub subdomain: String,
+}
+
+#[derive(Deserialize)]
+pub struct SetAddress {
+    pub subdomain: String,
 }
 
 #[derive(Deserialize)]
@@ -61,10 +76,13 @@ fn protected_marker(name: &str, slug: &str) -> Option<&'static str> {
 }
 
 fn row_json(r: &sqlx::postgres::PgRow) -> serde_json::Value {
+    let subdomain: Option<String> = r.try_get("subdomain").ok().flatten();
     json!({
         "id": r.get::<Uuid, _>("id"),
         "name": r.get::<String, _>("name"),
         "is_default": r.get::<bool, _>("is_default"),
+        "subdomain": subdomain,
+        "url": subdomain.as_deref().map(crate::subdomains::url_for),
     })
 }
 
@@ -75,7 +93,7 @@ pub async fn list_workspaces(
 ) -> ApiResult<Json<serde_json::Value>> {
     let tid = tenant(&claims)?;
     let rows = sqlx::query(
-        "SELECT id, name, is_default FROM workspaces WHERE tenant_id = $1 \
+        "SELECT id, name, is_default, subdomain FROM workspaces WHERE tenant_id = $1 \
          ORDER BY is_default DESC, lower(name)",
     )
     .bind(tid)
@@ -151,7 +169,7 @@ pub async fn create_workspace(
     // the very first workspace is always the default
     let make_default = count == 0;
     let row = sqlx::query(
-        "INSERT INTO workspaces (tenant_id, name, is_default) VALUES ($1, $2, $3) RETURNING id, name, is_default",
+        "INSERT INTO workspaces (tenant_id, name, is_default) VALUES ($1, $2, $3) RETURNING id, name, is_default, subdomain",
     )
     .bind(tid)
     .bind(&name)
@@ -168,9 +186,132 @@ pub async fn create_workspace(
         _ => crate::error::db_error(e),
     })?;
 
+    let workspace_id: Uuid = row.get("id");
     tx.commit().await.map_err(crate::error::db_error)?;
 
+    // The address is claimed through the ONE writer (src/subdomains.rs), never a second INSERT
+    // path: pass the same reserved-label refusal, shape rules and availability check every door
+    // uses. A refusal here leaves the workspace row in place (it is still a valid workspace; the
+    // onboarding screen simply asks again), and the customer is told what to change.
+    if let Some(raw) = req
+        .subdomain
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        crate::subdomains::claim_address(&state.db, tid, workspace_id, raw).await?;
+    }
+    let row = sqlx::query("SELECT id, name, is_default, subdomain FROM workspaces WHERE id = $1")
+        .bind(workspace_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(crate::error::db_error)?;
     Ok(Json(json!({ "workspace": row_json(&row) })))
+}
+
+/// POST /api/workspaces/onboard — the REQUIRED "Create your workspace" step (David, 2026-12-11).
+///
+/// After signup, and on any login where the account has no workspace with an address, the console
+/// shows this form: a name field, a live slug preview, an editable slug, and Save. Saving creates
+/// the workspace and its address TOGETHER (or, when the signup trigger already minted an unnamed
+/// default workspace, names that one and gives it the address). Both halves land or neither does.
+pub async fn onboard_workspace(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Json(req): Json<OnboardWorkspace>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let tid = tenant(&claims)?;
+    let name = clean_name(&req.name)?;
+    let label = crate::subdomains::validate(&req.subdomain).map_err(AppError::BadRequest)?;
+
+    // The account's existing / new workspace. A plain member may complete onboarding too: this is
+    // setup, not administration, and refusing it would strand a member whose workspace has no
+    // address yet.
+    let existing: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM workspaces WHERE tenant_id = $1 ORDER BY is_default DESC, created_at ASC LIMIT 1",
+    )
+    .bind(tid)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(crate::error::db_error)?;
+
+    let workspace_id = match existing {
+        Some(id) => {
+            sqlx::query("UPDATE workspaces SET name = $1, updated_at = now() WHERE id = $2 AND tenant_id = $3")
+                .bind(&name)
+                .bind(id)
+                .bind(tid)
+                .execute(&state.db)
+                .await
+                .map_err(|e| match &e {
+                    sqlx::Error::Database(db) if db.code().as_deref() == Some("23505") => {
+                        AppError::Duplicate("You already have a workspace with that name.".into())
+                    }
+                    _ => crate::error::db_error(e),
+                })?;
+            id
+        }
+        None => {
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO workspaces (tenant_id, name, is_default) VALUES ($1, $2, true) RETURNING id",
+            )
+            .bind(tid)
+            .bind(&name)
+            .fetch_one(&state.db)
+            .await
+            .map_err(crate::error::db_error)?;
+            id
+        }
+    };
+
+    let label = crate::subdomains::claim_address(&state.db, tid, workspace_id, &label).await?;
+    let info = crate::subdomains::info(&state.db, tid, workspace_id).await?;
+    Ok(Json(json!({
+        "ok": true,
+        "workspace": {
+            "id": workspace_id,
+            "name": name,
+            "subdomain": label,
+            "url": crate::subdomains::url_for(&label),
+        },
+        "address": info,
+    })))
+}
+
+/// PUT /api/workspaces/:id/address — set or change one workspace's address.
+pub async fn set_workspace_address(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<SetAddress>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let tid = tenant(&claims)?;
+    let label = crate::subdomains::claim_address(&state.db, tid, id, &req.subdomain).await?;
+    let info = crate::subdomains::info(&state.db, tid, id).await?;
+    Ok(Json(json!({
+        "ok": true,
+        "subdomain": label,
+        "url": crate::subdomains::url_for(&label),
+        "address": info,
+    })))
+}
+
+/// GET /api/workspaces/address — the active workspace's address picture.
+pub async fn get_active_address(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let tid = tenant(&claims)?;
+    let workspace_id = match claims.wsid.as_deref().and_then(|s| Uuid::parse_str(s).ok()) {
+        Some(id) => id,
+        None => crate::subdomains::default_workspace(&state.db, tid)
+            .await?
+            .ok_or_else(|| {
+                AppError::Conflict(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.to_string())
+            })?,
+    };
+    let info = crate::subdomains::info(&state.db, tid, workspace_id).await?;
+    Ok(Json(json!(info)))
 }
 
 /// PATCH /api/workspaces/:id  (rename)
@@ -213,7 +354,7 @@ pub async fn rename_workspace(
     }
 
     let row = sqlx::query(
-        "UPDATE workspaces SET name = $1, updated_at = now() WHERE id = $2 AND tenant_id = $3 RETURNING id, name, is_default",
+        "UPDATE workspaces SET name = $1, updated_at = now() WHERE id = $2 AND tenant_id = $3 RETURNING id, name, is_default, subdomain",
     )
     .bind(&name)
     .bind(id)
@@ -228,9 +369,132 @@ pub async fn rename_workspace(
     })?
     .ok_or_else(|| AppError::NotFound("Workspace not found.".into()))?;
 
+    let workspace_id: Uuid = row.get("id");
     tx.commit().await.map_err(crate::error::db_error)?;
 
+    // The address is claimed through the ONE writer (src/subdomains.rs), never a second INSERT
+    // path: pass the same reserved-label refusal, shape rules and availability check every door
+    // uses. A refusal here leaves the workspace row in place (it is still a valid workspace; the
+    // onboarding screen simply asks again), and the customer is told what to change.
+    if let Some(raw) = req
+        .subdomain
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        crate::subdomains::claim_address(&state.db, tid, workspace_id, raw).await?;
+    }
+    let row = sqlx::query("SELECT id, name, is_default, subdomain FROM workspaces WHERE id = $1")
+        .bind(workspace_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(crate::error::db_error)?;
     Ok(Json(json!({ "workspace": row_json(&row) })))
+}
+
+/// POST /api/workspaces/onboard — the REQUIRED "Create your workspace" step (David, 2026-12-11).
+///
+/// After signup, and on any login where the account has no workspace with an address, the console
+/// shows this form: a name field, a live slug preview, an editable slug, and Save. Saving creates
+/// the workspace and its address TOGETHER (or, when the signup trigger already minted an unnamed
+/// default workspace, names that one and gives it the address). Both halves land or neither does.
+pub async fn onboard_workspace(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Json(req): Json<OnboardWorkspace>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let tid = tenant(&claims)?;
+    let name = clean_name(&req.name)?;
+    let label = crate::subdomains::validate(&req.subdomain).map_err(AppError::BadRequest)?;
+
+    // The account's existing / new workspace. A plain member may complete onboarding too: this is
+    // setup, not administration, and refusing it would strand a member whose workspace has no
+    // address yet.
+    let existing: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM workspaces WHERE tenant_id = $1 ORDER BY is_default DESC, created_at ASC LIMIT 1",
+    )
+    .bind(tid)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(crate::error::db_error)?;
+
+    let workspace_id = match existing {
+        Some(id) => {
+            sqlx::query("UPDATE workspaces SET name = $1, updated_at = now() WHERE id = $2 AND tenant_id = $3")
+                .bind(&name)
+                .bind(id)
+                .bind(tid)
+                .execute(&state.db)
+                .await
+                .map_err(|e| match &e {
+                    sqlx::Error::Database(db) if db.code().as_deref() == Some("23505") => {
+                        AppError::Duplicate("You already have a workspace with that name.".into())
+                    }
+                    _ => crate::error::db_error(e),
+                })?;
+            id
+        }
+        None => {
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO workspaces (tenant_id, name, is_default) VALUES ($1, $2, true) RETURNING id",
+            )
+            .bind(tid)
+            .bind(&name)
+            .fetch_one(&state.db)
+            .await
+            .map_err(crate::error::db_error)?;
+            id
+        }
+    };
+
+    let label = crate::subdomains::claim_address(&state.db, tid, workspace_id, &label).await?;
+    let info = crate::subdomains::info(&state.db, tid, workspace_id).await?;
+    Ok(Json(json!({
+        "ok": true,
+        "workspace": {
+            "id": workspace_id,
+            "name": name,
+            "subdomain": label,
+            "url": crate::subdomains::url_for(&label),
+        },
+        "address": info,
+    })))
+}
+
+/// PUT /api/workspaces/:id/address — set or change one workspace's address.
+pub async fn set_workspace_address(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<SetAddress>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let tid = tenant(&claims)?;
+    let label = crate::subdomains::claim_address(&state.db, tid, id, &req.subdomain).await?;
+    let info = crate::subdomains::info(&state.db, tid, id).await?;
+    Ok(Json(json!({
+        "ok": true,
+        "subdomain": label,
+        "url": crate::subdomains::url_for(&label),
+        "address": info,
+    })))
+}
+
+/// GET /api/workspaces/address — the active workspace's address picture.
+pub async fn get_active_address(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let tid = tenant(&claims)?;
+    let workspace_id = match claims.wsid.as_deref().and_then(|s| Uuid::parse_str(s).ok()) {
+        Some(id) => id,
+        None => crate::subdomains::default_workspace(&state.db, tid)
+            .await?
+            .ok_or_else(|| {
+                AppError::Conflict(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.to_string())
+            })?,
+    };
+    let info = crate::subdomains::info(&state.db, tid, workspace_id).await?;
+    Ok(Json(json!(info)))
 }
 
 /// POST /api/workspaces/:id/default
@@ -365,6 +629,19 @@ pub async fn delete_workspace(
         ));
     }
 
+    let has_campaigns: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM campaigns WHERE workspace_id = $1 LIMIT 1")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::error::db_error)?;
+    if has_campaigns.is_some() {
+        return Err(AppError::Conflict(
+            "This workspace still has campaigns. Move or delete them before deleting the workspace."
+                .into(),
+        ));
+    }
+
     let mut tx = state.db.begin().await.map_err(crate::error::db_error)?;
     // The SAME tenant-scoped lock `set_default_workspace` takes, and taken FIRST so both writers
     // acquire it before touching workspace rows — the other order lets a press hold the advisory
@@ -424,14 +701,15 @@ pub async fn switch_workspace(
 ) -> ApiResult<Json<serde_json::Value>> {
     let tid = tenant(&claims)?;
 
-    let row =
-        sqlx::query("SELECT id, name, is_default FROM workspaces WHERE id = $1 AND tenant_id = $2")
-            .bind(id)
-            .bind(tid)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(crate::error::db_error)?
-            .ok_or_else(|| AppError::NotFound("Workspace not found.".into()))?;
+    let row = sqlx::query(
+        "SELECT id, name, is_default, subdomain FROM workspaces WHERE id = $1 AND tenant_id = $2",
+    )
+    .bind(id)
+    .bind(tid)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(crate::error::db_error)?
+    .ok_or_else(|| AppError::NotFound("Workspace not found.".into()))?;
 
     let session_epoch: i64 =
         sqlx::query_scalar("SELECT COALESCE(session_epoch, 1)::bigint FROM accounts WHERE id = $1")

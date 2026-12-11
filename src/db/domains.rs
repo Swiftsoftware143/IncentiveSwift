@@ -33,6 +33,8 @@ use uuid::Uuid;
 pub struct DomainRow {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    /// The workspace this host serves (David, 2026-12-11): an address belongs to a workspace.
+    pub workspace_id: Option<Uuid>,
     pub domain: String,
     pub target_type: String,
     pub verification_token: Option<String>,
@@ -48,7 +50,7 @@ pub struct DomainRow {
 /// a `const`) so `concat!` can fold it into a whole compile-time query literal.
 macro_rules! domain_columns {
     () => {
-        "id, tenant_id, domain, target_type, verification_token, \
+        "id, tenant_id, workspace_id, domain, target_type, verification_token, \
          verified_at, ssl_provisioned_at, is_active, created_at, updated_at"
     };
 }
@@ -70,6 +72,7 @@ const SQL_FETCH_BY_ID: &str = concat!(
 #[derive(Debug, Clone)]
 pub struct ServedHost {
     pub tenant_id: Uuid,
+    pub workspace_id: Option<Uuid>,
     pub domain: String,
 }
 
@@ -122,15 +125,25 @@ pub async fn create_for_account(
         crate::security::domain_name::normalise_host(raw_domain).map_err(AppError::BadRequest)?;
     let target_type = target_type.unwrap_or("incentiveswift").to_string();
     let id = Uuid::new_v4();
+    // A host serves a WORKSPACE (David, 2026-12-11). New rows attach to the account's default
+    // workspace; the console can point it elsewhere later via the same row.
+    let workspace_id = crate::subdomains::default_workspace(pool, tenant_id)
+        .await?
+        .ok_or_else(|| {
+            AppError::Conflict(
+                "Create your workspace first — a domain has to serve one.".to_string(),
+            )
+        })?;
 
     let insert = sqlx::query(
-        r#"INSERT INTO custom_domains (id, tenant_id, domain, target_type)
-           VALUES ($1, $2, $3, $4)"#,
+        r#"INSERT INTO custom_domains (id, tenant_id, workspace_id, domain, target_type)
+           VALUES ($1, $2, $5, $3, $4)"#,
     )
     .bind(id)
     .bind(tenant_id)
     .bind(&domain)
     .bind(&target_type)
+    .bind(workspace_id)
     .execute(pool)
     .await;
 
@@ -337,15 +350,19 @@ pub async fn active_host(pool: &PgPool, host: &str) -> Result<Option<ServedHost>
     if host.is_empty() {
         return Ok(None);
     }
-    let row = sqlx::query_as::<_, (Uuid, String)>(
-        "SELECT tenant_id, domain FROM custom_domains \
+    let row = sqlx::query_as::<_, (Uuid, Option<Uuid>, String)>(
+        "SELECT tenant_id, workspace_id, domain FROM custom_domains \
           WHERE lower(domain) = $1 AND is_active AND verified_at IS NOT NULL \
           LIMIT 1",
     )
     .bind(&host)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|(tenant_id, domain)| ServedHost { tenant_id, domain }))
+    Ok(row.map(|(tenant_id, workspace_id, domain)| ServedHost {
+        tenant_id,
+        workspace_id,
+        domain,
+    }))
 }
 
 /// Strip a port and a trailing dot from a Host header and case-fold it. `Host` may be

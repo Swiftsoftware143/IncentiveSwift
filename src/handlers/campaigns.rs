@@ -27,13 +27,12 @@ pub async fn active_workspace(
 ) -> Result<uuid::Uuid, AppError> {
     if let Some(wsid) = user.wsid.as_deref() {
         if let Ok(id) = uuid::Uuid::parse_str(wsid) {
-            let found: Option<uuid::Uuid> = sqlx::query_scalar(
-                "SELECT id FROM workspaces WHERE id = $1 AND tenant_id = $2",
-            )
-            .bind(id)
-            .bind(account_id)
-            .fetch_optional(&state.db)
-            .await?;
+            let found: Option<uuid::Uuid> =
+                sqlx::query_scalar("SELECT id FROM workspaces WHERE id = $1 AND tenant_id = $2")
+                    .bind(id)
+                    .bind(account_id)
+                    .fetch_optional(&state.db)
+                    .await?;
             if let Some(id) = found {
                 return Ok(id);
             }
@@ -205,8 +204,8 @@ pub async fn list_campaigns(
         .map_err(|_| AppError::BadRequest("Invalid account ID".to_string()))?;
     let workspace_id = active_workspace(&state, &user, account_id).await?;
     let address = crate::subdomains::address_for_workspace(&state.db, workspace_id).await?;
-    let campaigns = campaigns::list_campaigns_for_workspace(&state.db, &account_id, &workspace_id)
-        .await?;
+    let campaigns =
+        campaigns::list_campaigns_for_workspace(&state.db, &account_id, &workspace_id).await?;
     let label = address.as_ref().and_then(|a| a.subdomain.clone());
     let items: Vec<Value> = campaigns
         .iter()
@@ -365,9 +364,9 @@ pub async fn create_campaign(
         .map(str::trim)
         .filter(|p| !p.is_empty())
     {
-        Some(raw) => Some(
-            crate::campaign_path::require_free(&state.db, workspace_id, raw, None).await?,
-        ),
+        Some(raw) => {
+            Some(crate::campaign_path::require_free(&state.db, workspace_id, raw, None).await?)
+        }
         None => None,
     };
 
@@ -588,9 +587,7 @@ pub async fn update_campaign(
         Some(raw) => Some(
             crate::campaign_path::require_free(
                 &state.db,
-                campaign
-                    .workspace_id
-                    .unwrap_or(workspace_id),
+                campaign.workspace_id.unwrap_or(workspace_id),
                 raw,
                 Some(campaign.id),
             )
@@ -705,7 +702,8 @@ pub async fn clone_campaign(
         Some(w) => w,
         None => active_workspace(&state, &user, account_id).await?,
     };
-    let clone_path = crate::campaign_path::default_for_new(&state.db, workspace_id, &new_slug).await?;
+    let clone_path =
+        crate::campaign_path::default_for_new(&state.db, workspace_id, &new_slug).await?;
 
     // The clone must NOT inherit its source's `tag_namespace` (kanban t_a56c03a1): every outcome tag
     // is `{tag_namespace}_*` and `tags` is UNIQUE per account, so copying it made the copy's audience
