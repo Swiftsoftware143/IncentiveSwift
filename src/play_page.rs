@@ -21,7 +21,6 @@ use axum::{
     http::{header, StatusCode},
     response::{Html, IntoResponse, Response},
 };
-use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::state::AppState;

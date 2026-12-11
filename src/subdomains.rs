@@ -631,6 +631,11 @@ mod tests {
         assert_eq!(validate("Joe's Gym").unwrap(), "joe-s-gym");
         assert!(validate("ab").is_err());
         assert!(validate("Admin").is_err());
-        assert!(validate("a_b").is_err());
+        // Underscores are a friendly separator, not a shape: the customer may paste a business name
+        // and the console's live preview shows the normalised slug before Save. The strict rules
+        // below apply to the RESULT, which is what reaches the unique index and the DB CHECK.
+        assert_eq!(validate("a_b").unwrap(), "a-b");
+        // A character that is not a separator is still refused outright.
+        assert!(validate("a@b").is_err());
     }
 }
