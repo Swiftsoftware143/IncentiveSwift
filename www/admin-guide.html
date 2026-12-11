@@ -155,16 +155,13 @@ html[data-theme="dark"]{--g50:#0f1117;--g100:#151925;--g200:#2d3148;--g300:#3a3f
       <li><strong>Email</strong> — The account's sign-in address. When the first password was minted but the email carrying it never went out, a red <strong>no password delivered — issue one</strong> button sits beside the address (see <em>A customer who never received their first password</em> below).</li>
       <li><strong>Users</strong> — Number of user accounts under this tenant</li>
       <li><strong>Created</strong> — Account creation date</li>
-      <li><strong>Actions</strong> — View details (<code>GET /admin/tenants/:id</code>), read/write the credits rate, read a purchase PIN, adjust credits, and delete the tenant</li>
+      <li><strong>Actions</strong> — View details, read/write the credits rate, read a purchase PIN, adjust credits, and delete the tenant</li>
     </ul>
-    <pre>GET /api/v1/admin/tenants          — List all tenants
-GET /api/v1/admin/tenants/:id      — Tenant details</pre>
   </div>
   <div class="card">
     <h3>Assigning Plans</h3>
     <p>The <strong>Plan</strong> column on the Tenants table is a picker. Open the console's <strong>Operator Console → 4 · Tenants</strong> panel, choose a plan in the row you want to change, and confirm: the change applies immediately and needs no action from the tenant. The row's cell then reads the new plan, and a line above the table confirms what was assigned to whom. A workspace with no plan shows <em>— no plan —</em> until you give it one.</p>
-    <p>The picker writes the catalogue plan, not the account's tier id: the two are different ids for the same plan (the server maps them by slug), so an operator never has to know which is which. The same endpoint is available to scripts.</p>
-    <pre>POST /api/v1/admin/plans/assign   — Assign plan (fields: plan_id, account_id)</pre>
+    <p>The picker writes the catalogue plan, not the account's tier id: the two are different ids for the same plan, so an operator never has to know which is which.</p>
   </div>
   <div class="card">
     <h3>Clearing Test Workspaces</h3>
@@ -182,13 +179,10 @@ GET /api/v1/admin/tenants/:id      — Tenant details</pre>
     <p>Signing up mints the first password and emails it. When that message never leaves — the mail provider refuses it, or the address is a reserved test address the sender deliberately withholds — the workspace still exists but nobody has ever read the password. The customer cannot sign in, and <strong>forgot password</strong> only mails the same address that just failed.</p>
     <p>The row says so instead of staying silent: a red <strong>no password delivered — issue one</strong> button appears beside that workspace's address. Press it and the console mints a <strong>new</strong> password, ends every session the account had, clears the warning and emails the new password through the same credentials email a signup uses — so the branding, the template wording and the reserved-address rules behave exactly as they do at signup. The previous password stops working at that moment.</p>
     <p>If the new message cannot be sent either, the console does not claim it was: it shows the new password on the screen so you can pass it to the customer yourself. It is shown once — the app stores only its hash — so hand it over before you leave the screen.</p>
-    <pre>POST /api/v1/admin/tenants/:id/resend-credentials
-  → { "credentials_emailed": true,  "withheld": false, "handover_password": null }
-  → { "credentials_emailed": false, "withheld": true,  "handover_password": "…12 characters…" }</pre>
   </div>
   <div class="card">
     <h3>Impersonating Tenants</h3>
-    <p>Admins can impersonate a tenant for troubleshooting. In the console, the <strong>Portfolio Companies</strong> table carries a <strong>🔑 Impersonate</strong> button per row, and the <strong>Support impersonation</strong> section has <strong>Impersonate user</strong> (<code>POST /api/v1/admin/impersonate</code>) and <strong>Stop impersonation</strong> (<code>POST /api/v1/admin/stop-impersonation</code>).</p>
+    <p>Admins can impersonate a tenant for troubleshooting. In the console, the <strong>Portfolio Companies</strong> table carries a <strong>🔑 Impersonate</strong> button per row, and the <strong>Support impersonation</strong> section has an <strong>Impersonate user</strong> box and a <strong>Stop impersonation</strong> button.</p>
     <div class="callout warn"><strong>Security:</strong> All impersonation actions are logged in the audit trail with admin identity and timestamp.</div>
   </div>
 </section>
@@ -212,14 +206,13 @@ at any time.</p>
     <p>The console keeps the <strong>marketing catalogue</strong> and <strong>entitlements</strong> apart, and so should you:</p>
     <ul>
       <li><strong>💳 Plans</strong> — the subscription rows the marketing site and checkout read. The panel edits only <em>Name</em>, <em>Monthly price</em> and <em>Yearly price</em>. It has no feature fields; whatever a customer is allowed to <em>do</em> is not set here.</li>
-      <li><strong>🥇 Plan Tiers</strong> — the Features &amp; Plans panel. The entitlement model (<code>plan_tiers</code> &rarr; <code>tier_features</code> &rarr; <code>features</code>), and the only thing every runtime gate reads.</li>
+      <li><strong>🥇 Plan Tiers</strong> — the Features &amp; Plans panel: one card per tier, and beside it the full list of feature switches for that tier. This is the only place that decides what a plan may <em>do</em>, and every gate in the product reads it.</li>
     </ul>
   </div>
   <div class="card">
     <h3>Upgrade requests — workspaces that tried to pay</h3>
     <p>When a workspace presses <strong>Upgrade</strong> while this installation has no payment provider connected, nothing is charged and the customer is told their request has been recorded for the platform team. The <strong>Plans</strong> panel now carries an <strong>Upgrade requests</strong> card listing exactly those attempts: when, which workspace, the plan they asked for, the amount, and why it did not go through ("No payment provider yet" on an installation with no provider).</p>
     <p>Nothing was charged on any of those rows. Each open row carries a <strong>Give them &lt;plan&gt;</strong> button: pressing it seats that workspace on exactly the plan it asked for, credits the affiliate the same way the customer's own plan request does, and flips the row to <strong>Switched by our team</strong> — which is the record that the plan was given by hand while no money moved. The button acts on the plan named in its own row, so a workspace with two open requests keeps the other one open. You can also connect a provider under Payment providers, after which the next attempt charges normally. The card is hidden when there is nothing to show, and a completed purchase never appears here.</p>
-    <pre>GET /api/v1/admin/checkout-requests?limit=50   — operator only; tenant tokens get 403</pre>
   </div>
   <div class="card">
     <h3>Loyalty plan requests — switching one on</h3>
@@ -230,19 +223,19 @@ at any time.</p>
   <div class="card">
     <h3>Plan Tiers — reading the screen</h3>
     <ul>
-      <li><strong>Left column</strong> — one card per tier: name, slug, <code>$&lt;price&gt;/mo</code>, an <code>Active</code>/<code>Off</code> badge, and <strong>Edit tier</strong> (name, slug, monthly/annual price, active, <code>max_campaigns</code>, <code>max_entries_per_month</code>).</li>
+      <li><strong>Left column</strong> — one card per tier: name, slug, <code>$&lt;price&gt;/mo</code>, an <strong>Active</strong> or <strong>Off</strong> badge, and <strong>Edit tier</strong> (name, slug, monthly and yearly price, whether it is on sale, and its campaign and monthly-entry limits).</li>
       <li><strong>Right column</strong> — <code>&lt;Tier&gt; — Features</code> with that tier's Campaigns / Entries&#47;month / Annual numbers, then <strong>one card per feature category</strong>, in the order mechanic, delivery, branding, surface, module, loyalty, limits, billing.</li>
-      <li><strong>One row per registry key</strong> — a checkbox (<code>tier_features.enabled</code>) with a green <code>ADDED</code> or red <code>REMOVED</code> badge, the bold label, the monospace key, and a number box (<code>tier_features.limit_value</code>).</li>
-      <li><strong>Every registry key is listed on every tier</strong> — a key the tier has no row for still renders (unticked, <code>REMOVED</code>). Nothing is hidden from you.</li>
+      <li><strong>One row per feature</strong> — a tick box with a green <code>ADDED</code> or red <code>REMOVED</code> badge, the feature's plain-English name, and a number box for its limit where it has one.</li>
+      <li><strong>Every feature is listed on every tier</strong> — a feature the tier has no row for still renders (unticked, <code>REMOVED</code>). Nothing is hidden from you.</li>
     </ul>
   </div>
   <div class="card">
     <h3>Plan Tiers — saving</h3>
     <ul>
       <li>Ticking or unticking the checkbox saves immediately and the list reloads: <em>"Changes hit the live runtime gate immediately."</em></li>
-      <li>The number box saves when you click away from it, and it sends the checkbox state <strong>as it is right then</strong>. On a key that has no row yet: <strong>tick the box first, then type the number</strong> — typing a number into an unticked row saves <code>enabled = false</code> alongside that number.</li>
+      <li>The number box saves when you click away from it, and it sends the tick box's state <strong>as it is right then</strong>. On a feature that has no row yet: <strong>tick the box first, then type the number</strong> — typing a number into an unticked row saves that number on a feature that is switched off.</li>
     </ul>
-    <p><code>limit_value</code> means the same thing in every reader:</p>
+    <p>The number box means the same thing everywhere:</p>
     <table><thead><tr><th>Value</th><th>Meaning</th></tr></thead><tbody>
       <tr><td><code>-1</code></td><td>Unlimited</td></tr>
       <tr><td><code>0</code></td><td>Not included on this tier</td></tr>
@@ -251,23 +244,23 @@ at any time.</p>
     </tbody></table>
   </div>
   <div class="card">
-    <h3>The top tier gets everything (2026-10-02)</h3>
-    <p>The top tier — highest price, then highest sort order: <strong>Enterprise</strong> — carries a row for <strong>every</strong> key in the <code>features</code> registry. It read <strong>38 of 38</strong> on 2026-10-02 (up from 18): the 20 missing keys were seated by migration <code>20261002_enterprise_top_tier_all_features.sql</code>, which fills gaps only (it never overwrites a grant or a number you set) and gives every <code>limits</code>-category key <code>-1</code>. Free (5) and Pro (17) are untouched. Later the same day the registry itself was flattened from 38 rows to <strong>31</strong> — 7 of them were duplicate names for 5 capabilities — and every grant the retired rows carried was re-pointed onto the surviving name first, so Enterprise reads <strong>31 of 31</strong> with no capability lost.</p>
+    <h3>The top tier gets everything</h3>
+    <p>The top tier — highest price, then highest sort order: <strong>Enterprise</strong> — carries a row for <strong>every</strong> feature in the catalogue. It reached <strong>31 of 31</strong> on 2026-10-02; earlier that day duplicate names for the same capability were merged, with every grant moved onto the surviving name first, so no capability was lost. Free (5) and Pro (17) are untouched.</p>
     <p>When a new feature key is registered later, keep the rule true the same way: open this tab, click the <strong>Enterprise</strong> card and tick the new key's box. There is no "grant everything" button.</p>
   </div>
   <div class="card">
-    <h3>Which keys the runtime actually reads</h3>
-    <p>The panel lists a key whether or not any code reads it, so a full grid is not the same thing as a fully enforced product:</p>
+    <h3>Which features the product actually enforces</h3>
+    <p>The panel lists a feature whether or not the product checks it, so a full grid is not the same thing as a fully enforced plan. These are the switches that refuse work today:</p>
     <ul>
-      <li><code>all_mechanics</code> and each <code>mechanic_&lt;type&gt;</code> — <strong>402</strong> at play time.</li>
-      <li><code>max_leads</code>, <code>max_tags</code> — <strong>402</strong> on the create path.</li>
-      <li><code>max_campaigns</code>, <code>max_entries_per_month</code> — the tier's own columns, set with <strong>Edit tier</strong>.</li>
-      <li><code>industry_limit</code> — the industry-dashboard cap (402 when the value is 0; a "maximum N industries" refusal when the cap is N).</li>
-      <li><code>custom_domains</code> — the plan verdict on <code>GET /api/v1/admin/plans/:id/domains</code>.</li>
-      <li><code>credits_monthly</code>, <code>credits_overdraft</code> — the allowances returned by <code>GET /api/v1/credits/balance</code>.</li>
-      <li><code>module_loyalty_program</code> — the loyalty plan check (no row means allowed).</li>
+      <li><strong>Campaign types</strong> — all of them at once, or one type at a time; a plan without the switch is refused when somebody tries to play that campaign.</li>
+      <li><strong>Leads and tags</strong> — refused as soon as a capture would go over the plan's number.</li>
+      <li><strong>Campaigns and entries per month</strong> — set on the tier card itself with <strong>Edit tier</strong>.</li>
+      <li><strong>Industry limit</strong> — caps how many industry dashboards the account may run.</li>
+      <li><strong>Custom domains</strong> — decides whether the account may point its own domain at its pages.</li>
+      <li><strong>Monthly credits and overdraft</strong> — the allowance and overdraft the account's credit balance reports.</li>
+      <li><strong>Loyalty programme</strong> — whether the account may run a loyalty programme at all.</li>
     </ul>
-    <div class="callout info"><strong>Note (2026-10-02, kanban t_c307f7a7):</strong> the <code>surface_*</code> / <code>branding_*</code> duplicate rows were <strong>flattened</strong> — this panel now shows ONE name per capability (<code>custom_domains</code>, <code>white_label</code>, <code>tablet_mode</code>, <code>widget_embed</code>, <code>full_page</code>), because one switch per row means a duplicate row was a switch that looked real and moved nothing. Every grant the retired row carried was re-pointed onto the survivor first, so no tier lost a capability (Enterprise 38 &#8594; 31 rows, Free 5, Pro 17 unchanged). Still catalogue-only — they render and they grant, but no code path reads them yet: <code>delivery_webhook</code>, <code>delivery_direct_api</code>, <code>limit_unlimited_campaigns</code>, <code>stripe_credit_topups</code>, and the four surviving surface keys above. Wiring those is a pricing decision, not an oversight.</div>
+    <div class="callout info"><strong>Note:</strong> a few switches are catalogue-only — they show and they save, but nothing in the product reads them yet: webhook delivery, direct API delivery, unlimited campaigns, credit top-ups, and the white-label, tablet-mode, widget-embed and full-page branding switches. Turning one on is not a promise that the feature exists; wiring those is a pricing decision, not an oversight.</div>
   </div>
   <div class="card">
     <h3>Deleting Plans</h3>
@@ -286,13 +279,11 @@ at any time.</p>
       <li>Independent analytics and reporting</li>
       <li>Custom branding and SEO settings</li>
     </ul>
-    <p><strong>Workspaces and the switcher.</strong> Every account's console now carries a <strong>🗂️ menu in the top bar</strong> where the customer switches between workspaces, or adds, renames, makes one the default, or deletes one. Rename, delete and Make default belong to the owner (<code>company_admin</code>) or an admin; a teammate can switch and add. The last workspace can never be deleted, and the workspace a customer is signed into cannot be deleted until they switch away. Sister companies (ZaarHub, SwiftImpact, Giraudy Capital, SwiftSoftware) can never have a workspace deleted, whatever their count.</p>
+    <p><strong>Workspaces and the switcher.</strong> Every account's console now carries a <strong>🗂️ menu in the top bar</strong> where the customer switches between workspaces, or adds, renames, makes one the default, or deletes one. Rename, delete and Make default belong to the workspace owner or an admin; a teammate can switch and add. The last workspace can never be deleted, and the workspace a customer is signed into cannot be deleted until they switch away. Sister companies (ZaarHub, SwiftImpact, Giraudy Capital, SwiftSoftware) can never have a workspace deleted, whatever their count.</p>
   </div>
   <div class="card">
     <h3>Adding Portfolio Companies</h3>
     <p>From <strong>Admin → My Portfolio</strong>, click <strong>+ Add Company</strong>. Enter a name and slug. The company is created as a sub-entity under your account. You can switch between companies from the portfolio view.</p>
-    <pre>GET  /api/v1/portfolio-companies      — List companies
-POST /api/v1/portfolio-companies      — Create company</pre>
   </div>
   <div class="card">
     <h3>Cross-Company Copy</h3>
@@ -334,23 +325,23 @@ POST /api/v1/portfolio-companies      — Create company</pre>
       <li><strong>Field mapping (Zapier-style)</strong> &mdash; rules that send a captured value into a named CoreSwift field. Pick a value on the left and type the CoreSwift field on the right; a rule only fills a gap, never overwrites a value the capture already sent. See <em>Lead sync and field mapping</em> below.</li>
     </ul>
     <h4 id="lead-sync-and-field-mapping">Lead sync and field mapping</h4>
-    <p>Below the extra tags, the <strong>Field mapping</strong> block turns a captured value into a named CoreSwift field. Each rule pairs a value this app already collected &mdash; a contact column (<code>name</code>, <code>email</code>, <code>phone</code>, <code>company</code>) or one of the workspace's answer fields &mdash; with the CoreSwift field to write it into. A rule only fills a gap: it never overwrites a value the capture already sent, so a supplied email or company is left untouched. The contact columns (<code>first_name</code>, <code>last_name</code>, <code>email</code>, <code>phone</code>, <code>company</code>) are written only when they are empty; any other destination becomes a custom field CoreSwift creates the first time a value arrives. You can set up to 30 rules, 80 characters a side, and a half-filled row is dropped when you save.</p>
+    <p>Below the extra tags, the <strong>Field mapping</strong> block turns a captured value into a named CoreSwift field. Each rule pairs a value this app already collected &mdash; a contact detail (first name, last name, email, phone, company) or one of the workspace's answer fields &mdash; with the CoreSwift field to write it into. A rule only fills a gap: it never overwrites a value the capture already sent, so a supplied email or company is left untouched. The five contact details are written only when they are empty; any other destination becomes a custom field CoreSwift creates the first time a value arrives. You can set up to 30 rules, 80 characters a side, and a half-filled row is dropped when you save.</p>
     <p>Every captured row shows the outcome of its own push: <em>pushed</em> with the time, <em>failed</em> with CoreSwift's reason, or <em>skipped</em> when there is nothing to identify the person or the address is a test address. A refused push is kept, queued and retried with a growing delay &mdash; the capture is never lost, and a key CoreSwift refuses keeps retrying hourly until the owner reconnects it. Pushing the same person twice never makes a second contact: CoreSwift matches on the email address.</p>
   </div>
   <div class="card">
     <h3>Chat Funnel AI replies</h3>
-    <p>The <strong>Chat Funnel</strong> mechanic answers a visitor's typed message with an LLM when the account has connected an LLM provider key (resolved per account, <strong>DeepSeek</strong> preferred, <strong>OpenAI</strong> fallback), and otherwise replies with the campaign's scripted <code>chat_flow</code>. Both providers are in the catalogue and are connected from the same <strong>Provider Keys</strong> screen; their public vendor endpoints are the default, so no base URL is required. A tenant-supplied base URL follows the same public-destination rule as every other provider — a private relay needs a platform preset for that provider, which the platform seats, not the tenant.</p>
+    <p>The <strong>Chat Funnel</strong> mechanic answers a visitor's typed message with an AI model when the account has connected an AI provider key (resolved per account, <strong>DeepSeek</strong> preferred, <strong>OpenAI</strong> fallback), and otherwise replies with the campaign's scripted chat flow. Both providers are in the catalogue and are connected from the same <strong>Provider Keys</strong> screen; their public vendor addresses are the default, so no address needs typing. A tenant who needs their own relay address follows the same public-destination rule as every other provider — a private relay needs a platform preset for that provider, which the platform sets up, not the tenant.</p>
   </div>
   <div class="card">
     <h3>Payment providers (Stripe / PayPal)</h3>
     <p>The keys your own checkout and inbound payment webhooks run on live on the <strong>Payment Providers</strong> screen (admin section) &mdash; not on the integration <strong>Provider Keys</strong> screen above. That one holds the third-party tools this app <em>calls out to</em>; these are the credentials your customers' money comes <em>in</em> through.</p>
     <ul>
-      <li><strong>What to enter</strong> &mdash; a provider (<code>stripe</code> and <code>paypal</code> are the two with a webhook receiver in this app), the <strong>secret key</strong>, and the <strong>webhook signing secret</strong> from that provider's own dashboard. The base URL is optional and only needed for a non-standard endpoint.</li>
+      <li><strong>What to enter</strong> &mdash; a provider (Stripe and PayPal are the two with a webhook receiver in this app), the <strong>secret key</strong>, and the <strong>webhook signing secret</strong> from that provider's own dashboard. The address is optional and only needed for a non-standard endpoint.</li>
       <li><strong>What is stored</strong> &mdash; both secrets are encrypted before they are written and never come back in full: the screen shows <code>abc...xyz</code> (the first and last three characters), so you can tell one key from another without the value leaving the server.</li>
-      <li><strong>Test the key before you rely on it</strong> &mdash; press <strong>Test key</strong> beside the Save button and the server checks the key with the provider the row belongs to &mdash; for a <code>stripe</code> row it asks Stripe directly and answers in Stripe's own words, while for a <code>paypal</code> row it answers that checkout in this app is Stripe-only, because a PayPal key cannot take a card payment here; nothing is saved by the test, so a typo cannot overwrite a key that already works. Every saved provider row also carries a <strong>Test stored key</strong> button. The answer also says whether the key is a <em>live</em> key or a <em>test-mode</em> key, because Stripe accepts a test-mode key and will still never charge anybody &mdash; that is the mistake this button exists to catch before a customer finds it for you. A test that cannot run says so by name: no key stored, the stored provider is a different one, or the provider is not one this app can check out on (only <code>stripe</code> today, which is also the only one the buy button sells through).</li>
+      <li><strong>Test the key before you rely on it</strong> &mdash; press <strong>Test key</strong> beside the Save button and the server checks the key with the provider the row belongs to &mdash; for a Stripe row it asks Stripe directly and answers in Stripe's own words, while for a PayPal row it answers that checkout in this app is Stripe-only, because a PayPal key cannot take a card payment here; nothing is saved by the test, so a typo cannot overwrite a key that already works. Every saved provider row also carries a <strong>Test stored key</strong> button. The answer also says whether the key is a <em>live</em> key or a <em>test-mode</em> key, because Stripe accepts a test-mode key and will still never charge anybody &mdash; that is the mistake this button exists to catch before a customer finds it for you. A test that cannot run says so by name: no key stored, the stored provider is a different one, or the provider is not one this app can check out on (only Stripe today, which is also the only one the buy button sells through).</li>
       <li><strong>Editing keeps what you do not retype</strong> &mdash; leave a secret box blank and the stored value is kept; type a new one and it replaces it. Each row reads <strong>Active</strong> or <strong>Inactive</strong>, and the inbound webhook lookup reads every <strong>active</strong> row of that provider &mdash; one per workspace &mdash; so a provider can be taken out of use without deleting its keys, and taking yours out of use changes nothing for anyone else's deliveries.</li>
-      <li><strong>How an inbound payment event is authenticated</strong> &mdash; this app has <strong>one</strong> Stripe address, <code>/api/v1/webhooks/stripe</code>, and every Stripe event is delivered there &mdash; a plan purchase and a loyalty-plan purchase alike. Register <strong>one</strong> Stripe webhook endpoint per Stripe account and point it at that address: Stripe issues a <em>different</em> signing secret for each endpoint you register, while this screen stores one signing secret per workspace, so a second endpoint could never be verified by the key you paste. The address is shared, so the signature on every delivery is checked against <em>every</em> active webhook signing secret and the event is accepted when a workspace's own secret verifies it. Stripe signs <code>t=&hellip;,v1=&hellip;</code> over the timestamp plus the raw body, and exactly those bytes are verified. The workspace an event acts on comes from the event's own session id, never from the key that matched and never from an account id in the body, so a verified event can only ever move the session it names. An event no active signing secret signed is refused (<code>400</code>) and changes nothing; an install with no signing secret at all is refused with <code>503 stripe_webhook_secret_not_configured</code>, not a server error.</li>
-      <li><strong>The loyalty-plan checkout</strong> &mdash; a business subscribing to a loyalty plan is checked out on <em>its own</em> <code>stripe</code> row: the secret key here creates the Checkout session, the signing secret here authenticates the completion delivery at <code>/api/v1/webhooks/stripe</code> &mdash; the same address as every other Stripe event, because the separate loyalty address this app used to serve is retired &mdash; and the plan and points pool the workspace receives come from this server's own record of that session, not from anything the caller sends. A delivery naming a session this server did not create, or one that was already completed, moves nothing.</li>
+      <li><strong>How an inbound payment event is authenticated</strong> &mdash; this app has <strong>one</strong> Stripe webhook address, and the screen shows it: every Stripe event is delivered there &mdash; a plan purchase and a loyalty-plan purchase alike. Register <strong>one</strong> Stripe webhook endpoint per Stripe account and point it at that address: Stripe issues a <em>different</em> signing secret for each endpoint you register, while this screen stores one signing secret per workspace, so a second endpoint could never be verified by the key you paste. The address is shared, so the signature on every delivery is checked against <em>every</em> active webhook signing secret and the event is accepted when a workspace's own secret verifies it. The workspace an event acts on comes from the event's own checkout session, never from the key that matched and never from an account id in the body, so a verified event can only ever move the session it names. An event that no active signing secret signed is refused and changes nothing; an installation with no signing secret at all is refused with a message naming the missing setting, not a server error.</li>
+      <li><strong>The loyalty-plan checkout</strong> &mdash; a business subscribing to a loyalty plan is checked out on <em>its own</em> Stripe row: the secret key here creates the checkout session, the signing secret here authenticates the completion delivery at the same shared Stripe address &mdash; the separate loyalty address this app used to serve is retired &mdash; and the plan and points pool the workspace receives come from this server's own record of that session, not from anything the caller sends. A delivery naming a session this server did not create, or one that was already completed, moves nothing.</li>
       <li><strong>Deleting removes only this workspace's configuration</strong> &mdash; the Delete button deletes your own account's row and nothing belonging to any other workspace. Your checkout and the inbound webhook lookup stop using that provider at once, so a delete is the same as taking it out of use and dropping its keys (marking it <strong>Inactive</strong> takes it out of use but keeps the keys).</li>
       <li><strong>The dashboard tells you which door is open</strong> &mdash; the first screen states whether this installation can take money at all. It reads <strong>Upgrades are open</strong> when a provider row above carries a usable key, <strong>Upgrades work on N paid plans</strong> when those plans carry their own payment link, and <strong>This installation cannot take money yet</strong> when neither is true &mdash; with the two places to fix it. A workspace that presses Upgrade with no door open is never charged; its ask is filed for you instead.</li>
       <li><strong>The Payment Providers screen states the same verdict from the server itself</strong> &mdash; every time you open it, the screen asks whether a press of Upgrade would really reach a payment provider and answers in one line: buyers can pay, buyers cannot pay yet (with the sentence a customer would otherwise only see after pressing), or that the check did not answer &mdash; which is never reported as broken, because a check that failed has told you nothing about the till.</li>
@@ -384,7 +375,7 @@ POST /api/v1/portfolio-companies      — Create company</pre>
   <h2 class="sec-title"><span class="sec-num">7</span> Credits &amp; Billing</h2>
   <div class="card">
     <h3>Plan-Based Credit System</h3>
-    <p>Credits are held per account (<code>accounts.credits_balance</code>). A plan tier can grant a monthly allowance and an overdraft entitlement (<code>tier_features</code> &rarr; <code>credits_monthly</code> / <code>credits_overdraft</code>, set per tier on the <strong>Plan Tiers</strong> tab — <code>-1</code> = unlimited, <code>0</code> or no limit assigned = none included); with no limit assigned, the allowance reads <strong>0 (none included)</strong>. Credits are <strong>earned</strong>, not burned: purchase verification credits the account at that tenant's own credit rate ($1 = 10 credits by default), and the loyalty win and offer flows move them. No platform action deducts credits today.</p>
+    <p>Credits are held per account. A plan tier can grant a monthly allowance and an overdraft entitlement (set per tier on the <strong>Plan Tiers</strong> tab &mdash; -1 = unlimited, 0 or no number assigned = none included); with no number assigned, the allowance reads <strong>0 (none included)</strong>. Credits are <strong>earned</strong>, not burned: purchase verification credits the account at that tenant's own credit rate ($1 = 10 credits by default), and the loyalty win and offer flows move them. No platform action deducts credits today.</p>
   </div>
   <div class="card">
     <h3>Admin Credit Management</h3>
@@ -393,8 +384,6 @@ POST /api/v1/portfolio-companies      — Create company</pre>
   <div class="card">
     <h3>Free Tier vs Paid</h3>
     <p>The free tier provides access to basic campaign types and IQS surveys with limited features. Paid plans unlock premium campaign types, integrations, webhook security and analytics export.</p>
-    <pre>GET  /api/v1/credits/balance  — View current credit balance
-GET  /api/v1/admin/credits    — View all tenant credits (admin)</pre>
   </div>
 </section>
 
@@ -404,21 +393,16 @@ GET  /api/v1/admin/credits    — View all tenant credits (admin)</pre>
   <div class="card">
     <h3>Credit Rate Management</h3>
     <p>Admins can view and update credit rates for each tenant. The credit rate determines how many credits a customer earns per $1 spent during purchase verification. Rates can range from 1 (minimum) to 1000 (maximum) credits per dollar, with a default of 10.</p>
-    <p>To update a tenant's credit rate:</p>
-    <pre>PATCH /api/v1/admin/tenants/:id/credits-rate
-{
-  "credits_rate": 15
-}</pre>
-    <p>The <strong>auth guard</strong> ensures that a <code>company_admin</code> can only change the credit rate for their own tenant. Agency admins can change rates for any tenant under their portfolio. Super admins have unrestricted access.</p>
+    <p>To update a tenant's credit rate, open <strong>Tenants</strong>, find the workspace's row and use its credits-rate action: type the new rate and confirm.</p>
+    <p>The same rule applies to every role: a workspace owner can only change their own account's rate, an agency admin can change any workspace in their portfolio, and a super admin can change any.</p>
     <div class="callout tip"><strong>Tip:</strong> Rate changes take effect immediately for future purchase verifications. Historical transactions are not recalculated.</div>
   </div>
 
   <div class="card">
     <h3>Purchase PIN Administration</h3>
     <p>Purchase PINs are minted at signup (format <code>Z100</code>, <code>Z101</code>, etc.). A business reads and rotates its own PIN from <strong>Loyalty → Members → Credit a purchase</strong>: <em>Show my counter PIN</em> reveals it and <em>Save new PIN</em> replaces it. A new PIN is 4 to 8 letters or digits, it is shown upper-case, and the old one stops working the moment it is saved.</p>
-    <p>Admins can view any tenant's PIN:</p>
-    <pre>GET /api/v1/admin/tenants/:id/purchase-pin</pre>
-    <p>A compromised PIN needs no support action: the business rotates it itself on that card (<code>PUT /api/v1/loyalty/purchase/pin</code>, scoped to the caller's own account). The operator view stays read-only, for support only.</p>
+    <p>Admins can read any workspace's PIN from the Tenants screen, for support only; the operator view is read-only and every view is recorded in the audit trail.</p>
+    <p>A compromised PIN needs no support action: the business rotates it itself on that card, and the change is scoped to its own account.</p>
     <div class="callout warn"><strong>Security:</strong> PIN resets should be rare. Require written authorization from the tenant's company admin before proceeding. Verify identity through a secondary channel (phone call or verified email).</div>
   </div>
 
@@ -427,11 +411,11 @@ GET  /api/v1/admin/credits    — View all tenant credits (admin)</pre>
     <p>Admins can view all offers across all tenants from the admin panel. This provides visibility into what discounts tenants are offering and helps maintain quality control.</p>
     <p>Key monitoring responsibilities:</p>
     <ul>
-      <li><strong>Check for negative caps</strong> — The <code>cap_dollars</code> field must always be greater than 0. Negative or zero caps can break the discount calculation.</li>
-      <li><strong>Watch for >100% discount</strong> — The <code>discount_percent</code> field is validated server-side to 1–100, but review extreme values (90%+) for business appropriateness.</li>
-      <li><strong>Deactivate problematic offers</strong> — If an offer violates policy or appears abusive, set it to <strong>Inactive</strong>. This prevents it from appearing during purchase verification while preserving the offer record.</li>
+      <li><strong>Check the dollar cap</strong> &mdash; an offer's cap must always be greater than zero. A negative or zero cap can break the discount calculation.</li>
+      <li><strong>Watch for a 100% discount</strong> &mdash; the discount percentage is validated to 1–100, but review extreme values (90%+) for business appropriateness.</li>
+      <li><strong>Deactivate problematic offers</strong> &mdash; If an offer violates policy or appears abusive, set it to <strong>Inactive</strong>. This prevents it from appearing during purchase verification while preserving the offer record.</li>
     </ul>
-    <div class="callout info"><strong>Note:</strong> The server enforces that <code>discount_percent</code> must be between 1 and 100 and <code>cap_dollars</code> must be greater than 0. These validations prevent many common issues at the API level.</div>
+    <div class="callout info"><strong>Note:</strong> the server refuses a discount outside 1–100% and a cap of zero or less before an offer can be saved, so those two mistakes cannot reach a customer.</div>
   </div>
 
   <div class="card">
@@ -450,15 +434,15 @@ GET  /api/v1/admin/credits    — View all tenant credits (admin)</pre>
     <h3 id="loyalty-float-rule">The float rule &mdash; the three conditions the guard enforces</h3>
     <p>IncentiveSwift&rsquo;s loyalty programme has its <strong>own float</strong>: the businesses fund the rewards their members earn, and the platform holds a redemption that would leave the float short. The rule is <strong>three independent conditions</strong>, and a redemption is held if <em>any</em> of them fails. The console shows all three with the numbers that decided each one, and the hold record names the condition that was short.</p>
     <ul>
-      <li><strong>Coverage</strong> &mdash; the float covers at least <code>float_coverage_pct</code>% of the value of the points members are holding. Default <strong>100</strong>. Accounting view: never redeem points nobody funded.</li>
-      <li><strong>Burn</strong> &mdash; the float holds at least <code>float_burn_months</code> months of trailing-30-day redemptions (measured from <code>point_redemption_log</code>, the same rows the programme actually paid). Default <strong>1</strong>. Operational view: a fully covered programme can still run dry when several members redeem at once.</li>
-      <li><strong>Floor</strong> &mdash; the float never falls below <code>minimum_float</code>, the safety balance. A new programme has near-zero liability <em>and</em> near-zero burn, so the floor is what stops an empty programme paying out.</li>
+      <li><strong>Coverage</strong> &mdash; the float covers at least the coverage percentage (Float Coverage on Settings) of the value of the points members are holding. Default <strong>100</strong>. Accounting view: never redeem points nobody funded.</li>
+      <li><strong>Burn</strong> &mdash; the float holds at least the configured number of months of the last 30 days' redemptions &mdash; the redemptions the programme actually paid. Default <strong>1</strong>. Operational view: a fully covered programme can still run dry when several members redeem at once.</li>
+      <li><strong>Floor</strong> &mdash; the float never falls below the safety balance (Min Treasury Float on Settings). A new programme has near-zero liability <em>and</em> near-zero burn, so the floor is what stops an empty programme paying out.</li>
     </ul>
     <p>On breach the programme <strong>holds the payment to the business</strong> for that redemption: the customer has already been given their reward at the counter, nothing is confiscated, and the held payment waits in the Ledger tab until the float is back above all three conditions. The hold record names the condition that was short.</p>
     <p id="loyalty-payout-rule"><strong>The payout rule is hold-until-cleared.</strong> A payment to a business is released only once the float clears all three conditions <strong>Money in has to clear first:</strong> a payment recorded as pending or on hold with the provider counts toward nothing, so the payout it would fund stays held (the console names the payment) until it settles and is marked cleared. <em>with that payment leaving it</em>. Until then the payout is <strong>held</strong>: the hold stays pending in the Ledger tab, the customer keeps the reward they were already given, and no money leaves the treasury against a balance that has not cleared. The console says so on every held reward &mdash; the row reads <em>&ldquo;Held &mdash; balance not cleared&rdquo;</em> with the condition that is short and by how much &mdash; and attempting to pay a held reward while the float is still short is refused with that same sentence (HTTP 409) instead of being paid. Record the top-up (<strong>Record a payment in</strong>) and the row becomes payable; paying it remains a human decision, because nothing is released automatically.</p>
 
     <h3>Where the knobs live</h3>
-    <p>Admin console &rarr; <strong>Ledger</strong> tab &rarr; <strong>Change the rule</strong>. It prompts for the breach behaviour, the floor (safety balance), the <strong>coverage %</strong> and the <strong>burn months</strong>. The same three thresholds are readable on <strong>Settings</strong> (Min Treasury Float / Float Coverage / Float Burn) and through <code>GET /api/v1/admin/treasury/state</code>, <code>GET /api/v1/admin/clearinghouse/config</code> and <code>PUT /api/v1/admin/treasury/rule</code> (fields <code>minimum_float</code>, <code>float_coverage_pct</code>, <code>float_burn_months</code>). A zero or negative coverage/burn is refused with 400 rather than saved and ignored &mdash; a programme protecting 0% is not protected at all, and a malformed stored value falls back to the safe default (100% / 1 month).</p>
+    <p>Admin console &rarr; <strong>Ledger</strong> tab &rarr; <strong>Change the rule</strong>. It prompts for the breach behaviour, the floor (safety balance), the <strong>coverage %</strong> and the <strong>burn months</strong>; the same three thresholds are readable on <strong>Settings</strong> (Min Treasury Float / Float Coverage / Float Burn). A zero or negative coverage or burn is refused rather than saved and ignored &mdash; a programme protecting 0% is not protected at all &mdash; and a malformed stored value falls back to the safe default (100% / 1 month).</p>
 
     <h3>Best-practice values</h3>
     <ul>
@@ -469,7 +453,7 @@ GET  /api/v1/admin/credits    — View all tenant credits (admin)</pre>
     </ul>
 
     <h3>What to tell a business</h3>
-    <p>They fund before launch and top up before growing; a held payment is not a loss (the customer keeps their reward; the business is reimbursed after topping up); and they will always be told which condition is short and by how much. The businesses&rsquo; own guide (User Guide &rarr; Loyalty Program &rarr; &ldquo;How the programme stays funded&rdquo;) and the generated rules page (<code>GET /api/v1/treasury/rules</code>) carry the same conditions, written from the settings actually in force.</p>
+    <p>They fund before launch and top up before growing; a held payment is not a loss (the customer keeps their reward; the business is reimbursed after topping up); and they will always be told which condition is short and by how much. The businesses&rsquo; own guide (User Guide &rarr; Loyalty Program &rarr; &ldquo;How the programme stays funded&rdquo;) and the public rules page carry the same conditions, written from the settings actually in force.</p>
     <div class="callout tip"><strong>Tip:</strong> The published rules are GENERATED from the rule in force, so a business can never read a rule the software is not applying &mdash; change a knob and the sentence they read changes with it.</div>
   </div>
 
@@ -480,78 +464,59 @@ GET  /api/v1/admin/credits    — View all tenant credits (admin)</pre>
 
   <div class="card">
     <h3>What the Sweep Does</h3>
-    <p><code>POST /api/v1/admin/treasury/expire-points</code> expires loyalty points that have fallen outside their program's expiry window. It works by <strong>recomputing</strong> each member's unexpired balance from the point ledgers and <strong>setting</strong> the balance to that number — it does not decrement.</p>
-    <pre>unexpired_balance = GREATEST(0, unexpired_earned - redeemed)</pre>
-    <p>Because the inputs are the (immutable) ledgers, a second run computes the same number, sees the stored balance already matches, and writes nothing. <strong>Re-running the sweep is a no-op</strong>, so it is safe to call on a schedule — or twice by mistake.</p>
+    <p>The expiry sweep expires loyalty points that have fallen outside their program's expiry window. It works by <strong>recomputing</strong> each member's unexpired balance from their recorded earnings and redemptions and <strong>setting</strong> the balance to that number — it does not decrement.</p>
+    <p>Because the inputs are the recorded ledgers, a second run computes the same number, sees the stored balance already matches, and writes nothing. <strong>Re-running the sweep is a no-op</strong>, so it is safe to run on a schedule — or twice by mistake.</p>
     <div class="callout warn"><strong>The sweep only ever lowers a balance.</strong> Only members with a positive balance are considered, and a member whose ledger total is already at or above their stored balance is left untouched.</div>
   </div>
 
   <div class="card">
     <h3>Running It</h3>
-    <p>From the admin app: open the <strong>Operator Console</strong> (🛠, admin-only) and find the panel <strong>8 &middot; Treasury, clearinghouse &amp; site ops</strong>. Click <strong>Expire points now</strong>. That control calls the endpoint with your session token and prints the raw JSON response inline with an OK / ERROR flag.</p>
-    <pre>POST /api/v1/admin/treasury/expire-points</pre>
-    <p>The endpoint takes no parameters and no request body, so there is nothing to fill in before running it.</p>
+    <p>From the admin app: open the <strong>Operator Console</strong> (🛠, admin-only) and find the panel <strong>8 &middot; Treasury, clearinghouse &amp; site ops</strong>. Click <strong>Expire points now</strong>. That control runs the sweep with your own session and prints the run's summary inline with an OK / ERROR flag.</p>
+    <p>There is nothing to fill in before running it.</p>
   </div>
 
   <div class="card">
     <h3>Expiry Window (Per Program)</h3>
-    <p>The cutoff is resolved <strong>per program</strong>, not globally, from <code>loyalty_programs.points_expire_days</code>. A program with no value set falls back to <strong>365 days</strong>. Each member is cut off using their own program's window.</p>
-    <p>To shorten or extend a program's window, set <code>points_expire_days</code> on that program row. Nothing moves until the sweep runs — the window only affects the next expiry run, not existing balances.</p>
+    <p>The cutoff is resolved <strong>per program</strong>, not globally, from each program's own expiry window. A program with no window set falls back to <strong>365 days</strong>. Each member is cut off using their own program's window.</p>
+    <p>To shorten or extend a program's window, open <strong>Loyalty Programs</strong> and change that program's expiry setting. Nothing moves until the sweep runs — the window only affects the next expiry run, not existing balances.</p>
   </div>
 
   <div class="card">
-    <h3>Which Ledgers Count</h3>
-    <div class="twrap"><table>
-      <thead><tr><th>Direction</th><th>Ledger / Column</th><th>Timestamp Used</th></tr></thead>
-      <tbody>
-        <tr><td>Earn</td><td><code>loyalty_checkins.points_awarded</code></td><td><code>checked_in_at</code></td></tr>
-        <tr><td>Earn</td><td><code>loyalty_online_actions.points_earned</code></td><td><code>created_at</code></td></tr>
-        <tr><td>Earn</td><td><code>point_issuance_log.points_issued</code></td><td><code>created_at</code></td></tr>
-        <tr><td>Spend</td><td><code>point_redemption_log.points_redeemed</code></td><td>— (all-time total, not windowed)</td></tr>
-      </tbody>
-    </table></div>
-    <p>Redemptions are treated as consuming the <strong>oldest</strong> points first (FIFO) — the points a member still holds are their newest. That is why the full redemption total is subtracted from the unexpired earn total rather than allocated against individual earn rows.</p>
-    <p><code>loyalty_activity</code> is deliberately excluded: it mirrors the check-in rows, so counting it would double-count every check-in.</p>
-    <div class="callout info"><strong>All three earn ledgers matter.</strong> Because the balance is <em>set</em> to the recomputed figure, a ledger left out of the sum would not merely go un-expired — those points would be deleted. There are exactly three ledgers that credit <code>points_balance</code>.</div>
+    <h3>Which Earnings Count</h3>
+    <p>The sweep counts three kinds of earning and one kind of spending:</p>
+    <ul>
+      <li><strong>Check-ins</strong> — points awarded at the counter, dated when the check-in happened.</li>
+      <li><strong>Online actions</strong> — points earned through the member's online activity, dated when the action was recorded.</li>
+      <li><strong>Issued points</strong> — points the programme issued directly, dated when they were issued.</li>
+      <li><strong>Redemptions</strong> — everything the member has ever spent, counted in full (not just within the window).</li>
+    </ul>
+    <p>Redemptions are treated as consuming the <strong>oldest</strong> points first, so the points a member still holds are their newest. That is why the full redemption total is subtracted from the unexpired earn total rather than matched against individual earnings.</p>
+    <p>Check-in mirror records are deliberately left out: they copy the check-in rows, so counting them would count every check-in twice.</p>
+    <div class="callout info"><strong>All three earnings count.</strong> Because the balance is <em>set</em> to the recomputed figure, an earning left out of the sum would not merely go un-expired — those points would be deleted.</div>
   </div>
 
   <div class="card">
-    <h3>Reading the Response</h3>
-    <div class="twrap"><table>
-      <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
-      <tbody>
-        <tr><td><code>success</code></td><td><code>true</code> on a completed run.</td></tr>
-        <tr><td><code>total_points_expired</code></td><td>Points actually removed across all members this run; <code>0</code> when nothing changed.</td></tr>
-        <tr><td><code>members_affected</code></td><td>How many members had a balance changed.</td></tr>
-        <tr><td><code>cutoff_date</code></td><td>The <em>default</em> (365-day) cutoff for this run.</td></tr>
-        <tr><td><code>message</code></td><td>Human-readable summary of the run.</td></tr>
-        <tr><td><code>treasury_liability_reduction</code></td><td>Dollar value removed from outstanding liability (1 point = $0.01).</td></tr>
-        <tr><td><code>program_cutoffs</code></td><td>Per-program list of <code>{ program_id, expire_days, cutoff_date }</code> — the window actually applied to that program's members.</td></tr>
-        <tr><td><code>audit_id</code></td><td>UUID of this run's row in <code>point_expiry_audit</code>. Keep it: it is the handle for auditing and reversing.</td></tr>
-        <tr><td><code>default_expire_days</code></td><td><code>365</code>, the fallback window.</td></tr>
-        <tr><td><code>skipped_conflicts</code></td><td>Members whose balance moved between planning and writing (for example a concurrent award) and were left untouched this run.</td></tr>
-      </tbody>
-    </table></div>
-    <div class="callout info"><strong>Treasury liability</strong> is reduced once, after every member has been processed — never inside the per-member loop — and it is floored at zero.</div>
+    <h3>Reading the Result</h3>
+    <p>The panel prints the run's own summary. It tells you:</p>
+    <ul>
+      <li><strong>Points expired</strong> — how many points were actually removed across everyone; zero when nothing changed.</li>
+      <li><strong>Members affected</strong> — how many balances moved.</li>
+      <li><strong>Cutoff</strong> — the default 365-day cutoff used for programs with no window of their own.</li>
+      <li><strong>Liability reduction</strong> — the dollar value taken off the outstanding balance (1 point = $0.01).</li>
+      <li><strong>Per-program cutoffs</strong> — the window each program actually applied.</li>
+      <li><strong>Run id</strong> — the handle for auditing or reversing this run. Keep it.</li>
+      <li><strong>Skipped</strong> — members whose balance moved while the run was being planned; they were left untouched and the next run picks them up.</li>
+    </ul>
+    <div class="callout info"><strong>Treasury liability</strong> is reduced once, after every member has been processed, and it is floored at zero.</div>
   </div>
 
   <div class="card">
     <h3>Auditing and Reversing a Run</h3>
-    <p>Every run writes exactly one row to <code>point_expiry_audit</code>, and it is written <strong>before</strong> any balance is changed. The row carries the previous balance of every member the run intended to change, so a run is inspectable and reversible even if it dies halfway through.</p>
-    <div class="twrap"><table>
-      <thead><tr><th>Column</th><th>Meaning</th></tr></thead>
-      <tbody>
-        <tr><td><code>id</code></td><td>Run id — the <code>audit_id</code> returned by the API.</td></tr>
-        <tr><td><code>run_at</code> / <code>completed_at</code></td><td>When the run started, and when it finished reconciling.</td></tr>
-        <tr><td><code>status</code></td><td><code>pending</code> while planned, then <code>applied</code> if any balance changed, or <code>noop</code> if none did.</td></tr>
-        <tr><td><code>default_expire_days</code></td><td>Fallback window used for the run (365).</td></tr>
-        <tr><td><code>members_affected</code>, <code>total_points_expired</code>, <code>treasury_liability_reduction</code></td><td>Run totals, matching the API response.</td></tr>
-        <tr><td><code>details</code></td><td>JSONB array, one entry per member. Planned before the write: <code>member_id</code>, <code>program_id</code>, <code>expire_days</code>, <code>cutoff</code>, <code>previous_balance</code>, <code>new_balance</code>, <code>expired_points</code>, <code>unexpired_earned</code>, <code>expired_earned</code>, <code>redeemed</code>. Once the run completes it is rewritten with the outcome per member — <code>applied</code> (carrying <code>previous_balance</code> and <code>new_balance</code>) or <code>skipped_conflict</code>.</td></tr>
-      </tbody>
-    </table></div>
-    <p><strong>To reverse a run:</strong> read <code>details</code> for the <code>audit_id</code>, set each listed member's <code>points_balance</code> back to its <code>previous_balance</code>, and add that run's <code>treasury_liability_reduction</code> back onto <code>point_treasury.outstanding_liability</code>. Because the sweep only ever sets a balance from the ledgers, the next run simply re-derives the current state.</p>
-    <div class="callout tip"><strong>Before you reverse:</strong> check the <code>status</code> first. A <code>noop</code> row changed nothing and needs no reversal.</div>
-    <div class="callout warn"><strong>Concurrent awards are not clobbered.</strong> Each member's write is guarded on the balance the plan observed; if a member's balance moved in between, that member is skipped and counted in <code>skipped_conflicts</code>, and the next run picks them up.</div>
+    <p>Every run is recorded before any balance is changed, together with the previous balance of every member it intended to change. That record is what makes a run inspectable and reversible even if it dies halfway through.</p>
+    <p>Each run records when it started and finished, whether it applied anything or changed nothing, the fallback window, the totals above, and one entry per member showing their balance before and after and whether the write was applied or skipped because their balance had moved.</p>
+    <p><strong>To reverse a run:</strong> read the run record's member list, put each listed member's balance back to the figure recorded before the run, and add that run's liability reduction back onto the outstanding treasury balance. Because the sweep only ever sets a balance from the recorded earnings, the next run simply re-derives the current state.</p>
+    <div class="callout tip"><strong>Before you reverse:</strong> check the run's status first. A run that changed nothing needs no reversal.</div>
+    <div class="callout warn"><strong>Concurrent awards are not clobbered.</strong> Each member's write is guarded on the balance the run observed; if a member's balance moved in between, that member is skipped and counted in the run summary, and the next run picks them up.</div>
   </div>
 </section>
 
@@ -560,13 +525,9 @@ GET  /api/v1/admin/credits    — View all tenant credits (admin)</pre>
 
   <div class="card">
     <h3>What Sections Are</h3>
-    <p>Campaigns of Mechanic Type <strong>Long-Form Qualifier</strong> can group their questions into titled sections (for example <em>About you</em> → <em>Your business</em> → <em>Your goals</em>). Sections live in <code>campaigns.config.sections</code>:</p>
-    <pre>[
-  { "title": "About you",     "questions": ["full_name", "role"] },
-  { "title": "Your business", "questions": ["company", "monthly_revenue"] }
-]</pre>
+    <p>Campaigns of Mechanic Type <strong>Long-Form Qualifier</strong> can group their questions into titled sections (for example <em>About you</em> → <em>Your business</em> → <em>Your goals</em>). Each section is a title plus the questions that belong in it — <em>About you</em> holding the name and role questions, for instance.</p>
     <p>This is an <strong>ordering-only overlay</strong>. It decides the grouping and presentation order of the questions on the public form, and nothing else.</p>
-    <div class="callout warn"><strong>Sections cannot change qualification.</strong> Scoring, outcomes, tags, redirects and the outcome webhook all keep reading <code>config.rules</code> exactly as they did before sections existed. Grouping a question differently, or not at all, cannot change who passes.</div>
+    <div class="callout warn"><strong>Sections cannot change qualification.</strong> Scoring, outcomes, tags, redirects and the outcome webhook all keep reading your rules exactly as they did before sections existed. Grouping a question differently, or not at all, cannot change who passes.</div>
   </div>
 
   <div class="card" id="entry-form-fields">
@@ -584,10 +545,10 @@ GET  /api/v1/admin/credits    — View all tenant credits (admin)</pre>
     <p>Open a Long-Form Qualifier campaign in the campaign editor. A <strong>🧩 Sections</strong> block appears under the Config (JSON) field, annotated <em>presentation order only — scoring, outcomes, tags, redirects and the webhook are unchanged</em>.</p>
     <ul>
       <li><strong>+ Add section</strong> — appends a new section with an editable title and a ✕ remove button.</li>
-      <li><strong>Question checkboxes</strong> — the list is built from the question keys already present in <code>config.rules</code>. Tick a key to place it in that section, untick to take it out.</li>
+      <li><strong>Question checkboxes</strong> — the list is built from the question keys already present in your rules. Tick a key to place it in that section, untick to take it out.</li>
       <li>If <code>rules</code> is still empty the block says so: <em>No question keys in config.rules yet — add rules above, then group them here.</em></li>
     </ul>
-    <p><code>campaigns.config</code> is JSONB and is replaced wholesale on save, so the editor <strong>merges</strong> <code>sections</code> into the config object alongside <code>rules</code> and <code>outcomes</code>. Saving sections never wipes the rules or outcomes.</p>
+    <p>The campaign's settings are saved as one document, so the editor <strong>merges</strong> your sections in alongside the questions and outcomes. Saving sections never wipes your rules or outcomes.</p>
   </div>
 
   <div class="card">
@@ -595,19 +556,19 @@ GET  /api/v1/admin/credits    — View all tenant credits (admin)</pre>
     <div class="twrap"><table>
       <thead><tr><th>Case</th><th>Result</th></tr></thead>
       <tbody>
-        <tr><td>A key in <code>sections</code> is not a question in <code>rules</code> (a typo)</td><td>Ignored. No error and no partial render.</td></tr>
-        <tr><td>A question in <code>rules</code> is named by no section</td><td>Still shown, in a trailing untitled group. A question can never be dropped by grouping.</td></tr>
+        <tr><td>A section names a question that does not exist (a typo)</td><td>Ignored. No error and no partial render.</td></tr>
+        <tr><td>A question is named by no section</td><td>Still shown, in a trailing untitled group. A question can never be dropped by grouping.</td></tr>
         <tr><td>The same question is listed in two sections</td><td>Rendered once, in the first section that names it.</td></tr>
-        <tr><td>A section's keys are all unknown</td><td>That section is omitted rather than rendered as a bare heading.</td></tr>
-        <tr><td><code>sections</code> is malformed (not an array)</td><td>Degrades to the flat <code>rules</code> order.</td></tr>
-        <tr><td>The campaign defines no <code>sections</code></td><td>Identical to previous behaviour: a flat list, and the <code>GET /api/v1/play/&lt;slug&gt;</code> payload contains no <code>form_sections</code> key at all.</td></tr>
+        <tr><td>A section names nothing but unknown questions</td><td>That section is omitted rather than rendered as a bare heading.</td></tr>
+        <tr><td>The saved section list is malformed</td><td>Degrades to the flat question order.</td></tr>
+        <tr><td>The campaign defines no sections</td><td>The form shows a flat list of questions, exactly as it did before sections existed.</td></tr>
       </tbody>
     </table></div>
   </div>
 
   <div class="card">
     <h3>Where It Renders</h3>
-    <p>The public form page (<code>https://incentiveswift.com/long-form-qualifier.html?slug=&lt;campaign&gt;</code>) consumes <code>form_sections</code> from <code>GET /api/v1/play/&lt;slug&gt;</code> and prints one heading per non-empty section, with that section's questions beneath it. When the key is absent the page falls back to the flat <code>config.rules</code> order.</p>
+    <p>The public form page (<code>https://incentiveswift.com/long-form-qualifier.html?slug=&lt;campaign&gt;</code>) prints one heading per non-empty section, with that section's questions beneath it. When the campaign has no sections the page falls back to the flat question order.</p>
   </div>
 </section>
 
@@ -621,7 +582,7 @@ can sign in and upgrade here whenever they are ready.</p>
 <h3>Where the switch is</h3>
 <p>In this console, in the left sidebar under <strong>Provisioning</strong> (the tag icon). That screen
 shows the current state, flips the switch and picks the entry tier for a minted account. The setting
-is stored as <code>provision_from_tags_enabled</code>.</p>
+belongs to this workspace.</p>
 <h3>What happens when it is ON</h3>
 <ul>
   <li>A tagged lead gets a real account here on the free plan - not just a contact record</li>
@@ -641,9 +602,9 @@ signs in at the app they actually want - and upgrades on this app's own plans an
 
 <section id="email-branding">
   <h2 class="sec-title"><span class="sec-num">12</span> Email branding (per account)</h2>
-<p>Every transactional email is rendered through the app's one funnel (the account's
-<code>email_branding</code> document + the <code>tenant_logos</code> row), so the mail a business's
-users receive can carry that business's own logo and display name. The tenant manages it in the
+<p>Every transactional email is rendered through the app's one email template, using the account's
+own branding (the display name and logo stored for that account), so the mail a business's
+users receive carries that business's logo and display name. The tenant manages it in the
 console at <strong>Settings &rarr; Email &mdash; your branding</strong> (name, colour, logo
 upload/preview/remove); the picker checks the same 2,031,616&nbsp;byte ceiling the server enforces.</p>
 <p>The card also shows <strong>what your recipients see</strong>: the header block the app actually
@@ -654,43 +615,35 @@ saves nothing; a colour that is not a hex value previews as the default <code>#4
 as the mail would paint it.</p>
 <p>That block is drawn by the browser, so it can only ever be a drawing of the mail. The button
 beside it &mdash; <strong>Show the exact email</strong> &mdash; asks the server for the real thing:
-<code>GET /api/v1/settings/branding/preview-body</code> (authenticated, no body) runs the same
-renderer every send uses &mdash; the account's template, the merge fields, the branded header &mdash;
-and returns the message without mailing it. The card shows the subject line and the body in a frame,
-again following nothing as you type (press the button after saving), so an operator judges the actual
-bytes a customer would receive: the uploaded logo, the display name, the colour rule. Nothing is
-mailed, the recipient is always the caller's own address, and a reserved test address changes nothing
-here because no send is attempted. Use <strong>Send me a preview email</strong> when the proof you
-need is an inbox.</p>
+it runs the same renderer every send uses &mdash; the account's template, the merge fields, the
+branded header &mdash; and returns the message without mailing it. The card shows the subject line
+and the body in a frame (press the button after saving), so an operator judges the actual bytes a
+customer would receive: the uploaded logo, the display name, the colour rule. Nothing is mailed,
+the recipient is always the caller's own address, and a reserved test address changes nothing here
+because no send is attempted. Use <strong>Send me a preview email</strong> when the proof you need
+is an inbox.</p>
 <p><strong>Company signature.</strong> Below the branding card the console carries a
-<strong>Company signature</strong> card: five fields (full name, job title, company, phone, a line)
-written by <code>PUT /api/v1/private-email/signature/workspace</code> &mdash; the <em>only</em> writer of
-the account default in <code>tenant_email_signatures</code>, and the block the single send path
-(<code>private_email::send_handler::deliver</code>) prints under the logo for compose, replies and
-forwards. <code>include_signature: false</code> on a send drops it for one message, and each mailbox
-carries its own <code>signature_mode</code> (<code>inherit</code> / <code>custom</code> /
-<code>off</code>) at <code>PUT /api/v1/private-email/signature?mailbox=</code>. Fields are capped at 120
-characters (160 for the line). The mail client tells a user to set the signature here, which is why the
-card exists: before it, the route had no UI.</p>
-<p>Routes: <code>POST|DELETE /api/v1/settings/branding/logo</code> (authenticated, the caller's own
-account) and the <strong>public</strong> <code>GET /api/v1/branding/logo/:tenant_id</code> &mdash;
-public by design, because a mail client renders <code>&lt;img src&gt;</code> with no credential.
-The card's <strong>Preview</strong> button calls <code>POST /api/v1/settings/branding/preview</code>
-(authenticated, no body): it mails the <em>caller's own</em> address one sample of the branded mail
-through the platform mailer, so an account with no mail server of its own still sees the real header.
-It has no recipient field and cannot be used as a relay, and a caller whose address cannot receive
-mail is told the preview was withheld instead of being shown a false &ldquo;sent&rdquo;.
-Storage: the text lives in <code>tenant_settings</code> key <code>email_branding</code>; the logo bytes
-live in <code>tenant_logos</code> (migration <code>zz_is11_tenant_email_branding.sql</code>), one row
-per account, <code>ON DELETE CASCADE</code>. An account with no branding renders byte-identical mail
-to before the feature.</p>
+<strong>Company signature</strong> card: five fields (full name, job title, company, phone, a line).
+Saving them sets the account default that is printed under the logo in compose, replies and
+forwards. A single message can go out without it, and each mailbox can inherit the account
+signature, carry its own, or turn signatures off. Fields are capped at 120 characters (160 for the
+line). The mail client tells a user to set the signature here, which is why the card exists: before
+it, the screen had nowhere to do it.</p>
+<p><strong>Logo and preview.</strong> The same card uploads, replaces and removes the account's
+logo &mdash; the public page that serves it needs no sign-in, because a mail client renders a
+picture with no credential. <strong>Preview</strong> mails the <em>caller's own</em> address one
+sample of the branded mail through the platform mailer, so an account with no mail server of its
+own still sees the real header; it has no recipient field and cannot be used as a relay, and a
+caller whose address cannot receive mail is told the preview was withheld instead of being shown a
+false &ldquo;sent&rdquo;. An account with no branding sends byte-identical mail to before the
+feature existed.</p>
 </section>
 
 <section id="email-provider">
   <h2 class="sec-title"><span class="sec-num">13</span> Email provider (platform-wide)</h2>
 <p>The mail credential every account's transactional mail goes out with &mdash; a new signup's
 credentials, password resets, purchase confirmations, and the lifecycle mail the queue sends &mdash;
-is stored once for the whole installation (<code>admin_settings.email</code>) and is set in the
+is stored once for the whole installation and is set in the
 console at <strong>Email Provider</strong> (nav: <strong>📧 Email Provider</strong>): the provider
 choice, the from name and address, the provider's endpoint and credentials, then <strong>Save
 provider</strong>. Secrets are never shown back in full, and the screen states whether the saved copy is encrypted at rest; leaving a secret box
@@ -705,8 +658,7 @@ actually left. It is written by the app's own send funnel, so it reflects real c
 your test presses): a green &ldquo;✅ Last email accepted by the provider&rdquo; line with the time,
 subject and recipient, a red &ldquo;❌ Last email was NOT delivered &mdash; the customer received
 nothing&rdquo; line with the provider's own reason, or an explicit withheld line for an address that
-was never sent to. Routes: <code>GET|PUT /api/v1/admin/email-settings</code> and
-<code>POST /api/v1/admin/email-settings/test</code> (optional <code>?to=address</code>).</p>
+was never sent to.</p>
 <p><strong>Recent sends</strong> is the history beside that single line: the last 50 messages this
 installation genuinely attempted to a real address, so a credentials mail that failed at signup stays
 readable after any later mail succeeds. Addresses that can never receive mail are not listed there and
@@ -720,8 +672,7 @@ and sends the app's own password-reset mail, closing the case where &ldquo;forgo
 help because the customer receives no mail from us at all. The button reports the server's own answer
 in a sentence &mdash; no account on that address, reserved test address so nothing was sent, the reset
 link is on its way, or the provider's refusal &mdash; and pressing it twice retires the earlier link so
-only one is ever live. Route: <code>POST /api/v1/admin/email-log/send-reset</code> with
-<code>{"email":"&lt;address&gt;"}</code>.</p>
+only one is ever live.</p>
 <p><strong>Operator alert inbox</strong> is where the app emails you the moment a customer asks for a
 paid plan &mdash; whether they pressed <strong>Upgrade</strong> on their dashboard or picked a tier on
 the pricing page before signing up. One message per new request, carrying the workspace, the tier, who
@@ -742,10 +693,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
   file's own bytes rather than from its name, so renaming a file cannot get it past the check, and an
   oversized image is refused with the limit in the message instead of being stored cut in half.
   Uploading again simply replaces the previous picture.</p>
-  <p>Routes: <code>POST|DELETE /api/v1/auth/avatar</code> and
-  <code>GET /api/v1/auth/avatar/&lt;account id&gt;</code>. The profile answer carries
-  <code>avatar_url</code> with a version marker, so a replaced picture shows immediately instead of
-  being served from the browser's cache.</p>
+  <p>A replaced picture shows immediately instead of being served from the browser's cache.</p>
   <p>The same <strong>Profile</strong> screen edits <strong>Name</strong> (required),
   <strong>Username</strong> and <strong>Company</strong>, and changes the password. Username is
   optional: it is a short name the console can show in place of the full name, and clearing the box
@@ -755,8 +703,8 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
   signed in to your account &mdash; an old phone you sold, a shared computer, a password somebody
   saw &mdash; press <strong>Sign out every other device</strong>. Every other session is ended at its
   next request and the tab you pressed it from stays signed in, so you do not have to sign yourself
-  back in. You do not need to know or change your password to do this. Route:
-  <code>POST /api/v1/auth/logout-all</code>; it answers a fresh token for the pressing device.</p>
+  back in. You do not need to know or change your password to do this, and you stay signed in on
+  the device you pressed it from.</p>
 </section>
 
 <section id="analytics">
@@ -787,9 +735,6 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     (“no entries yet”, “no wins yet”) instead of showing a made-up zero.</p>
     <p>If the detail read fails, the card shows the reason the route gave instead of an empty
     panel — so a number that is missing always has a stated cause.</p>
-    <p>Routes: <code>GET /api/v1/analytics/overview</code>,
-    <code>GET /api/v1/analytics/campaigns</code> and
-    <code>GET /api/v1/analytics/campaigns/&lt;slug&gt;</code>.</p>
   </div>
   <div class="card">
     <h3>📈 Online referral activity</h3>
@@ -809,9 +754,8 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     somebody uses the check-in link the table says so in plain words instead of showing empty
     numbers — a quiet programme looks quiet, it is not broken.</p>
     <p>Everything here is read from your own programme's recorded activity and nothing else: the
-    numbers come from the same rows the member-facing check-in page writes
-    (<code>GET /api/v1/loyalty/dashboard/admin/&lt;slug&gt;</code>, the <code>online</code>
-    block), and another account asking for your programme gets “not found”.</p>
+    numbers come from the same activity the member-facing check-in page records, and another
+    account asking for your programme gets “not found”.</p>
   </div>
 </section>
 
@@ -1529,6 +1473,8 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li><strong>Make default</strong> decides which workspace a new session opens on.</li>
       <li><strong>Delete</strong> removes that workspace and everything in it, so the screen asks before it goes. The server refuses to delete the last one, or the one you are signed into.</li>
     </ul>
+    <h3>Where a dead link on your address goes</h3>
+    <p>Every workspace can carry an optional <strong>Redirect URL</strong>. When a visitor reaches the workspace's own address, or a path on it that no page serves, they are sent on to that address; with the box empty they go to <code>https://incentiveswift.com/</code>. The same applies to a verified custom domain. A redirect that points back at the same address falls back to the marketing site, so a saved loop can never run. Set it on the workspace create step or with <strong>Edit</strong> on the workspace row. Type a bare domain and it is stored as <code>https://</code>; a script address, or one that points at the platform's own service hosts, is refused in words.</p>
   </div>
 </section>
 
@@ -1556,7 +1502,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li><strong>Create</strong> takes a name you will recognise — the place, not a code. "Front counter tablet" beats "surface-3".</li>
       <li><strong>Rename</strong> changes only the label, so it is safe to do when a device moves.</li>
       <li><strong>Remove</strong> deletes the surface; the screen asks first, because anything embedded with it stops being able to identify itself.</li>
-      <li>The rest of a surface's configuration document is read and written through the <strong>MCP tools</strong>, not this screen — this screen is where the name and the list of places are managed.</li>
+      <li>The rest of a surface's settings are managed by a connected AI tool, not this screen — this screen is where the name and the list of places are managed.</li>
     </ul>
   </div>
 </section>
@@ -1570,7 +1516,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li><strong>Add a badge rule</strong> takes a key (lowercase letters, digits, underscores — the badge's stable name), a name, the rule and its threshold, an optional description and a colour.</li>
       <li><strong>Holders</strong> under each rule are the members the engine awarded it to, with the rule snapshot that awarded it in the awards table below — the first name and last initial only, the same shortening the public leaderboard uses.</li>
       <li><strong>Delete</strong> retires the definition: no member is untagged, awards already earned stay on the record, and the rule awards nobody from then on. A badge is history, not a permission.</li>
-      <li>The same list and the same create exist over MCP and the API key (<code>GET/POST /api/v1/campaigns/:slug/badges</code>, <code>incentiveswift_list_badges</code>, <code>incentiveswift_create_badge</code>, <code>incentiveswift_delete_badge</code>). There is deliberately no "award this badge to this person" call — that would be the manual tag the rule engine exists to replace.</li>
+      <li>The same badge rules can be managed by a connected AI tool or by your own API key, with the same rules and the same refusals. There is deliberately no "award this badge to this person" call — that would be the manual tag the rule engine exists to replace.</li>
     </ul>
   </div>
 </section>
@@ -1584,7 +1530,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li>Each level row shows the points it starts at, the multiplier it applies, <strong>what it unlocks</strong> (the rung's own perks list) and how many members currently stand on it.</li>
       <li><strong>Each member's current level</strong> is shown twice: the level the engine last wrote to their record, and the level their balance resolves to today. Both use the same rule, so they agree — a yellow chip means the engine has not rewritten the record since the balance moved, which it does on the member's next award.</li>
       <li>This screen is <strong>read-only</strong>: editing the rungs, their perks and multipliers happens on <strong>Loyalty Programs</strong>, because that is the write the check-in engine reads. Nothing here can set a member's level.</li>
-      <li>The same ladder is available over the API key (<code>GET /api/v1/campaigns/:slug/vip-tiers</code>) and over MCP (<code>incentiveswift_get_vip_tiers</code>), including each member's stored and resolved rung.</li>
+      <li>A connected AI tool or your own API key can read the same ladder, including each member's stored and resolved rung.</li>
     </ul>
   </div>
 </section>
@@ -1592,15 +1538,14 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 <section id="quiz-versions">
 <h2 class="sec-title"><span class="sec-num">S39</span> 🧩 Quiz versions</h2>
   <div class="card">
-    <p>This screen owns the <strong>versioned quiz definition</strong>. A quiz is one JSON document — a graph of steps, where every question and every answer option carries its own immutable UUID, so re-ordering or re-wording a question never breaks a logic link. You edit the working <strong>draft</strong> in the JSON box, save it, and <strong>publish</strong> it.</p>
+    <p>This screen owns the <strong>versioned quiz definition</strong>. A quiz is one saved document — a map of steps, where every question and every answer option keeps its own private identity for life, so re-ordering or re-wording a question never breaks a logic link. You edit the working <strong>draft</strong> in the JSON box, save it, and <strong>publish</strong> it.</p>
     <ul>
-      <li><strong>Publishing freezes a version.</strong> The published document can never be edited — the database itself refuses an update to it — so a second publish creates version 2, version 3 and so on. The version list shows each version, when it was published and its checksum.</li>
+      <li><strong>Publishing freezes a version.</strong> A published document can never be edited, so a second publish creates version 2, version 3 and so on. The version list shows each version, when it was published and its checksum.</li>
       <li><strong>Every answer is stored against the version the visitor actually saw.</strong> That is what keeps last month's disputed score reproducible after you have re-worded the question.</li>
       <li><strong>View frozen JSON</strong> re-reads a published version and recomputes its checksum: "exact bytes served, unchanged" is shown as a fact, or a red mismatch.</li>
-      <li>An option's <code>next</code> is a step UUID, <code>result:&lt;id&gt;</code> (the result page) or <code>optin</code> (the opt-in step). <code>points</code> is an integer, and <code>tags</code> must be clean CRM tags such as <code>goal:weight_loss</code> — publishing refuses anything else.</li>
-      <li><strong>Backfill</strong> converts the older per-question rows (Campaigns &rarr; Quiz questions) into a published version 1. It runs once: if a version already exists it refuses and changes nothing, and the old player keeps serving those rows until the versioned player takes over.</li>
-      <li>Over the API: <code>GET/PUT /api/v1/campaigns/:slug/quiz-draft</code>, <code>POST …/quiz-publish</code>, <code>GET …/quiz-versions</code>, <code>GET …/quiz-versions/:version_id</code>, <code>POST …/quiz-backfill</code>. The player reads the public, answer-free projection at <code>GET /api/v1/quizzes/:slug/version</code> and submits to <code>POST /api/v1/quizzes/:slug/responses</code>.</li>
-      <li>Over <strong>MCP</strong>: <code>incentiveswift_get_quiz_versions</code> (draft size + version history), <code>incentiveswift_get_quiz_version</code> (one frozen document with its checksum recomputed) and <code>incentiveswift_publish_quiz_version</code> (freeze the draft, same refusals as the button).</li>
+      <li>Each answer leads to the next question, the contact step or a named result page, and carries its own points and the CRM tags it applies (for example <code>goal:weight_loss</code>). Publishing refuses a tag that is not a clean CRM tag.</li>
+      <li><strong>Backfill</strong> converts the older per-question list (Campaigns &rarr; Quiz questions) into a published version 1. It runs once: if a version already exists it refuses and changes nothing, and the old player keeps serving those questions until the versioned player takes over.</li>
+      <li>The same version history, one frozen version with its checksum recomputed, and publishing with the same refusals are available to a connected AI tool.</li>
     </ul>
   </div>
 </section>
@@ -1615,7 +1560,6 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li><strong>Right — the map and Publish.</strong> The map reads the quiz back to you in plain sentences, so a wrong branch is visible before anybody plays. <em>Save draft</em> keeps the working copy; <em>Publish</em> freezes it as the next version. The history list shows every published version, and <em>look inside</em> shows the exact questions that version served.</li>
       <li><strong>Send to CRM.</strong> The second tab decides where a finished quiz goes: off, the fleet's automation (n8n), your own webhook for Zapier or Make, or CoreSwift CRM with the workspace's own API key. The right-hand table pairs each question, and Email / Name / Phone / Score / Result, with a field in your CRM. <em>Test connection</em> calls the destination once and prints what it answered, in words.</li>
       <li><strong>A visitor never waits for the CRM.</strong> Finishing the quiz saves the result immediately and queues one delivery. A background worker sends it, retries for up to five times if the other system is down, and lists every send under <em>Recent sends</em> with its state and the last problem it hit — so a lead is never silently lost.</li>
-      <li>Over the API: <code>GET/PUT /api/v1/campaigns/:slug/quiz-integration</code>, <code>POST …/quiz-integration/test</code>, <code>POST …/quiz-deliveries/:id/retry</code>. The builder itself uses the draft, publish and version endpoints listed under <em>Quiz versions</em> — there is only one write path.</li>
       <li><strong>Publish is a stamp.</strong> A published version can never be edited, so a score someone disputes next month can still be reproduced. Change anything and you publish the next version.</li>
       <li><strong>Publishing an unchanged draft is refused</strong> — a version that changes nothing is noise in the history.</li>
       <li><strong>The public page never shows the scoring key.</strong> Visitors see the questions and choices; the points and tags stay behind the door.</li>
@@ -1654,7 +1598,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
   <div class="card">
     <p>The API keys and third-party connections this workspace uses. Every key here is revocable and never shown again after it is created.</p>
     <ul>
-      <li><strong>MCP</strong> clients authenticate with <code>Authorization: Bearer &lt;key&gt;</code>; the key is minted once and can be regenerated from this screen.</li>
+      <li><strong>MCP</strong> clients authenticate with the key you mint here; the key is shown once and can be regenerated from this screen.</li>
       <li>A connection that fails usually means the key, not the client — regenerate it first.</li>
       <li>Regenerating a key invalidates the old one immediately, so update your client in the same sitting.</li>
     </ul>

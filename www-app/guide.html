@@ -389,7 +389,7 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
       <p>The same entries, ranked. A leaderboard campaign starts with no settings of its own because the ranking is the entries' own scores &mdash; publish it where a competitive audience can watch it move.</p>
 
       <h3>📋 Long-Form Qualifier</h3>
-      <p>A multi-section qualifying form: <code>sections</code> hold the questions, <code>rules</code> decide what counts as qualified, and <code>outcomes</code> say what happens to each result. This is the mechanic to use when you need a real application rather than a game.</p>
+      <p>A multi-section qualifying form: <strong>sections</strong> hold the questions, <strong>rules</strong> decide what counts as qualified, and <strong>outcomes</strong> say what happens to each result. This is the mechanic to use when you need a real application rather than a game.</p>
 
       <h3>🏪 Loyalty and 🤝 B2B Loyalty</h3>
       <p>These two hand the campaign to your loyalty programme: a participant who takes part earns points, and the campaign can enrol them at the same time. Read the loyalty section below before you pick one &mdash; the points rate and the offers live there, not on the campaign.</p>
@@ -403,7 +403,7 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
         <li><strong>The endpoint</strong> &mdash; <code>https://hooks.swiftsoftware.net/mcp</code>, with a <strong>Copy</strong> button.</li>
         <li><strong>Your token</strong> &mdash; the same workspace key as the <strong>API keys</strong> card, shown by its first characters. <strong>View</strong> shows it with one click, no password, and every view is recorded; <strong>Copy</strong> puts it on your clipboard without showing it. To replace it, use <strong>Regenerate</strong> on the API keys card — the old key retires, so any client already wired up stops until you paste the new one.</li>
         <li><strong>The tools your key can call</strong> &mdash; the read-only list this app exposes, each named exactly as the client sees it: your entries, contacts, campaigns, referrals, tags, support tickets, inbound messages, loyalty programmes, loyalty tiers, credit transactions and pending emails. Each one answers a summary or a search, and every answer holds only this workspace&rsquo;s rows.</li>
-        <li><strong>Connect</strong> &mdash; a ready-made block of client configuration with your endpoint and an <code>Authorization: Bearer</code> line where your key goes. <strong>Copy config</strong> puts it on your clipboard.</li>
+        <li><strong>Connect</strong> &mdash; a ready-made block of client configuration with your endpoint and the line where your key goes. <strong>Copy config</strong> puts it on your clipboard.</li>
       </ul>
       <p><strong>If the token block says you have no active key</strong>, create one on the <strong>API keys</strong> card just below and come back; the MCP card reads the same key, so the two can never disagree. <strong>If a client answers that it cannot reach the server</strong>, check that the key is the one on this card &mdash; a regenerated or revoked key stops working immediately, by design.</p>
 
@@ -443,8 +443,7 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
       <p>The <strong>credit rate</strong> determines how many credits a customer earns per $1 spent. The minimum value is 1 (1 credit per dollar) and the maximum is 1000 (1000 credits per dollar). The default rate is 10. Set the credit rate per tenant in <strong>Settings → Loyalty</strong>.</p>
 
       <h4>Credit Formula</h4>
-      <pre>credits_earned = floor(purchase_amount * credit_rate)</pre>
-      <p>For example, with a credit rate of 10, a $25.50 purchase earns <code>floor(25.50 * 10) = 255</code> credits. The minimum credit award is always 1 credit, so any purchase of $0.10 or more earns at least 1 credit.</p>
+      <p>A purchase earns its amount in dollars multiplied by your credit rate, rounded down to a whole credit. For example, at a rate of 10 a $25.50 purchase earns <strong>255 credits</strong>. The minimum credit award is always 1 credit, so any purchase of $0.10 or more earns at least 1 credit.</p>
 
       <div class="callout tip" style="background:rgba(34,197,94,0.08);border-color:var(--success);padding:1rem 1.25rem;border-radius:10px;margin:1rem 0;border-left:4px solid;"><strong>Tip:</strong> The credit rate is applied at verification time. Changing the rate affects future verifications only — historical transactions are not recalculated.</div>
 
@@ -484,7 +483,7 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
         <li><strong>Merchant scans QR</strong><p>The merchant scans the QR code using the IncentiveSwift verification interface (mobile or web). The system identifies the customer account.</p></li>
         <li><strong>Enter purchase amount + PIN</strong><p>The merchant enters the purchase total and their tenant's Purchase PIN. The PIN authenticates the merchant and links the transaction to the correct tenant.</p></li>
         <li><strong>Optional offer selection</strong><p>The merchant may select an active offer to apply. If no offer is selected, the customer simply earns credits on the purchase.</p></li>
-        <li><strong>Verify</strong><p>Click <strong>Verify</strong> to process the transaction. The system calculates: <code>credits_earned = floor(amount × credit_rate)</code>. If an offer was selected, the discount is applied, credits redeemed are deducted from the customer's balance, and the offer name is logged in the transaction record.</p></li>
+        <li><strong>Verify</strong><p>Click <strong>Verify</strong> to process the transaction. The system works out the credits earned &mdash; the amount multiplied by your credit rate, rounded down. If an offer was selected, the discount is applied, credits redeemed are deducted from the customer's balance, and the offer name is logged in the transaction record.</p></li>
       </ol>
 
       <div class="alert alert-success">
@@ -505,24 +504,6 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
         <li><strong>First purchase</strong><p>When the friend completes their first purchase verification, the system credits your account with the bonus amount.</p></li>
         <li><strong>Track earnings</strong><p>View your referral history, bonus credits earned, and pending referrals in the Referrals dashboard.</p></li>
       </ol>
-
-      <h3>API Endpoints</h3>
-      <p>The following API endpoints support the loyalty program. They are available for custom integrations:</p>
-
-      <table>
-        <thead><tr><th>Method</th><th>Endpoint</th><th>Description</th></tr></thead>
-        <tbody>
-          <tr><td><code>GET</code></td><td><code>/api/v1/credits/balance</code></td><td>Get the customer's current credit balance</td></tr>
-          <tr><td><code>GET</code></td><td><code>/api/v1/credits/history</code></td><td>Get the customer's credit transaction history</td></tr>
-          <tr><td><code>GET</code></td><td><code>/api/v1/loyalty/referrals</code></td><td>Get the customer's referral history</td></tr>
-          <tr><td><code>POST</code></td><td><code>/api/v1/loyalty/referrals/create</code></td><td>Create a new referral code</td></tr>
-          <tr><td><code>GET</code></td><td><code>/api/v1/loyalty/rewards</code></td><td>List available rewards</td></tr>
-        </tbody>
-      </table>
-
-      <div class="alert alert-info">
-        <strong>API authentication:</strong> All loyalty API endpoints require a valid tenant API key passed in the <code>Authorization</code> header. See the API documentation for full request/response schemas.
-      </div>
 
             <h3 id="loyalty-float">&#128181; How the programme stays funded &mdash; the float rule</h3>
             <p>The loyalty programme pays real money out of a <strong>float</strong> that the businesses fund. Three independent conditions protect that float, and if <em>any</em> one of them is short the programme <strong>holds the payment to you (the business) for that redemption</strong>. The customer still gets their reward at the counter; you are reimbursed as soon as the float is back above all three conditions. Nothing is confiscated and no reward is taken back.</p>
@@ -843,7 +824,7 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
         <li><strong>Open the Campaign</strong><p>In the campaign editor, set <strong>Mechanic Type</strong> to <strong>Long-Form Qualifier</strong>. A <strong>🧩 Sections</strong> block appears under the Config (JSON) field.</p></li>
         <li><strong>Add a Section</strong><p>Click <strong>+ Add section</strong>, give it a title, and tick the question keys that belong in it. The tick list is built from the question keys already present in your <code>rules</code> — a question has to exist in <code>rules</code> before you can group it.</p></li>
         <li><strong>Order It</strong><p>Sections render in the order you list them, and the questions inside a section render in the order you tick them. <strong>✕</strong> removes a section.</p></li>
-        <li><strong>Save</strong><p>Saving merges <code>sections</code> into the campaign <code>config</code> alongside <code>rules</code> and <code>outcomes</code> — it does not replace them.</p></li>
+        <li><strong>Save</strong><p>Saving keeps your sections alongside the campaign's rules and outcomes — it does not replace them.</p></li>
       </ol>
 
       <h3>Ungrouped and Unknown Keys</h3>
@@ -853,12 +834,12 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
           <tr><td>A question is in <code>rules</code> but in no section</td><td>It still appears on the form, in a trailing untitled group. A question can never be silently dropped by grouping.</td></tr>
           <tr><td>A section names a key that is not in <code>rules</code> (a misspelling)</td><td>The key is ignored. No error, no warning, no broken form.</td></tr>
           <tr><td>The same question is named in two sections</td><td>It renders once, in the first section that names it.</td></tr>
-          <tr><td>The campaign has no <code>sections</code> at all</td><td>The form renders as a plain flat list of questions, exactly as it did before sections existed.</td></tr>
+          <tr><td>The campaign has no sections at all</td><td>The form renders as a plain flat list of questions, exactly as it did before sections existed.</td></tr>
         </tbody>
       </table>
 
       <h3>On the Public Form</h3>
-      <p>The form page at <code>https://incentiveswift.com/long-form-qualifier.html?slug=&lt;your-campaign&gt;</code> renders one heading per non-empty section, with that section's questions underneath. The server-resolved ordering comes back as <code>form_sections</code> in <code>GET /api/v1/play/&lt;slug&gt;</code>, and is present only when the campaign defines sections; without it the page falls back to the flat <code>rules</code> order.</p>
+      <p>The form page at <code>https://incentiveswift.com/long-form-qualifier.html?slug=&lt;your-campaign&gt;</code> renders one heading per non-empty section, with that section's questions underneath. When the campaign defines no sections the page falls back to the flat question order.</p>
 
       <!-- ==================== INTEGRATIONS ==================== -->
       <h2 id="integration-hub">🔗 Integration Hub</h2>
