@@ -277,7 +277,7 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
       <div class="card">
         <ul>
           <li><strong>/dashboard</strong> — your numbers, usage, recent activity and first steps, then the cards below it. <a href="#dashboard">Dashboard</a></li>
-          <li><strong>/play/&lt;slug&gt;</strong> — a campaign as a participant sees it: play, the email the entry is credited to, the result, and a promo-code box. <a href="#creating-campaigns">Creating campaigns</a></li>
+          <li><strong>/play/&lt;path&gt;</strong> — a campaign as a participant sees it: play, the email the entry is credited to, the result, and a promo-code box. Every campaign's path is chosen on its form and is unique inside one workspace. <a href="#creating-campaigns">Creating campaigns</a></li>
           <li><strong>/iqs.html</strong> — your qualifying surveys, and the leads each funnel captured with their scores and classification. <a href="#iqs-overview">IQS</a></li>
           <li><strong>/iqs/play/&lt;slug&gt;</strong> — the survey a respondent takes, including its branching and its ending. <a href="#iqs-overview">IQS</a> · <a href="#iqs-branching">Branching</a></li>
           <li><strong>/loyalty-checkin/&lt;slug&gt;</strong> — a member's points for one programme, and the box that adds a code to them. <a href="#loyalty-overview">Loyalty programme</a></li>
@@ -567,6 +567,10 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
         <li><strong>Theme</strong><p>Customize the colors and appearance to match your brand. The campaign player will automatically use your theme colors.</p></li>
         <li><strong>Save &amp; Launch</strong><p>Click Create Campaign, then toggle Active to publish. Your campaign now has a public play URL.</p></li>
       </ol>
+
+      <h3>The Campaign's Public Address (Path)</h3>
+      <p>Every campaign is reached at <code>/play/&lt;path&gt;</code> on your own workspace address. The <strong>Public address (path)</strong> box on the campaign form is the last part of that link: type <code>summer-giveaway</code> and players open <code>/play/summer-giveaway</code>. It is lower-cased and stripped of spaces and slashes when you save, and an address kept for the platform (like <code>app</code> or <code>admin</code>) is refused with a sentence. Leave the box blank and the campaign keeps its generated code.</p>
+      <p>Within one workspace no two campaigns can share a path: the second save is refused with a message naming the campaign that already owns it, and nothing is written. Changing a live campaign's path moves the link &mdash; anyone holding the old one needs the new address &mdash; so edit it deliberately. A different workspace may use the same path, because each one plays on its own address.</p>
 
       <h3>Attaching an IQS Survey (Optional)</h3>
       <p>You can gate any campaign with an IQS survey. When enabled, users must complete the survey before they can enter the campaign. To attach a survey:</p>
