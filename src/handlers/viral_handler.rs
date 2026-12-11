@@ -254,7 +254,7 @@ pub async fn earn_click_through(
             .await?;
 
             let redirect = if channel.redirect_url.is_empty() {
-                format!("/play/{}", campaign.slug)
+                format!("/play/{}", campaign.path)
             } else {
                 channel.redirect_url.clone()
             };
@@ -273,7 +273,7 @@ pub async fn earn_click_through(
                     viral::count_contact_clicks_for_channel(&state.db, &channel.id, &cid).await?;
                 if count >= channel.max_clicks_per_contact {
                     let redirect = if channel.redirect_url.is_empty() {
-                        format!("/play/{}", campaign.slug)
+                        format!("/play/{}", campaign.path)
                     } else {
                         channel.redirect_url.clone()
                     };
@@ -344,7 +344,7 @@ pub async fn earn_click_through(
             .await?;
 
             let redirect = if channel.redirect_url.is_empty() {
-                format!("/play/{}", campaign.slug)
+                format!("/play/{}", campaign.path)
             } else {
                 channel
                     .redirect_url
@@ -410,8 +410,8 @@ pub async fn campaign_share_link(
     }
 
     let redirect = match carried.as_deref() {
-        Some(code) => format!("/play/{}?ref={}", campaign.slug, code),
-        None => format!("/play/{}", campaign.slug),
+        Some(code) => format!("/play/{}?ref={}", campaign.path, code),
+        None => format!("/play/{}", campaign.path),
     };
 
     // A share link is a HUMAN link: answer with a real redirect, so the recipient who clicks

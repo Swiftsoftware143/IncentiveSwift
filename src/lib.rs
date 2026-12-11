@@ -55,6 +55,7 @@ pub mod body_deadline;
 pub mod campaign_clock;
 pub mod campaign_emails;
 pub mod campaign_gallery;
+pub mod campaign_path;
 pub mod campaign_rules;
 pub mod module_registry;
 pub mod private_email;

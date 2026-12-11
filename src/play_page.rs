@@ -1,29 +1,24 @@
-//! Public campaign player — served by the APP so a tenant host can scope it.
+//! Public campaign player — served by the APP so a WORKSPACE host can scope it.
 //!
-//! Until this module, `/play/<slug>` existed only as an nginx static file on
-//! `app.incentiveswift.com`: the app host answered 200 for every customer's link, while a
-//! customer's OWN host (`<subdomain>.incentiveswift.com`, or a verified custom domain) proxied
-//! `/play/…` to the app, which mounted no such route and answered 404. Measured 2026-12-10:
-//! `app.incentiveswift.com/play/demo-spin-to-win-de17ae96` = 200 but
-//! `swiftsoftware143-54c06ed4.incentiveswift.com/play/<same slug>` = 404.
+//! David, 2026-12-11 (kanban t_a3b25c31): the platform domain never hosts a customer campaign.
+//! Every campaign lives on its workspace's address; a custom domain may sit on top, and the
+//! workspace address is always the fallback. So this route answers three ways:
 //!
-//! This handler is that route. It uses [`crate::subdomains::tenant_for_host`], the one Host ->
-//! tenant resolver the quiz player, gallery, rules page and public home already use, so a campaign
-//! plays on the customer's own address and NOWHERE else:
-//!
-//! * tenant host + a campaign belonging to that tenant -> the player shell (200);
-//! * tenant host + a slug owned by someone else, or not live -> the same branded 404 as a slug
-//!   that does not exist, so a hostname can never be walked into another customer's campaign;
-//! * no tenant (the platform's own hosts) -> the shell exactly as the static file answers today,
-//!   so every link already handed out keeps working.
+//! * **A workspace host** (its subdomain, or a verified custom domain): the campaign is resolved by
+//!   its public PATH (then by legacy slug) WITHIN THAT WORKSPACE. A campaign belonging to another
+//!   workspace answers the same branded 404 as a path that does not exist — one hostname can never
+//!   be walked into another customer's campaign.
+//! * **A platform host** (`app.incentiveswift.com`, `www`, the bare domain): the campaign is found,
+//!   then the request is **301'd to its workspace's canonical link**. The platform never renders a
+//!   customer campaign, so every link already handed out keeps working and lands in the right place.
+//! * **An unknown host**: the same branded 404, naming nobody.
 //!
 //! The page itself is unchanged: it reads the slug from the path and talks only to the public
-//! `/api/v1/play/…` contracts. `campaigns.slug` is globally unique, so the payload it fetches is
-//! necessarily the campaign the Host was checked against.
+//! `/api/v1/play/…` contracts.
 
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{header, StatusCode},
     response::{Html, IntoResponse, Response},
 };
 use uuid::Uuid;
@@ -31,42 +26,47 @@ use uuid::Uuid;
 use crate::error::AppError;
 use crate::state::AppState;
 
-/// `GET /play/:slug` — the customer's campaign player on the Host it was asked for.
+/// `GET /play/:slug` — the customer's campaign player on the host it was asked for.
 pub async fn play_page(
     State(state): State<AppState>,
     Path(slug): Path<String>,
     headers: axum::http::HeaderMap,
 ) -> Result<Response, AppError> {
     let host = crate::subdomains::request_host(&headers);
-    let tenant = crate::subdomains::tenant_for_host(&state.db, &host)
-        .await?
-        .map(|t| t.tenant_id);
 
-    if let Some(tenant_id) = tenant {
-        // Scoped to the Host's tenant. A slug that belongs to another account, or is not live,
-        // answers exactly what a slug that does not exist answers: no cross-account play, and no
-        // oracle telling a stranger that the slug exists somewhere else.
-        let owned: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM campaigns
-              WHERE slug = $1 AND status = 'active' AND account_id = $2
-              LIMIT 1",
-        )
-        .bind(&slug)
-        .bind(tenant_id)
-        .fetch_optional(&state.db)
-        .await?;
-        if owned.is_none() {
-            return Ok(not_found());
+    // The platform's own hosts NEVER serve a customer campaign: they point at the workspace that
+    // owns it. That is a permanent move, so a link shared last month lands in the right place.
+    if crate::subdomains::is_platform_host(&host) {
+        if let Some((label, path)) = canonical_path_for(&state, &slug).await? {
+            return Ok(redirect(&crate::subdomains::campaign_url(&label, &path)));
         }
+        return Ok(not_found());
     }
-    // On the platform's own hosts `tenant` is `None` and the shell is served exactly as the
-    // nginx static file serves it (the page's own fetch reports a missing campaign): the shared
-    // host keeps every link already handed out.
 
-    // The address this campaign should be shared as: the Host it is being played on. The static
-    // file carries no canonical, so inject one rather than editing the shared shell (which is
-    // also copied verbatim to the nginx root).
-    let canonical = format!("https://{}/play/{}", host.trim_end_matches('.'), slug);
+    let Some(served) = crate::subdomains::resolve_host(&state.db, &host).await? else {
+        return Ok(not_found());
+    };
+
+    let owned: Option<String> = sqlx::query_scalar(
+        "SELECT path FROM campaigns
+          WHERE (lower(path) = lower($1) OR slug = $1) AND status = 'active'
+            AND workspace_id = $2
+          LIMIT 1",
+    )
+    .bind(&slug)
+    .bind(served.workspace_id)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some(path) = owned else {
+        return Ok(not_found());
+    };
+
+    // Canonical: the workspace's own address when it has one, otherwise the host that served it
+    // (a verified custom domain is a legitimate public address too).
+    let canonical = match served.label.as_deref() {
+        Some(label) => crate::subdomains::campaign_url(label, &path),
+        None => format!("https://{}/play/{}", host.trim_end_matches('.'), path),
+    };
     let html = include_str!("../www-app/play.html").replace(
         "<title>Play</title>",
         &format!(
@@ -75,6 +75,33 @@ pub async fn play_page(
         ),
     );
     Ok(Html(html).into_response())
+}
+
+/// The campaign's workspace address and path, when the campaign is live and its workspace has an
+/// address. `None` means "nothing to point at" and the caller answers its normal 404.
+async fn canonical_path_for(state: &AppState, ident: &str) -> Result<Option<(String, String)>, AppError> {
+    let row = sqlx::query_as::<_, (String, String)>(
+        "SELECT w.subdomain, c.path
+           FROM campaigns c
+           JOIN workspaces w ON w.id = c.workspace_id
+          WHERE (c.slug = $1 OR lower(c.path) = lower($1))
+            AND c.status = 'active'
+            AND w.subdomain IS NOT NULL
+          ORDER BY c.created_at DESC
+          LIMIT 1",
+    )
+    .bind(ident)
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(row)
+}
+
+fn redirect(target: &str) -> Response {
+    (
+        StatusCode::MOVED_PERMANENTLY,
+        [(header::LOCATION, target.to_string())],
+    )
+        .into_response()
 }
 
 /// One branded 404 for "no such slug" and "not yours" alike — it names no workspace.

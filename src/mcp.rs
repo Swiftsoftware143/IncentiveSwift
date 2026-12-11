@@ -284,7 +284,11 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     // ONE implementation: the console's own list function, not a second SQL copy
                     // (gate 3 — "no second implementation"). It has no limit of its own, so the
                     // tool's cap is applied here.
-                    let campaigns = crate::db::campaigns::list_campaigns(&pool, &account)
+                    let workspace = crate::subdomains::default_workspace(&pool, account)
+                        .await
+                        .map_err(tool_err)?
+                        .ok_or_else(|| ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into()))?;
+                    let campaigns = crate::db::campaigns::list_campaigns_for_workspace(&pool, &account, &workspace)
                         .await
                         .map_err(|e| ToolError::Unavailable(e.to_string()))?;
                     let items: Vec<Value> = campaigns
@@ -1131,10 +1135,15 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                 let pool = pool.clone();
                 Box::pin(async move {
                     let account = account_id(&ctx)?;
-                    let info = crate::subdomains::info(&pool, account)
+                    let workspace = crate::subdomains::default_workspace(&pool, account)
+                        .await
+                        .map_err(tool_err)?
+                        .ok_or_else(|| ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into()))?;
+                    let info = crate::subdomains::info(&pool, account, workspace)
                         .await
                         .map_err(tool_err)?;
                     Ok(json!({
+                        "workspace_id": info.workspace_id,
                         "subdomain": info.subdomain,
                         "suggestion": info.suggestion,
                         "url": info.url,
@@ -1162,7 +1171,11 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                 Box::pin(async move {
                     let account = account_id(&ctx)?;
                     let raw = ctx.str_arg(&args, "subdomain")?;
-                    let label = crate::subdomains::set_for_account(&pool, account, raw)
+                    let workspace = crate::subdomains::default_workspace(&pool, account)
+                        .await
+                        .map_err(tool_err)?
+                        .ok_or_else(|| ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into()))?;
+                    let label = crate::subdomains::claim_address(&pool, account, workspace, raw)
                         .await
                         .map_err(tool_err)?;
                     Ok(json!({
@@ -1737,7 +1750,8 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     "type": {"type": "string"},
                     "tag_namespace": {"type": "string"},
                     "config": {"type": "object"},
-                    "delivery_method": {"type": "string"}
+                    "delivery_method": {"type": "string"},
+                    "path": {"type": "string"}
                 },
                 "required": ["name", "type", "tag_namespace"],
                 "additionalProperties": false
@@ -1766,10 +1780,30 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                         .to_string();
                     let id = Uuid::new_v4();
                     let slug = slugify(&name);
+                    // The same workspace + address gate the request door applies: a campaign with no
+                    // workspace address has no public link, so it must not be created.
+                    let workspace = crate::subdomains::default_workspace(&pool, account)
+                        .await
+                        .map_err(tool_err)?
+                        .ok_or_else(|| ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into()))?;
+                    crate::subdomains::require_address(&pool, workspace)
+                        .await
+                        .map_err(|e| ToolError::Invalid(e.to_string()))?;
+                    // The same rule module the request door uses (David, 2026-12-11): reserved words
+                    // and format first, then per-WORKSPACE uniqueness. Absent = the generated slug.
+                    let path = match opt_str(&args, "path").map(str::trim).filter(|p| !p.is_empty())
+                    {
+                        Some(raw) => crate::campaign_path::require_free(&pool, workspace, raw, None)
+                            .await
+                            .map_err(|e| ToolError::Invalid(e.to_string()))?,
+                        None => crate::campaign_path::default_for_new(&pool, workspace, &slug)
+                            .await
+                            .map_err(|e| ToolError::Unavailable(e.to_string()))?,
+                    };
                     sqlx::query(
-                        "INSERT INTO campaigns (id, account_id, name, slug, type, status, config, \
+                        "INSERT INTO campaigns (id, account_id, workspace_id, name, slug, path, type, status, config, \
                          tag_namespace, outcome_tags, delivery_method, delivery_config) \
-                         VALUES ($1, $2, $3, $4, $5, 'draft', $6, $7, $8, $9, $10)",
+                         VALUES ($1, $2, $12, $3, $4, $11, $5, 'draft', $6, $7, $8, $9, $10)",
                     )
                     .bind(id)
                     .bind(account)
@@ -1781,10 +1815,12 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     .bind(json!({}))
                     .bind(&delivery_method)
                     .bind(json!({}))
+                    .bind(&path)
+                    .bind(workspace)
                     .execute(&pool)
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                    Ok(json!({ "id": id, "name": name, "slug": slug, "type": ctype, "status": "draft" }))
+                    Ok(json!({ "id": id, "workspace_id": workspace, "name": name, "slug": slug, "path": path, "type": ctype, "status": "draft" }))
                 })
             },
         );
@@ -5963,14 +5999,15 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                             .map_err(|e| ToolError::Unavailable(e.to_string()))?;
                     let new_id = Uuid::new_v4();
                     sqlx::query(
-                        "INSERT INTO campaigns (id, account_id, name, slug, type, status, config, tag_namespace, \
-                         outcome_tags, delivery_method, delivery_config, loyalty_program_id, loyalty_points_per_play, \
+                        "INSERT INTO campaigns (id, account_id, name, slug, path, type, status, config, \
+                         tag_namespace, outcome_tags, delivery_method, delivery_config, loyalty_program_id, loyalty_points_per_play, \
                          auto_enroll_loyalty) \
-                         VALUES ($1, $2, $3, $4, $5, 'draft', $6, $7, $8, $9, $10, $11, $12, $13)",
+                         VALUES ($1, $2, $3, $4, $5, $6, 'draft', $7, $8, $9, $10, $11, $12, $13, $14)",
                     )
                     .bind(new_id)
                     .bind(account)
                     .bind(&new_name)
+                    .bind(&new_slug)
                     .bind(&new_slug)
                     .bind(&ctype)
                     .bind(&config)

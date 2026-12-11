@@ -14,6 +14,36 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+/// The workspace this session is working in, always inside the caller's own account.
+///
+/// `wsid` is the token's active workspace (the switcher re-mints it). A token minted before the
+/// switcher shipped, an API key or an impersonation session carries none, so the account's default
+/// workspace answers — the same floor the console shows. An account with no workspace at all gets
+/// the onboarding sentence instead of a 404.
+pub async fn active_workspace(
+    state: &AppState,
+    user: &AuthenticatedUser,
+    account_id: uuid::Uuid,
+) -> Result<uuid::Uuid, AppError> {
+    if let Some(wsid) = user.wsid.as_deref() {
+        if let Ok(id) = uuid::Uuid::parse_str(wsid) {
+            let found: Option<uuid::Uuid> = sqlx::query_scalar(
+                "SELECT id FROM workspaces WHERE id = $1 AND tenant_id = $2",
+            )
+            .bind(id)
+            .bind(account_id)
+            .fetch_optional(&state.db)
+            .await?;
+            if let Some(id) = found {
+                return Ok(id);
+            }
+        }
+    }
+    crate::subdomains::default_workspace(&state.db, account_id)
+        .await?
+        .ok_or_else(|| AppError::Conflict(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.to_string()))
+}
+
 /// Resolve and validate an IQS-gate request into the write (kanban t_6c8d8e40).
 ///
 /// Measured defect (live, 2026-10-01, kanban t_7f2d2995): `PUT /api/v1/campaigns/<slug>
@@ -173,8 +203,40 @@ pub async fn list_campaigns(
 ) -> Result<Json<Value>, AppError> {
     let account_id = uuid::Uuid::parse_str(&user.account_id)
         .map_err(|_| AppError::BadRequest("Invalid account ID".to_string()))?;
-    let campaigns = campaigns::list_campaigns(&state.db, &account_id).await?;
-    Ok(Json(json!({ "campaigns": campaigns })))
+    let workspace_id = active_workspace(&state, &user, account_id).await?;
+    let address = crate::subdomains::address_for_workspace(&state.db, workspace_id).await?;
+    let campaigns = campaigns::list_campaigns_for_workspace(&state.db, &account_id, &workspace_id)
+        .await?;
+    let label = address.as_ref().and_then(|a| a.subdomain.clone());
+    let items: Vec<Value> = campaigns
+        .iter()
+        .map(|c| {
+            let mut v = json!(c);
+            if let Some(obj) = v.as_object_mut() {
+                if let (Some(label), Some(ws)) = (label.as_deref(), address.as_ref()) {
+                    obj.insert(
+                        "public_url".into(),
+                        json!(crate::subdomains::campaign_url(label, &c.path)),
+                    );
+                    obj.insert("workspace_name".into(), json!(ws.name));
+                } else {
+                    obj.insert("public_url".into(), Value::Null);
+                }
+            }
+            v
+        })
+        .collect();
+    Ok(Json(json!({
+        "campaigns": items,
+        "workspace": address.as_ref().map(|a| json!({
+            "id": a.workspace_id,
+            "name": a.name,
+            "subdomain": a.subdomain,
+            "url": a.subdomain.as_deref().map(crate::subdomains::url_for),
+        })),
+        "needs_workspace": label.is_none(),
+        "message": if label.is_none() { Value::String(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.to_string()) } else { Value::Null },
+    })))
 }
 
 /// GET /api/v1/campaigns/:slug — the caller's OWN campaign (kanban t_734f1f94).
@@ -231,6 +293,9 @@ pub struct CreateCampaignBody {
     pub loyalty_points_per_play: Option<i32>,
     pub auto_enroll_loyalty: Option<bool>,
     pub theme: Option<Value>,
+    /// The campaign's public path (David, 2026-12-09). Absent = use the generated slug. Present =
+    /// normalised and checked free in the create door before any gate, then bound into the INSERT.
+    pub path: Option<String>,
     /// IQS survey gate, tri-state: absent = leave it, `null` or `""` = detach, an id = attach.
     /// See `double_option` for why the plain `Option<Option<String>>` shape was not enough.
     #[serde(default, deserialize_with = "double_option")]
@@ -248,11 +313,13 @@ pub async fn create_campaign(
     let account_id = uuid::Uuid::parse_str(&user.account_id)
         .map_err(|_| AppError::BadRequest("Invalid account ID".to_string()))?;
 
-    // ── The address gate (David, 2026-12-08, kanban t_a3b25c31) ────────────────────────────────
-    // HARD BLOCK: a workspace without a subdomain cannot create anything customers are meant to
+    // ── The address gate (David, 2026-12-11, kanban t_a3b25c31) ────────────────────────────────
+    // HARD BLOCK: a WORKSPACE without an address cannot create anything customers are meant to
     // open, because every campaign lives on that workspace's own link. The refusal is a 409 with
-    // the sentence the console shows, and it is checked FIRST so nothing is inserted first.
-    crate::subdomains::require_address(&state.db, account_id).await?;
+    // the sentence the console shows ("Create your workspace first…"), checked FIRST so nothing is
+    // inserted first.
+    let workspace_id = active_workspace(&state, &user, account_id).await?;
+    crate::subdomains::require_address(&state.db, workspace_id).await?;
 
     // ── Identity validation (kanban t_a56c03a1) ────────────────────────────────────────────
     // Measured live 2026-10-02 on binary f03d7fe8: this route answered 200 for `name: ""` and
@@ -286,6 +353,23 @@ pub async fn create_campaign(
             tag_namespace
         )));
     }
+
+    // ── The public path (David, 2026-12-09, bus 4885) ─────────────────────────────────────────
+    // Format rules and reserved words answer FIRST (a 400 from a helper that names the rule), then
+    // uniqueness (a 409 naming the campaign that already owns the path). The DB index
+    // campaigns_account_path_uidx decides the same question under concurrency; this pre-check exists
+    // so the ordinary caller gets a sentence instead of a constraint name.
+    let public_path = match body
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        Some(raw) => Some(
+            crate::campaign_path::require_free(&state.db, workspace_id, raw, None).await?,
+        ),
+        None => None,
+    };
 
     let has_access =
         feature_gate::has_mechanic_access(&state, &user.account_id, &body.r#type).await?;
@@ -340,6 +424,8 @@ pub async fn create_campaign(
         delivery_method: body.delivery_method,
         delivery_config: body.delivery_config,
         account_id,
+        workspace_id,
+        path: public_path,
         loyalty_program_id: body.loyalty_program_id,
         loyalty_points_per_play: body.loyalty_points_per_play,
         auto_enroll_loyalty: body.auto_enroll_loyalty,
@@ -350,7 +436,22 @@ pub async fn create_campaign(
         },
     };
 
-    let campaign = campaigns::create_campaign(&state.db, &input).await?;
+    let campaign = match campaigns::create_campaign(&state.db, &input).await {
+        Ok(c) => c,
+        Err(AppError::Conflict(msg)) => {
+            // The pre-check names the owner; if the index decided a race instead, re-read to name
+            // the winner too. Any other conflict (e.g. the IQS funnel gate) is re-thrown unchanged.
+            if let Some(p) = input.path.as_deref() {
+                if let Some(owner) =
+                    crate::campaign_path::owner(&state.db, workspace_id, p, None).await?
+                {
+                    return Err(AppError::Conflict(crate::campaign_path::refusal(p, &owner)));
+                }
+            }
+            return Err(AppError::Conflict(msg));
+        }
+        Err(e) => return Err(e),
+    };
     // Every new campaign starts with its six lifecycle emails, pre-filled for the mechanic the
     // tenant picked (David 2026-12-02). Seeding is idempotent and never overwrites an edit, so a
     // failure here must not fail the campaign: the operator panel re-seeds on first open.
@@ -383,6 +484,10 @@ pub struct UpdateCampaignBody {
     /// See `double_option` for why the plain `Option<Option<String>>` shape was not enough.
     #[serde(default, deserialize_with = "double_option")]
     pub iqs_funnel_id: Option<Option<String>>,
+    /// The campaign's public path (David, 2026-12-09). Absent = leave the live link untouched, so
+    /// renaming a campaign never silently moves a link customers already have. Present = normalised,
+    /// format/reserved checked, and refused with a 409 when ANOTHER campaign still owns it.
+    pub path: Option<String>,
     /// The operator's own publish / pause control (cron 2026-11-16).
     ///
     /// `campaigns.status` was a write-only column: the signup-side INSERT hard-codes `'active'` and
@@ -467,6 +572,33 @@ pub async fn update_campaign(
         }
     };
 
+    // The public path (David, 2026-12-09, bus 4885): validated and checked free BEFORE any write,
+    // excluding this campaign so saving its own path is not a conflict with itself. A rename must
+    // refuse a path another campaign still owns (409 naming it) and never move the link silently.
+    let workspace_id = match campaign.workspace_id {
+        Some(w) => w,
+        None => active_workspace(&state, &user, campaign.account_id).await?,
+    };
+    let new_path: Option<String> = match body
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        Some(raw) => Some(
+            crate::campaign_path::require_free(
+                &state.db,
+                campaign
+                    .workspace_id
+                    .unwrap_or(workspace_id),
+                raw,
+                Some(campaign.id),
+            )
+            .await?,
+        ),
+        None => None,
+    };
+
     // NOTHING TO PAY MEANS NOT PUBLISHABLE (cron 2026-11-16). The play doors answer a player with
     // "This campaign isn't ready to play yet — please check back soon" when the prize pool is empty
     // (`handlers::spin_handler`, `handlers::scratch_handler`), and no owner screen said so: the row
@@ -491,7 +623,7 @@ pub async fn update_campaign(
     // refusal must leave the row untouched.
     resolve_loyalty_program_gate(&state, &campaign.account_id, body.loyalty_program_id).await?;
 
-    let campaign = campaigns::update_campaign(
+    let campaign = match campaigns::update_campaign(
         &state.db,
         &campaign.id,
         new_name.as_deref(),
@@ -503,9 +635,30 @@ pub async fn update_campaign(
         body.loyalty_points_per_play,
         body.auto_enroll_loyalty,
         iqs_gate,
+        new_path.as_deref(),
         new_status,
     )
-    .await?;
+    .await
+    {
+        Ok(c) => c,
+        Err(AppError::Conflict(msg)) => {
+            // Same refinement as the create door: name the campaign that won the race, if any.
+            if let Some(p) = new_path.as_deref() {
+                if let Some(owner) = crate::campaign_path::owner(
+                    &state.db,
+                    campaign.workspace_id.unwrap_or(workspace_id),
+                    p,
+                    Some(campaign.id),
+                )
+                .await?
+                {
+                    return Err(AppError::Conflict(crate::campaign_path::refusal(p, &owner)));
+                }
+            }
+            return Err(AppError::Conflict(msg));
+        }
+        Err(e) => return Err(e),
+    };
 
     // Persist an optional theme into surface_config.theme (deep merge).
     if let Some(ref theme) = body.theme {
@@ -548,6 +701,11 @@ pub async fn clone_campaign(
     let account_id = uuid::Uuid::parse_str(&user.account_id)
         .map_err(|_| AppError::BadRequest("Invalid account ID".to_string()))?;
     let new_id = uuid::Uuid::new_v4();
+    let workspace_id = match original.workspace_id {
+        Some(w) => w,
+        None => active_workspace(&state, &user, account_id).await?,
+    };
+    let clone_path = crate::campaign_path::default_for_new(&state.db, workspace_id, &new_slug).await?;
 
     // The clone must NOT inherit its source's `tag_namespace` (kanban t_a56c03a1): every outcome tag
     // is `{tag_namespace}_*` and `tags` is UNIQUE per account, so copying it made the copy's audience
@@ -563,8 +721,8 @@ pub async fn clone_campaign(
         .await?;
 
     sqlx::query(
-        r#"INSERT INTO campaigns (id, account_id, name, slug, type, status, config, tag_namespace, outcome_tags, delivery_method, delivery_config, loyalty_program_id, loyalty_points_per_play, auto_enroll_loyalty)
-           VALUES ($1, $2, $3, $4, $5, 'draft', $6, $7, $8, $9, $10, $11, $12, $13)"#
+        r#"INSERT INTO campaigns (id, account_id, workspace_id, name, slug, path, type, status, config, tag_namespace, outcome_tags, delivery_method, delivery_config, loyalty_program_id, loyalty_points_per_play, auto_enroll_loyalty)
+           VALUES ($1, $2, $15, $3, $4, $14, $5, 'draft', $6, $7, $8, $9, $10, $11, $12, $13)"#
     )
     .bind(new_id)
     .bind(account_id)
@@ -579,6 +737,8 @@ pub async fn clone_campaign(
     .bind(original.loyalty_program_id)
     .bind(original.loyalty_points_per_play)
     .bind(original.auto_enroll_loyalty)
+    .bind(&clone_path)
+    .bind(workspace_id)
     .execute(&state.db)
     .await?;
 

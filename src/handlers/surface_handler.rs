@@ -654,21 +654,46 @@ pub async fn get_play_view(
                     .await?
             }
         },
-        Err(_) => match account_filter {
-            Some(aid) => {
-                sqlx::query(surface_campaign_sql!("slug", true))
-                    .bind(&id)
-                    .bind(aid)
-                    .fetch_optional(&state.db)
-                    .await?
+        // A campaign is addressed by its editable PATH; every link handed out before that column
+        // existed used the slug, so both resolve here. The macro key stays a compile-time literal
+        // (gate rule 5d): "slug", then "lower(path)".
+        Err(_) => {
+            let lower = id.to_ascii_lowercase();
+            match account_filter {
+                Some(aid) => {
+                    match sqlx::query(surface_campaign_sql!("slug", true))
+                        .bind(&id)
+                        .bind(aid)
+                        .fetch_optional(&state.db)
+                        .await?
+                    {
+                        Some(c) => Some(c),
+                        None => {
+                            sqlx::query(surface_campaign_sql!("lower(path)", true))
+                                .bind(&lower)
+                                .bind(aid)
+                                .fetch_optional(&state.db)
+                                .await?
+                        }
+                    }
+                }
+                None => {
+                    match sqlx::query(surface_campaign_sql!("slug", false))
+                        .bind(&id)
+                        .fetch_optional(&state.db)
+                        .await?
+                    {
+                        Some(c) => Some(c),
+                        None => {
+                            sqlx::query(surface_campaign_sql!("lower(path)", false))
+                                .bind(&lower)
+                                .fetch_optional(&state.db)
+                                .await?
+                        }
+                    }
+                }
             }
-            None => {
-                sqlx::query(surface_campaign_sql!("slug", false))
-                    .bind(&id)
-                    .fetch_optional(&state.db)
-                    .await?
-            }
-        },
+        }
     };
     let campaign =
         campaign.ok_or_else(|| AppError::NotFound("Active campaign not found".to_string()))?;

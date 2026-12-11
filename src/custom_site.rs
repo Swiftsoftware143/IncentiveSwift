@@ -32,7 +32,7 @@ use crate::state::AppState;
 #[derive(Debug, Serialize)]
 struct PublicCampaign {
     name: String,
-    slug: String,
+    path: String,
     kind: String,
 }
 
@@ -46,7 +46,7 @@ pub async fn root_page(
     // ONE resolver for both halves of a tenant's address (kanban t_a3b25c31): `<sub>.incentiveswift.com`
     // by `accounts.subdomain`, and any other host by a VERIFIED custom domain. An unknown host
     // resolves to `None` and answers 404 below — it never falls back to another tenant's content.
-    let served = crate::subdomains::tenant_for_host(&state.db, &host).await?;
+    let served = crate::subdomains::resolve_host(&state.db, &host).await?;
 
     let Some(served) = served else {
         // Not a tenant host. Nothing on this app serves "/" for the platform's own names (nginx
@@ -56,15 +56,16 @@ pub async fn root_page(
         return Ok((StatusCode::NOT_FOUND, Html(UNKNOWN_HOST_PAGE.to_string())).into_response());
     };
 
-    let workspace: Option<String> = sqlx::query_scalar("SELECT name FROM accounts WHERE id = $1")
-        .bind(served.tenant_id)
+    let workspace: Option<String> =
+        sqlx::query_scalar("SELECT name FROM workspaces WHERE id = $1")
+        .bind(served.workspace_id)
         .fetch_optional(&state.db)
         .await?;
     let workspace = workspace.unwrap_or_else(|| "Workspace".to_string());
 
     let campaigns = sqlx::query_as::<_, (String, String, String)>(
-        "SELECT name, slug, type FROM campaigns \
-          WHERE account_id = $1 AND status = 'active' \
+        "SELECT name, path, type FROM campaigns \
+          WHERE workspace_id = $1 AND status = 'active' \
             AND (starts_at IS NULL OR starts_at <= now()) \
             AND (ends_at IS NULL OR ends_at > now()) \
           ORDER BY created_at DESC LIMIT 60",
@@ -73,7 +74,7 @@ pub async fn root_page(
     .fetch_all(&state.db)
     .await?
     .into_iter()
-    .map(|(name, slug, kind)| PublicCampaign { name, slug, kind })
+    .map(|(name, path, kind)| PublicCampaign { name, path, kind })
     .collect::<Vec<_>>();
 
     let brand = branding::effective_branding(branding::load(&state.db, served.tenant_id).await);
@@ -155,7 +156,7 @@ fn render(
         <span class="card-name">{}</span>
         <span class="card-go">Open &rarr;</span>
       </a>"#,
-                    esc(&c.slug),
+                    esc(&c.path),
                     esc(&c.kind),
                     esc(&c.name)
                 )

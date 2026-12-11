@@ -57,6 +57,7 @@ pub mod branding;
 mod campaign_clock;
 mod campaign_emails;
 mod campaign_gallery;
+mod campaign_path;
 mod campaign_rules;
 pub mod compliance;
 mod compliance_events;

@@ -1128,7 +1128,7 @@ pub async fn get_campaign_iqs_questions(
     // Resolve campaign by slug or UUID
     let campaign = if let Ok(id) = uuid::Uuid::parse_str(&slug) {
         sqlx::query_as::<_, crate::db::campaigns::Campaign>(
-            r#"SELECT id, name, slug, type as "type", status,
+            r#"SELECT id, name, slug, path, type as "type", status,
                       config, tag_namespace,
                       outcome_tags,
                       delivery_method, delivery_config,
@@ -1148,7 +1148,7 @@ pub async fn get_campaign_iqs_questions(
     } else {
         // Fetch by slug — but we need account context for ownership
         sqlx::query_as::<_, crate::db::campaigns::Campaign>(
-            r#"SELECT id, name, slug, type as "type", status,
+            r#"SELECT id, name, slug, path, type as "type", status,
                       config, tag_namespace,
                       outcome_tags,
                       delivery_method, delivery_config,

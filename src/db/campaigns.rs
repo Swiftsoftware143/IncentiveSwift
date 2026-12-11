@@ -36,6 +36,14 @@ pub struct CreateCampaignInput {
     pub delivery_method: Option<String>,
     pub delivery_config: Option<JsonValue>,
     pub account_id: Uuid,
+    /// The workspace that owns it. The handler resolves the session's active workspace and the hard
+    /// block guarantees it has an address before this struct is built.
+    pub workspace_id: Uuid,
+    /// The campaign's public path segment (David, 2026-12-09). Stored, never a baked host; the
+    /// handler validates and checks uniqueness, the column is NOT NULL and the
+    /// `campaigns_account_path_uidx` index is the backstop. `None` on this INPUT means "use the
+    /// generated slug", which is what every pre-path caller and every clone wants.
+    pub path: Option<String>,
     pub loyalty_program_id: Option<Uuid>,
     pub loyalty_points_per_play: Option<i32>,
     pub auto_enroll_loyalty: Option<bool>,
@@ -52,6 +60,9 @@ pub struct Campaign {
     pub id: uuid::Uuid,
     pub name: String,
     pub slug: String,
+    /// The public path segment — what `/play/<segment>` matches on a tenant host. Backfilled from
+    /// `slug` by migrations/zzzzzzz_is47_campaign_path.sql and unique per account.
+    pub path: String,
     pub r#type: String,
     pub status: String,
     #[serde(rename = "config")]
@@ -62,6 +73,9 @@ pub struct Campaign {
     pub delivery_config: serde_json::Value,
     pub created_at: chrono::DateTime<chrono::Utc>,
     pub account_id: uuid::Uuid,
+    /// The WORKSPACE this campaign belongs to (David, 2026-12-11). Every campaign lives on its
+    /// workspace's address; the column is what makes "one workspace cannot see another's" true.
+    pub workspace_id: Option<uuid::Uuid>,
     /// Optional loyalty program linked to this campaign
     pub loyalty_program_id: Option<uuid::Uuid>,
     /// Points awarded per play that goes to the linked loyalty program
@@ -130,12 +144,13 @@ pub async fn clone_tag_namespace(
 /// Get a campaign by its slug.
 pub async fn get_campaign_by_slug(pool: &PgPool, slug: &str) -> Result<Campaign, AppError> {
     let campaign = sqlx::query_as::<_, Campaign>(
-        r#"SELECT id, name, slug, type as "type", status,
+        r#"SELECT id, name, slug, path, type as "type", status,
                   config, tag_namespace,
                   outcome_tags,
                   delivery_method, delivery_config,
                   created_at,
                   account_id,
+                  workspace_id,
                   loyalty_program_id,
                   loyalty_points_per_play,
                   auto_enroll_loyalty,
@@ -164,12 +179,13 @@ pub async fn get_campaign_by_slug_for_account(
     account_id: &Uuid,
 ) -> Result<Campaign, AppError> {
     let campaign = sqlx::query_as::<_, Campaign>(
-        r#"SELECT id, name, slug, type as "type", status,
+        r#"SELECT id, name, slug, path, type as "type", status,
                   config, tag_namespace,
                   outcome_tags,
                   delivery_method, delivery_config,
                   created_at,
                   account_id,
+                  workspace_id,
                   loyalty_program_id,
                   loyalty_points_per_play,
                   auto_enroll_loyalty,
@@ -204,12 +220,13 @@ pub async fn resolve_campaign_for_account(
     account_id: &Uuid,
 ) -> Result<Campaign, AppError> {
     let campaign = sqlx::query_as::<_, Campaign>(
-        r#"SELECT id, name, slug, type as "type", status,
+        r#"SELECT id, name, slug, path, type as "type", status,
                   config, tag_namespace,
                   outcome_tags,
                   delivery_method, delivery_config,
                   created_at,
                   account_id,
+                  workspace_id,
                   loyalty_program_id,
                   loyalty_points_per_play,
                   auto_enroll_loyalty,
@@ -229,12 +246,13 @@ pub async fn resolve_campaign_for_account(
 /// List campaigns scoped to an account.
 pub async fn list_campaigns(pool: &PgPool, account_id: &Uuid) -> Result<Vec<Campaign>, AppError> {
     let campaigns = sqlx::query_as::<_, Campaign>(
-        r#"SELECT id, name, slug, type as "type", status,
+        r#"SELECT id, name, slug, path, type as "type", status,
                   config, tag_namespace,
                   outcome_tags,
                   delivery_method, delivery_config,
                   created_at,
                   account_id,
+                  workspace_id,
                   loyalty_program_id,
                   loyalty_points_per_play,
                   auto_enroll_loyalty,
@@ -247,6 +265,37 @@ pub async fn list_campaigns(pool: &PgPool, account_id: &Uuid) -> Result<Vec<Camp
     .fetch_all(pool)
     .await?;
 
+    Ok(campaigns)
+}
+
+/// Campaigns belonging to ONE workspace — the console's list. The switcher changes which workspace
+/// the session is on, and this is the read that makes the change real: a second workspace must never
+/// see the first one's rows (David, 2026-12-11).
+pub async fn list_campaigns_for_workspace(
+    pool: &PgPool,
+    account_id: &Uuid,
+    workspace_id: &Uuid,
+) -> Result<Vec<Campaign>, AppError> {
+    let campaigns = sqlx::query_as::<_, Campaign>(
+        r#"SELECT id, name, slug, path, type as "type", status,
+                  config, tag_namespace,
+                  outcome_tags,
+                  delivery_method, delivery_config,
+                  created_at,
+                  account_id,
+                  workspace_id,
+                  loyalty_program_id,
+                  loyalty_points_per_play,
+                  auto_enroll_loyalty,
+                  iqs_funnel_id,
+                  starts_at, ends_at
+           FROM campaigns WHERE account_id = $1 AND workspace_id = $2
+           ORDER BY created_at DESC"#,
+    )
+    .bind(account_id)
+    .bind(workspace_id)
+    .fetch_all(pool)
+    .await?;
     Ok(campaigns)
 }
 
@@ -276,6 +325,10 @@ pub async fn create_campaign(
 
     // Generate slug from name
     let slug = generate_slug(&input.name);
+    // The public path defaults to that generated slug (every pre-path caller and every clone); a
+    // caller that named one has already had it normalised and checked free by the request door via
+    // src/campaign_path.rs. Stored lower-case, so the unique index sees one spelling.
+    let path = input.path.clone().unwrap_or_else(|| slug.clone());
 
     let id = Uuid::new_v4();
     let delivery_method = input
@@ -319,8 +372,8 @@ pub async fn create_campaign(
     };
 
     sqlx::query(
-        r#"INSERT INTO campaigns (id, account_id, name, slug, type, status, config, tag_namespace, outcome_tags, delivery_method, delivery_config, loyalty_program_id, loyalty_points_per_play, auto_enroll_loyalty, surface_config, iqs_funnel_id)
-           VALUES ($1, $2, $3, $4, $5, $16, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)"#
+        r#"INSERT INTO campaigns (id, account_id, workspace_id, name, slug, path, type, status, config, tag_namespace, outcome_tags, delivery_method, delivery_config, loyalty_program_id, loyalty_points_per_play, auto_enroll_loyalty, surface_config, iqs_funnel_id)
+           VALUES ($1, $2, $18, $3, $4, $17, $5, $16, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)"#
     )
     .bind(id)
     .bind(input.account_id)
@@ -338,9 +391,11 @@ pub async fn create_campaign(
     .bind(&surface_config)
     .bind(input.iqs_funnel_id.as_deref())
     .bind(status)
+    .bind(&path)
+    .bind(input.workspace_id)
     .execute(pool)
     .await
-    .map_err(map_campaign_write_violation)?;
+    .map_err(|e| map_campaign_write_violation(e, Some(&path)))?;
 
     // Fetch back the created campaign
     get_campaign_by_slug(pool, &slug).await
@@ -349,12 +404,13 @@ pub async fn create_campaign(
 /// Get a campaign by its id.
 pub async fn get_campaign_by_id(pool: &PgPool, id: &Uuid) -> Result<Campaign, AppError> {
     let campaign = sqlx::query_as::<_, Campaign>(
-        r#"SELECT id, name, slug, type as "type", status,
+        r#"SELECT id, name, slug, path, type as "type", status,
                   config, tag_namespace,
                   outcome_tags,
                   delivery_method, delivery_config,
                   created_at,
                   account_id,
+                  workspace_id,
                   loyalty_program_id,
                   loyalty_points_per_play,
                   auto_enroll_loyalty,
@@ -414,7 +470,14 @@ pub(crate) fn is_loyalty_program_fk_violation(
 /// `campaigns_iqs_funnel_id_uidx` (migrations/20261002_iqs_one_campaign_per_funnel.sql) can only
 /// fire when two writers race past the pre-check; without this mapping the loser would see a 500 for
 /// a request the API already knows how to explain.
-fn map_campaign_write_violation(e: sqlx::Error) -> AppError {
+fn map_campaign_write_violation(e: sqlx::Error, path: Option<&str>) -> AppError {
+    if crate::campaign_path::is_unique_violation(&e) {
+        // The index decided between two concurrent writers. The handler's pre-check names the
+        // winning campaign in the ordinary case; here the winner is not visible to this statement,
+        // so the sentence names the PATH and still answers 409 — never a 500, never an overwrite.
+        let segment = path.unwrap_or("this");
+        return AppError::Conflict(crate::campaign_path::refusal_taken(segment));
+    }
     if let sqlx::Error::Database(db) = &e {
         if db.constraint() == Some("campaigns_iqs_funnel_id_uidx") {
             return AppError::Conflict(
@@ -443,6 +506,10 @@ pub async fn update_campaign(
     loyalty_points_per_play: Option<i32>,
     auto_enroll_loyalty: Option<bool>,
     iqs_funnel_id: IqsGate,
+    // The public path, already normalised and checked free by the handler (src/campaign_path.rs).
+    // `None` leaves the column untouched, which is what every caller that does not edit the path
+    // wants — a rename of the NAME must never silently move a live link.
+    path: Option<&str>,
     // `active` / `paused`, already validated by the handler (cron 2026-11-16). `None` leaves the
     // column untouched — which is what every other caller of this function wants.
     status: Option<&str>,
@@ -458,6 +525,8 @@ pub async fn update_campaign(
     let new_loyalty_points_per_play =
         loyalty_points_per_play.unwrap_or(existing.loyalty_points_per_play);
     let new_auto_enroll_loyalty = auto_enroll_loyalty.unwrap_or(existing.auto_enroll_loyalty);
+    // A path edit is an explicit instruction; absent keeps the live link exactly where it is.
+    let new_path = path.unwrap_or(&existing.path);
     // Keep / Clear / Set — the three instructions the request boundary now distinguishes
     // (kanban t_6c8d8e40). `unwrap_or(existing)` used to collapse "null" into "absent" here.
     let new_iqs_funnel_id: Option<String> = match iqs_funnel_id {
@@ -474,6 +543,7 @@ pub async fn update_campaign(
                loyalty_points_per_play = $7,
                auto_enroll_loyalty = $8,
                iqs_funnel_id = $10,
+               path = $12,
                status = COALESCE($11, status)
            WHERE id = $9"#,
     )
@@ -488,9 +558,10 @@ pub async fn update_campaign(
     .bind(id)
     .bind(new_iqs_funnel_id)
     .bind(status)
+    .bind(new_path)
     .execute(pool)
     .await
-    .map_err(map_campaign_write_violation)?;
+    .map_err(|e| map_campaign_write_violation(e, Some(new_path)))?;
 
     get_campaign_by_id(pool, id).await
 }

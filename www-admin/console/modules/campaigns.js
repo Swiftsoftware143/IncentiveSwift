@@ -667,11 +667,12 @@ const Campaigns = () => {
           // typed Name was erased before Save could read either. Measured in real Chromium
           // 2026-09-26 (kanban t_f4aefe45): the editor could only ever create spin_wheel
           // campaigns. Same fix shape as the Tags modal (kanban t_286aead1).
-          const cf = viewState('campaign_form', { name: '', type: 'spin_wheel', tag_namespace: '', config: '' });
+          const cf = viewState('campaign_form', { name: '', type: 'spin_wheel', tag_namespace: '', path: '', config: '' });
           if (!st.campaignFormSeeded) {
             cf.name = st.editItem?.name || '';
             cf.type = st.editItem?.type || 'spin_wheel';
             cf.tag_namespace = st.editItem?.tag_namespace || '';
+            cf.path = st.editItem?.path || '';
             cf.config = st.editItem?.config ? JSON.stringify(st.editItem.config, null, 2) : JSON.stringify(MECHANIC_DEFAULT_CONFIG[cf.type] || {}, null, 2);
             st.campaignFormSeeded = true;
           }
@@ -681,6 +682,9 @@ const Campaigns = () => {
             if (!cf.name || !cf.name.trim()) { cf.formErr = 'Give this campaign a name so your customers can recognise it.'; renderApp(); return; }
             try { parsed = cf.config && cf.config.trim() ? JSON.parse(cf.config) : {}; } catch(err) { cf.formErr = 'The Config JSON is not valid — ' + err.message; renderApp(); return; }
             const payload = isEdit ? { name: cf.name, config: parsed } : { name: cf.name, type: cf.type, tag_namespace: cf.tag_namespace || (cf.name || 'campaign').toLowerCase().replace(/[^a-z0-9]+/g, '_'), config: parsed };
+            // The public address (bus 4885). Absent = the server uses the generated slug; a value
+            // is normalised and checked free there, and a taken path comes back as a sentence.
+            if (cf.path && cf.path.trim()) payload.path = cf.path.trim();
             save(payload);
           };
           // ── Long-form qualifier: sections (ordering-only overlay) ──────────────
@@ -739,6 +743,9 @@ const Campaigns = () => {
                 </select>
               </div>
               <div><label class="text-sm font-medium block mb-1">Tag Namespace</label><input class="input" value=${cf.tag_namespace} placeholder="e.g. Summer_Giveaway" disabled=${isEdit} onInput=${e => { cf.tag_namespace = e.target.value; }} /></div>
+              <div><label class="text-sm font-medium block mb-1">Public address (path)</label><input class="input" id="cfPath" value=${cf.path} placeholder="e.g. summer-giveaway" onInput=${e => { cf.path = e.target.value; }} />
+                <div class="text-xs text-gray-500">The last part of the player link: <b>/play/&lt;your-path&gt;</b> on your own workspace address. Blank uses the campaign&rsquo;s generated code. Choosing a new one moves the link &mdash; give the new address to anyone holding the old one. Two campaigns in one workspace cannot share a path.</div>
+              </div>
             </div>
             ${(cf.type === 'spin_wheel' || cf.type === 'scratch_card') && html`<div>
               <label class="text-sm font-medium block mb-1">Spins per visitor per day</label>
