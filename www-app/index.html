@@ -131,16 +131,15 @@
 <meta name="twitter:title" content="IncentiveSwift — Viral Campaigns & Loyalty Rewards">
 <meta name="twitter:description" content="Run viral giveaways and a loyalty programme your customers actually come back for. Sign in to your IncentiveSwift account.">
 <meta name="twitter:image" content="https://incentiveswift.com/assets/og-incentiveswift.png">
-<!-- The app root's own favicon pair (kanban t_81bbc2b6). app.incentiveswift.com answered
-     `404 text/html 162` for /favicon.ico and /favicon.svg and this shell declared no icon, so a real
-     Chromium load (the inline auth guard answers the root from /login.html) issued the browser's
-     automatic `GET /favicon.ico` and 404'd it on every page load
-     (/opt/swift/audits/t_81bbc2b6/10-chromium-before.txt). The mark is the app's OWN: a #EA1B2D disc,
-     the ink of the icon the console root already publishes — reproduced by bin/is-make-favicon.py
-     (its 16x16 face is pixel-identical to the console's published mask). Files are published by
-     bin/publish-incentiveswift-frontend.sh. -->
+<!-- The app root's own favicon set (kanban t_81bbc2b6, re-wired to the accepted mark in t_e0ca6157).
+     app.incentiveswift.com answered `404 text/html 162` for /favicon.ico and /favicon.svg before the
+     first wiring, so every real Chromium load issued the browser's automatic `GET /favicon.ico` and
+     got a 404. The files now carry the ACCEPTED mark (/opt/swift/brand/logos/incentiveswift):
+     ink tile + violet wheel, favicon.svg self-contained, favicon.ico 16/32/48/64 in one file, and the
+     180px apple-touch-icon. Published by bin/publish-incentiveswift-frontend.sh. -->
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="alternate icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
 body{font-family:Inter,system-ui,sans-serif;background:#f8fafc;min-height:100vh;display:flex;align-items:center;justify-content:center;margin:0}
 .card{background:#fff;border-radius:16px;box-shadow:0 4px 24px rgba(0,0,0,.08);padding:32px;width:100%;max-width:400px}
@@ -161,7 +160,7 @@ body{font-family:Inter,system-ui,sans-serif;background:#f8fafc;min-height:100vh;
     <div class="tab" onclick="switchTab('register')">Create Account</div>
   </div>
   <div style="text-align:center;margin-bottom:28px">
-    <h1 style="font-size:24px;font-weight:700;color:#1e293b;margin:0">IncentiveSwift</h1>
+    <img src="/logo-light-trim.png" alt="IncentiveSwift" style="width:150px;height:auto;display:block;margin:0 auto">
     <p style="color:#64748b;font-size:14px;margin:6px 0 0">Sign in to your account</p>
   </div>
   <div class="error" id="error"></div>

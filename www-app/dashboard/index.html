@@ -5,7 +5,22 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>IncentiveSwift — Dashboard</title>
 <script id="ws-theme-boot">(function(){try{var t=null;try{var m=document.cookie.match(/(?:^|;\s*)ws_theme=([^;]+)/);if(m)t=m[1];}catch(e){}if(!t){try{t=localStorage.getItem('ws_theme');}catch(e){}}if(t!=='dark'&&t!=='light'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches){t='dark';}if(t==='dark'||t==='light'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();</script>
+<!-- Accepted brand mark (kanban t_e0ca6157): the tab shows the ink tile + violet wheel, and iOS home
+     screens get the 180px touch icon. Files ship from this repo's www-app/ and are published by
+     bin/publish-incentiveswift-frontend.sh. -->
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="alternate icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
+/* Brand lockup in the console header: wordmark where there is room, mark alone when the header is
+   tight (<=480px). Two trims because the header flips with the theme; both carry no dead margin. */
+.brand{display:flex;align-items:center;gap:8px;text-decoration:none}
+.brand-logo{width:120px;height:auto;display:block}
+.brand-logo-dark{display:none}
+.brand-mark{width:28px;height:28px;display:none}
+html[data-theme="dark"] .brand-logo-light{display:none}
+html[data-theme="dark"] .brand-logo-dark{display:block}
+@media(max-width:480px){.brand .brand-logo{display:none!important}.brand .brand-mark{display:block}}
 body{font-family:Inter,system-ui,sans-serif;background:#f8fafc;margin:0}
 .header{background:#fff;border-bottom:1px solid #e2e8f0;padding:14px 24px;display:flex;justify-content:space-between;align-items:center}
 /* phone: this dashboard had NO breakpoint at all. The header is a nowrap flex row with 24px
@@ -87,7 +102,11 @@ html[data-theme="dark"] .ws-theme-toggle{background:#1a1d27;color:#e8eaed;border
 </head>
 <body>
 <div class="header">
-  <h1 style="font-size:18px;font-weight:700;color:#1e293b;margin:0">IncentiveSwift</h1>
+  <a class="brand" href="/dashboard/" aria-label="IncentiveSwift dashboard">
+    <img class="brand-logo brand-logo-light" src="/logo-light-trim.png" alt="IncentiveSwift">
+    <img class="brand-logo brand-logo-dark" src="/logo-dark-trim.png" alt="IncentiveSwift">
+    <img class="brand-mark" src="/mark.svg" alt="IncentiveSwift">
+  </a>
   <div style="display:flex;align-items:center;gap:12px">
     <!-- kanban t_4fcbe895 — the account's own face and TIER, from GET /api/v1/auth/me. This used to
          print the raw role word ("User") when the account had no name, which is the stray label the

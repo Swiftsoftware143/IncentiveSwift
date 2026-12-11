@@ -5,12 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
 <script id="fleet-theme-boot">(function(){try{var t=null;try{var m=document.cookie.match(/(?:^|;\s*)ws_theme=([^;]+)/);if(m)t=m[1];}catch(e){}if(t!=='dark'&&t!=='light'){try{t=localStorage.getItem('ws_theme');}catch(e){}}if(t!=='dark'&&t!=='light'){t=(window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t==='dark'?'dark':'light');}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
 <title>Login — IncentiveSwift</title>
-<!-- App-root favicon (kanban t_81bbc2b6): this is the page the app root's inline auth guard lands a
-     logged-out visitor on, so it is the document that issued the automatic `GET /favicon.ico` and
-     got a 404. Declaring the shipped pair suppresses that request entirely; the files answer 200 for
-     direct/legacy requests. Same mark the console root publishes (bin/is-make-favicon.py). -->
+<!-- App-root favicon (kanban t_81bbc2b6, accepted mark wired in t_e0ca6157): this is the page the
+     app root's inline auth guard lands a logged-out visitor on, so it is the document that issued the
+     automatic `GET /favicon.ico` and got a 404. Declaring the shipped set suppresses that request
+     entirely; the files answer 200 for direct/legacy requests. Ink tile + violet wheel, published by
+     bin/publish-incentiveswift-frontend.sh. -->
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="alternate icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:linear-gradient(135deg,#0b1220,#1e293b);display:flex;justify-content:center;align-items:center;min-height:100vh}
@@ -58,7 +60,7 @@ html[data-theme="dark"] .msg.n{background:rgba(245,158,11,.15);color:#fbbf24}
 <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Toggle day/night mode"><span id="theme-toggle-icon" aria-hidden="true">🌙</span><span id="theme-toggle-label">Night mode</span></button>
 <script id="fleet-theme-toggle">(function(){var b=document.getElementById('theme-toggle');if(!b)return;function p(){var d=document.documentElement.getAttribute('data-theme')==='dark';var i=document.getElementById('theme-toggle-icon');var l=document.getElementById('theme-toggle-label');if(i)i.textContent=d?'☀️':'🌙';if(l)l.textContent=d?'Day mode':'Night mode';}b.addEventListener('click',function(){var n=document.documentElement.getAttribute('data-theme')==='dark'?'light':'dark';document.documentElement.setAttribute('data-theme',n);try{localStorage.setItem('ws_theme',n);}catch(e){}try{document.cookie='ws_theme='+n+';path=/;max-age=31536000;SameSite=Lax';}catch(e){}p();});p();})();</script>
 <div class="c">
-<h1>IncentiveSwift</h1>
+<img src="/logo-light-trim.png" alt="IncentiveSwift" style="width:150px;height:auto;display:block;margin:0 auto 6px">
 <p class="sub">Viral Campaigns &amp; Loyalty Rewards Platform</p>
 <input id="e" type="email" placeholder="Email" autocomplete="email" aria-label="Email" onkeydown="if(event.key==='Enter'&&!document.getElementById('b').disabled){event.preventDefault();L();}">
 <input id="p" type="password" placeholder="Password" autocomplete="current-password" aria-label="Password" onkeydown="if(event.key==='Enter'&&!document.getElementById('b').disabled){event.preventDefault();L();}">

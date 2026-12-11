@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+<defs><mask id="starCutout" maskUnits="userSpaceOnUse" x="0" y="0" width="200" height="200"><rect width="200" height="200" fill="white"/><path fill="black" d="M100 73 L108.2 89.6 L126.5 92.3 L113.25 105.2 L116.4 123.4 L100 114.8 L83.6 123.4 L86.75 105.2 L73.5 92.3 L91.8 89.6 Z"/></mask></defs>
+<g mask="url(#starCutout)">
+  <path fill="#7C3AED" d="M100 12 A88 88 0 0 1 176.21 56 L138.11 78 A44 44 0 0 0 100 56 Z"/>
+  <path fill="#F59E0B" d="M176.21 56 A88 88 0 0 1 176.21 144 L138.11 122 A44 44 0 0 0 138.11 78 Z"/>
+  <path fill="#8B5CF6" d="M176.21 144 A88 88 0 0 1 23.79 144 L61.89 122 A44 44 0 0 0 138.11 122 Z"/>
+  <path fill="#7C3AED" d="M23.79 144 A88 88 0 0 1 23.79 56 L61.89 78 A44 44 0 0 0 61.89 122 Z"/>
+  <path fill="#7C3AED" d="M23.79 56 A88 88 0 0 1 100 12 L100 56 A44 44 0 0 0 61.89 78 Z"/>
+</g></svg>
