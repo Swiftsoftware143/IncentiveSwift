@@ -17,7 +17,19 @@ pub async fn add_security_headers(req: Request<Body>, next: Next) -> Result<Resp
         "X-Content-Type-Options",
         HeaderValue::from_static("nosniff"),
     );
-    headers.insert("X-Frame-Options", HeaderValue::from_static("DENY"));
+    // A handler that serves a page meant to be FRAMED (the signed embed path) hands us its own
+    // policy in `x-embed-csp`. Everything else keeps the platform default: deny framing, and a
+    // CSP that only allows our own origin. The marker header itself is removed so it never ships.
+    let embed_csp = headers.remove("x-embed-csp");
+    match embed_csp {
+        Some(csp) => {
+            headers.remove("X-Frame-Options");
+            headers.insert("Content-Security-Policy", csp);
+        }
+        None => {
+            headers.insert("X-Frame-Options", HeaderValue::from_static("DENY"));
+        }
+    }
     headers.insert(
         "Referrer-Policy",
         HeaderValue::from_static("strict-origin-when-cross-origin"),
@@ -27,13 +39,15 @@ pub async fn add_security_headers(req: Request<Body>, next: Next) -> Result<Resp
         "Strict-Transport-Security",
         HeaderValue::from_static("max-age=63072000; includeSubDomains; preload"),
     );
-    headers.insert(
-        "Content-Security-Policy",
-        HeaderValue::from_static(
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-             connect-src 'self'; frame-ancestors 'none'; form-action 'self'",
-        ),
-    );
+    if !headers.contains_key("Content-Security-Policy") {
+        headers.insert(
+            "Content-Security-Policy",
+            HeaderValue::from_static(
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+                 connect-src 'self'; frame-ancestors 'none'; form-action 'self'",
+            ),
+        );
+    }
 
     Ok(response)
 }

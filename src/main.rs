@@ -57,9 +57,15 @@ mod body_deadline;
 pub mod branding;
 mod campaign_clock;
 mod campaign_emails;
+/// Generic action -> reward engine (kanban t_570d3193).
+mod actions;
 mod campaign_gallery;
 mod campaign_path;
 mod campaign_rules;
+/// Cloudflare Turnstile on the public play door (kanban t_570d3193).
+mod captcha;
+/// Signed tokens: the embed page and the signed page-visit redirect (kanban t_570d3193).
+mod embed;
 pub mod compliance;
 mod compliance_events;
 mod config;
@@ -1810,6 +1816,55 @@ fn build_router(state: state::AppState) -> Router {
             "/api/v1/play/:id/earn/verify",
             post(handlers::viral_handler::verify_earn_action),
         )
+        // ── generic action -> reward model (kanban t_570d3193) ──────────────────────────────
+        // One row per action kind (verified purchase, quiz, page visit, webhook, daily streak).
+        // The completion door is PUBLIC and idempotent at the DATABASE: a retry is refused by
+        // UNIQUE(action_id, idempotency_key), never by a read-then-write in the handler.
+        .route(
+            "/api/v1/play/:id/actions/:action_id/complete",
+            post(handlers::actions_handler::public_complete),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/actions",
+            get(handlers::actions_handler::list_actions)
+                .post(handlers::actions_handler::create_action),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/actions/:action_id",
+            patch(handlers::actions_handler::update_action)
+                .delete(handlers::actions_handler::delete_action),
+        )
+        // Reward tiers: a threshold unlocks a reward; a coupon pool is popped atomically.
+        .route(
+            "/api/v1/campaigns/:slug/reward-tiers",
+            get(handlers::actions_handler::list_tiers).post(handlers::actions_handler::create_tier),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/reward-tiers/:tier_id/coupons",
+            post(handlers::actions_handler::add_coupons),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/reward-claims",
+            get(handlers::actions_handler::list_claims),
+        )
+        // Abuse evidence (hashed IP only) and the owner's decision on a held completion.
+        .route(
+            "/api/v1/campaigns/:slug/abuse-events",
+            get(handlers::actions_handler::list_abuse_events),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/abuse-events/:event_id/resolve",
+            post(handlers::actions_handler::resolve_abuse_event),
+        )
+        // The signed embed snippet: an iframe URL that expires, never an open campaign page.
+        .route(
+            "/api/v1/campaigns/:slug/embed-snippet",
+            get(handlers::actions_handler::embed_snippet),
+        )
+        // The embed itself and the signed page-visit redirect. Both PUBLIC: the signature is
+        // the credential, and it is verified before any campaign row is read.
+        .route("/embed/:slug", get(crate::embed::embed_page))
+        .route("/go/:token", get(crate::embed::visit_redirect))
         .route(
             "/api/v1/embed/campaign/all",
             get(handlers::surface_handler::get_embed_campaign_list),

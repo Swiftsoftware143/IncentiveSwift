@@ -197,8 +197,15 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // design — a participant has no operator session. Both handlers scope to the campaign's own
     // account; the answer that proves the action is never returned by the list.
     "/api/v1/play/:id/actions",
+    // The generic completion door (kanban t_570d3193): one POST, idempotent at the DATABASE.
+    // It has no read arm, so it cannot be listed method-blind by accident without a test leg.
+    "/api/v1/play/:id/actions/:action_id/complete",
     "/api/v1/play/:id/earn/verify",
     "/api/v1/play/:campaign_id/questions",
+    // The signed embed page and the signed page-visit redirect. The signature IS the credential
+    // and is verified before any campaign row is read (crate::embed).
+    "/embed/:slug",
+    "/go/:token",
     "/api/v1/embed/campaign/all",
     "/api/v1/embed/campaign/:slug",
     "/api/v1/embed/:id",

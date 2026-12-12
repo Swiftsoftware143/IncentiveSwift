@@ -96,6 +96,17 @@ impl CreditOutcome {
             fraud_reason: None,
         }
     }
+    /// Held for the owner instead of auto-approved: the evidence is ambiguous (a shared network),
+    /// so a human decides. No points move until they do.
+    fn pending_review(reason: &str) -> Self {
+        CreditOutcome {
+            status: "pending_review",
+            referrer_points: 0,
+            referee_points: 0,
+            milestone_bonus: 0,
+            fraud_reason: Some(reason.to_string()),
+        }
+    }
     fn refused(reason: &str) -> Self {
         CreditOutcome {
             status: "refused",
@@ -205,6 +216,7 @@ pub fn reason_label(reason: &str) -> &'static str {
     match reason {
         "self_referral" => "The friend is the sharer — a self-referral",
         "same_ip" => "The friend joined from the same IP address as the sharer",
+        "same_ip_subnet" => "Held for review: the friend joined from the sharer's own network",
         "velocity" => "Too many joined referrals from this code inside an hour",
         _ => "Refused by a referral abuse rule",
     }
@@ -234,6 +246,7 @@ pub async fn credit(state: &AppState, input: Credit<'_>) -> Result<CreditOutcome
             input.ip,
             "self_referral",
             "the earning contact owns this referral code",
+            false,
         )
         .await;
         return Ok(CreditOutcome::refused("self_referral"));
@@ -256,33 +269,39 @@ pub async fn credit(state: &AppState, input: Credit<'_>) -> Result<CreditOutcome
                 input.ip,
                 "self_referral",
                 "the friend's address is the code owner's own address",
+                false,
             )
             .await;
             return Ok(CreditOutcome::refused("self_referral"));
         }
     }
 
-    // 3. Same IP as the code owner's own last entry in this campaign.
+    // 3. Same IP / SUBNET as the code owner's own last entry in this campaign.
+    //
+    // David, 2026-12-12 (kanban t_570d3193): a shared office or mobile network is not proof of a
+    // double identity, so this arm no longer refuses outright — it HOLDS the reward for the owner
+    // (`pending_review`) and pays nobody until they decide. The exact-IP arm is unchanged in
+    // spirit: same address or same /24 (IPv4) / /64 (IPv6) is the trigger.
     if ladder.block_same_ip {
         if let (Some(ip), true) = (input.ip.map(str::trim), input.ip.is_some()) {
-            if !ip.is_empty()
-                && referrer_last_ip(&state.db, camp.id, referrer)
-                    .await
-                    .as_deref()
-                    == Some(ip)
-            {
-                record_flag(
-                    state,
-                    &camp,
-                    input.referral_id,
-                    input.earning_contact_id,
-                    input.referee_email,
-                    input.ip,
-                    "same_ip",
-                    "the friend arrived from the same IP as the code owner's last entry",
-                )
-                .await;
-                return Ok(CreditOutcome::refused("same_ip"));
+            if !ip.is_empty() {
+                if let Some(owner_ip) = referrer_last_ip(&state.db, camp.id, referrer).await {
+                    if crate::actions::same_subnet(ip, &owner_ip) {
+                        record_flag(
+                            state,
+                            &camp,
+                            input.referral_id,
+                            input.earning_contact_id,
+                            input.referee_email,
+                            input.ip,
+                            "same_ip_subnet",
+                            "the friend arrived from the same IP/subnet as the code owner's last entry",
+                            true,
+                        )
+                        .await;
+                        return Ok(CreditOutcome::pending_review("same_ip_subnet"));
+                    }
+                }
             }
         }
     }
@@ -302,6 +321,7 @@ pub async fn credit(state: &AppState, input: Credit<'_>) -> Result<CreditOutcome
                 "{recent} referrals from this code in the last hour (owner's ceiling {})",
                 ladder.velocity_per_hour
             ),
+            false,
         )
         .await;
         return Ok(CreditOutcome::refused("velocity"));
@@ -584,11 +604,12 @@ async fn record_flag(
     ip: Option<&str>,
     reason: &str,
     detail: &str,
+    pending: bool,
 ) {
     let r = sqlx::query(
         "INSERT INTO referral_fraud_flags \
-         (campaign_id, referral_id, account_id, referee_contact_id, referee_email, ip, reason, detail) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+         (campaign_id, referral_id, account_id, referee_contact_id, referee_email, ip, reason, detail, status) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(camp.id)
     .bind(referral_id)
@@ -598,17 +619,20 @@ async fn record_flag(
     .bind(ip)
     .bind(reason)
     .bind(detail)
+    .bind(if pending { "pending_review" } else { "open" })
     .execute(&state.db)
     .await;
 
-    // The referral itself wears the flag, so the stats screen can show "refused" without a join.
+    // The referral itself wears the flag, so the stats screen can show the state without a join.
+    // A held referral reads `pending_review`; a refused one keeps `flagged`.
     let _ = sqlx::query(
-        "UPDATE campaign_referrals SET fraud_status = 'flagged', referee_email = COALESCE($2, referee_email), \
+        "UPDATE campaign_referrals SET fraud_status = $4, referee_email = COALESCE($2, referee_email), \
                 signup_ip = COALESCE($3, signup_ip) WHERE id = $1",
     )
     .bind(referral_id)
     .bind(referee_email)
     .bind(ip)
+    .bind(if pending { "pending_review" } else { "flagged" })
     .execute(&state.db)
     .await;
 

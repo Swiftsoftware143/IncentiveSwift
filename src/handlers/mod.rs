@@ -13,6 +13,9 @@ pub use loyalty::*;
 pub mod loyalty_v2;
 pub use loyalty_v2::*;
 pub mod account_export;
+/// Generic action -> reward model, atomic coupon pools, abuse review and the signed embed
+/// snippet (kanban t_570d3193).
+pub mod actions_handler;
 pub mod admin_handler;
 pub mod api_keys;
 pub mod auth_handler;

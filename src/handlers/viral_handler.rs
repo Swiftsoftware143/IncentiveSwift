@@ -22,6 +22,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sqlx::Row;
 use uuid::Uuid;
 
 // ---------------------------------------------------------------------------
@@ -676,11 +677,53 @@ pub async fn public_campaign_actions(
         None => (0, 0),
     };
 
+    let generic_rows = sqlx::query(
+        "SELECT a.id, a.action_type, a.label, a.description, a.points, a.cooldown_seconds,
+                a.max_completions,
+                (SELECT COUNT(*) FROM campaign_action_completions c
+                  WHERE c.action_id = a.id AND c.contact_id = $2 AND c.status = 'awarded') AS done
+           FROM campaign_actions a
+          WHERE a.campaign_id = $1 AND a.is_active
+          ORDER BY a.created_at",
+    )
+    .bind(campaign.id)
+    .bind(contact_id)
+    .fetch_all(&state.db)
+    .await
+    .unwrap_or_default();
+    let generic: Vec<Value> = generic_rows
+        .iter()
+        .map(|r| {
+            let done: i64 = r.get("done");
+            let max: i32 = r.get("max_completions");
+            json!({
+                "id": r.get::<Uuid, _>("id"),
+                "action_type": r.get::<String, _>("action_type"),
+                "label": r.get::<String, _>("label"),
+                "description": r.get::<String, _>("description"),
+                "points": r.get::<i32, _>("points"),
+                "cooldown_seconds": r.get::<i32, _>("cooldown_seconds"),
+                "max_completions": max,
+                "completed": done,
+                "available": done < max as i64,
+            })
+        })
+        .collect();
+
     Ok(Json(json!({
         "campaign": { "id": campaign.id, "slug": campaign.slug, "name": campaign.name },
         "actions": actions,
         "points_balance": balance,
         "lifetime_points": lifetime,
+        // The generic action model (kanban t_570d3193): the five adopted types live in
+        // `campaign_actions`, completed through POST /play/:slug/actions/:id/complete.
+        "generic_actions": generic,
+        // Turnstile, when a campaign asks for it. The site key is public by design; the play page
+        // renders the widget only when `required` is true.
+        "captcha": {
+            "required": crate::captcha::required_for(&campaign.config),
+            "site_key": crate::captcha::site_key(),
+        },
     })))
 }
 
