@@ -14,7 +14,7 @@ use crate::error::AppError;
 use crate::state::AppState;
 use axum::{
     extract::{Path, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -243,7 +243,7 @@ pub async fn visit_redirect(
                 .into_response(),
             }
         }
-        Ok(o) => Html(format!(
+        Ok(o) => Html(String::from(
             "<!doctype html><meta charset=\"utf-8\"><title>Visit recorded</title>\
              <body style=\"font:16px/1.6 system-ui,sans-serif;max-width:34rem;margin:4rem auto;padding:0 1rem\">\
              <h1>Visit recorded</h1><p>This visit is waiting for the campaign owner to review it.</p></body>"

@@ -164,6 +164,7 @@ fn limit(config: &Value, key: &str, default: i64) -> i64 {
 }
 
 /// Judge, then pay.
+#[allow(unused_assignments)] // values are seeded then overwritten on every path
 pub async fn complete(
     state: &AppState,
     input: CompleteInput<'_>,
