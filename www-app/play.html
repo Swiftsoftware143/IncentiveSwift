@@ -147,6 +147,18 @@ label.opt:hover{border-color:var(--brand)}
       <p class="boardnote" id="myPoints"></p>
     </div>
 
+    <!-- Points tasks (generic action -> reward model, kanban t_570d3193). These are the campaign's
+         OWN actions — a verified purchase, a quiz, a signed page visit, a webhook event, a daily
+         streak — each worth points, each completeable once unless the owner allowed more. Read from
+         GET /api/v1/play/<slug>/tasks. Hidden while the campaign defines none. -->
+    <div class="boardwrap" id="tasksWrap" style="display:none">
+      <h2>Ways to earn points</h2>
+      <div id="tasksList"></div>
+      <p class="boardnote" id="tasksNote"></p>
+      <div class="boardnote" id="tasksRewards" style="display:none"></div>
+      <div id="turnstileBox" style="margin-top:10px"></div>
+    </div>
+
     <!-- The campaign's points board. `GET /api/v1/campaigns/<slug>/leaderboard` is public and has
          existed since the viral mechanic shipped, but NO surface ever called it — the operator could
          pick "Leaderboard" in the campaign editor and the people playing saw nothing. Rendered here;
@@ -163,7 +175,7 @@ label.opt:hover{border-color:var(--brand)}
 
 <script>
 (function () {
-  var slug = decodeURIComponent(window.location.pathname.replace(/^\/play\//, '').replace(/\/+$/, ''));
+  var slug = window.__PLAY_SLUG || decodeURIComponent(window.location.pathname.replace(/^\/play\//, '').replace(/\/+$/, ''));
   var api = window.location.origin + '/api/v1';
 
   // ── KIOSK MODE (kanban t_3afd8d6a) ───────────────────────────────────────────────────────────
@@ -919,6 +931,142 @@ label.opt:hover{border-color:var(--brand)}
       .catch(function () { btn.disabled = false; say('Could not reach the campaign service.', false); });
   }
 
+  // ── POINTS TASKS (generic action -> reward model, kanban t_570d3193) ─────────────────────────
+  // The campaign's own actions, read from GET /api/v1/play/<slug>/tasks, completed through
+  // POST /api/v1/play/<slug>/actions/<action_id>/complete. The DATABASE is the guard on a retry
+  // (UNIQUE(action_id, idempotency_key)), so a double press shows the server's own sentence rather
+  // than paying twice. Turnstile is rendered only when the campaign asks for it and the platform
+  // has a site key; the token travels with the completion.
+  var tasksState = { captchaRequired: false, siteKey: '', token: '', widget: null };
+
+  function ensureTurnstile() {
+    if (!tasksState.captchaRequired || !tasksState.siteKey) { return; }
+    if (window.turnstile) { renderTurnstile(); return; }
+    var s = document.createElement('script');
+    s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    s.async = true;
+    s.defer = true;
+    s.onload = renderTurnstile;
+    document.head.appendChild(s);
+  }
+
+  function renderTurnstile() {
+    var box = el('turnstileBox');
+    if (!box || !window.turnstile || tasksState.widget !== null) { return; }
+    try {
+      tasksState.widget = window.turnstile.render(box, {
+        sitekey: tasksState.siteKey,
+        callback: function (t) { tasksState.token = t; },
+        'expired-callback': function () { tasksState.token = ''; }
+      });
+    } catch (e) { /* a blocked script never stops the page rendering */ }
+  }
+
+  function tasksSay(msg, tone) {
+    var note = el('tasksNote');
+    if (!note) { return; }
+    note.textContent = msg;
+    note.style.color = tone === 'ok' ? '#047857' : (tone === 'wait' ? '#b45309' : '#b91c1c');
+  }
+
+  function loadTasks() {
+    if (!campaign || !campaign.slug) { return; }
+    var email = actionEmail();
+    var url = api + '/play/' + encodeURIComponent(campaign.slug) + '/tasks' +
+      (email ? '?email=' + encodeURIComponent(email) : '');
+    fetch(url)
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        var wrap = el('tasksWrap'), list = el('tasksList');
+        if (!wrap || !list) { return; }
+        var tasks = (d && d.tasks) || [];
+        if (!tasks.length) { wrap.style.display = 'none'; return; }
+        if (!d.known_player && email) {
+          tasksSay('Enter the email you played with above, then press a task to collect its points.', 'wait');
+        }
+        list.innerHTML = tasks.map(function (t) {
+          var done = t.mine_awarded > 0 && !t.can_complete;
+          var pts = Number(t.points || 0) + ' pts';
+          return '<div class="boardrow" style="align-items:center;gap:10px">' +
+            '<span class="boardname" style="flex:1">' + escapeHtml(t.label || 'Task') +
+            (t.description ? '<div style="font-size:12px;color:#64748b;font-weight:400">' +
+              escapeHtml(t.description) + '</div>' : '') +
+            '</span><span class="boardpts">' + pts + '</span>' +
+            (done ? '<span class="boardpts" style="color:#047857">✓ earned</span>' :
+              '<button type="button" class="codeBtn" data-task="' + escapeHtml(t.id) + '"' +
+              ' data-label="' + escapeHtml(t.label || '') + '"' +
+              (t.can_complete ? '' : ' disabled') + '>' +
+              (t.blocked_reason === 'cooldown' ? 'Wait a bit' : (t.can_complete ? 'Do it' : 'Done')) +
+              '</button>') +
+            (t.mine_pending > 0 ? '<span class="boardpts" style="color:#b45309">under review</span>' : '') +
+            '</div>';
+        }).join('');
+        Array.prototype.forEach.call(list.querySelectorAll('button[data-task]'), function (btn) {
+          btn.addEventListener('click', function () { completeTask(btn); });
+        });
+        var rw = el('tasksRewards');
+        if (rw) {
+          var rewards = (d && d.rewards) || [];
+          if (rewards.length) {
+            rw.innerHTML = 'Rewards: ' + rewards.map(function (r) {
+              return escapeHtml(r.threshold_points + ' pts → ' + (r.reward || r.name));
+            }).join(' · ') + (d.known_player ? ' &nbsp;·&nbsp; your balance: ' + Number(d.balance || 0) + ' pts' : '');
+            rw.style.display = 'block';
+          } else { rw.style.display = 'none'; }
+        }
+        tasksState.captchaRequired = !!(d && d.captcha_required);
+        tasksState.siteKey = (d && d.captcha_site_key) || '';
+        ensureTurnstile();
+        wrap.style.display = 'block';
+      })
+      .catch(function () { /* an extra, never break the play page over it */ });
+  }
+
+  function completeTask(btn) {
+    var id = btn.getAttribute('data-task');
+    var email = actionEmail();
+    if (!email) {
+      tasksSay('Enter your email in the form above first, then press the task again.', 'bad');
+      return;
+    }
+    if (tasksState.captchaRequired && !tasksState.token) {
+      tasksSay('Tick the human check below, then press the task again.', 'bad');
+      return;
+    }
+    var payload = { email: email };
+    if (tasksState.token) { payload.turnstile_token = tasksState.token; }
+    btn.disabled = true;
+    submitPost(api + '/play/' + encodeURIComponent(campaign.slug) + '/actions/' +
+      encodeURIComponent(id) + '/complete', payload)
+      .then(function (res) {
+        btn.disabled = false;
+        if (!res.ok) {
+          tasksSay((res.data && (res.data.error || res.data.message)) || 'That task could not be completed.', 'bad');
+          return;
+        }
+        var d = res.data || {};
+        if (d.status === 'pending_review') {
+          tasksSay('Thanks — this one is waiting for the campaign owner to review it before points are added.', 'wait');
+        } else if (d.status === 'duplicate') {
+          tasksSay(d.reason || 'You have already had the points for this one.', 'wait');
+        } else {
+          var extra = (d.rewards || []).map(function (r) {
+            if (!r.reward) { return ''; }
+            return ' Reward: ' + r.reward + (r.code ? ' — your code ' + r.code : ' (the owner will send it)');
+          }).join('');
+          tasksSay('✅ ' + Number(d.points_awarded || 0) + ' points earned — you now have ' +
+            Number(d.new_balance || 0) + '.' + extra, 'ok');
+        }
+        if (window.turnstile && tasksState.widget !== null) {
+          try { window.turnstile.reset(tasksState.widget); } catch (e) { /* ignore */ }
+          tasksState.token = '';
+        }
+        loadTasks();
+        loadLeaderboard();
+      })
+      .catch(function () { btn.disabled = false; tasksSay('Could not reach the campaign service.', 'bad'); });
+  }
+
   function loadLeaderboard() {
     if (!campaign || !campaign.slug) { return; }
     fetch(api + '/campaigns/' + encodeURIComponent(campaign.slug) + '/leaderboard?limit=10')
@@ -1053,6 +1201,7 @@ label.opt:hover{border-color:var(--brand)}
       loadLeaderboard();
       // What a participant can DO to earn — the participant half of the operator's "Actions & Codes".
       loadActions();
+      loadTasks();
       // What this device's player already won, if anything.
       showLastWin();
     })

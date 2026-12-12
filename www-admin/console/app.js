@@ -23,6 +23,7 @@ const MODULES = [
   './modules/kiosk.js',
   './modules/referral-ladder.js',
   './modules/referral-fraud.js',
+  './modules/growth.js',
   './modules/referral-credits.js',
   './modules/badges.js',
   './modules/vip-tiers.js',
@@ -45,7 +46,7 @@ const MODULES = [
  * version suffix makes every module a NEW cache key, which the edge has to fetch from this origin.
  * Bump CACHE_BUST on every console publish; it costs one cold fetch per module, once.
  * (kanban t_6a859a59) */
-const CACHE_BUST = '?v=20261212a';
+const CACHE_BUST = '?v=20261212b';
 
 for (const m of MODULES) {
   try {

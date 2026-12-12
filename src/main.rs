@@ -1858,6 +1858,12 @@ fn build_router(state: state::AppState) -> Router {
             "/api/v1/play/:id/actions/:action_id/complete",
             post(handlers::actions_handler::public_complete),
         )
+        // What a participant can earn, for the player to RENDER. Without this read the action model
+        // existed only behind the completion POST (front-door rule, kanban t_570d3193).
+        .route(
+            "/api/v1/play/:id/tasks",
+            get(handlers::actions_handler::public_tasks),
+        )
         .route(
             "/api/v1/campaigns/:slug/actions",
             get(handlers::actions_handler::list_actions)

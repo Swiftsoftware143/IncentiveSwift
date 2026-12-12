@@ -707,6 +707,145 @@ pub async fn resolve_abuse_event(
 // ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
+pub struct TasksQuery {
+    /// The email the visitor typed. Omitted = an anonymous read: the tasks are shown, progress is
+    /// not (there is nobody to show it for).
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
+/// `GET /api/v1/play/:slug/tasks` — what a participant can earn on this campaign.
+///
+/// The play page must be able to LIST a campaign's generic actions: without this read the only
+/// door was the completion POST, so the adopted action model existed on the server and nowhere a
+/// participant could see it (kanban t_570d3193, front-door rule). It exposes nothing an operator
+/// owns — the campaign's own labels/points, and the visitor's OWN progress for the email they
+/// typed. `can_complete` is computed from the same counters the completion door enforces, so the
+/// button is disabled for the reason the server would refuse with.
+pub async fn public_tasks(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    axum::extract::Query(q): axum::extract::Query<TasksQuery>,
+) -> Result<Json<Value>, AppError> {
+    let campaign = crate::db::campaigns::get_campaign_by_slug(&state.db, &slug).await?;
+    if campaign.status != "active" {
+        return Err(AppError::BadRequest(
+            "This campaign is not live, so its points tasks cannot be shown.".to_string(),
+        ));
+    }
+    let email = q.email.as_deref().map(str::trim).filter(|e| !e.is_empty());
+    let contact_id: Option<Uuid> = match email {
+        Some(e) => {
+            sqlx::query_scalar::<_, Uuid>(
+                "SELECT c.id FROM contacts c JOIN contact_tenants ct ON ct.contact_id = c.id
+                  WHERE lower(c.email) = lower($1) AND ct.account_id = $2 LIMIT 1",
+            )
+            .bind(e)
+            .bind(campaign.account_id)
+            .fetch_optional(&state.db)
+            .await?
+        }
+        None => None,
+    };
+
+    let rows = sqlx::query(
+        "SELECT a.id, a.action_type, a.label, a.description, a.points, a.cooldown_seconds,
+                a.max_completions, a.config,
+                (SELECT COUNT(*) FROM campaign_action_completions c
+                  WHERE c.action_id = a.id AND c.contact_id = $2 AND c.status = 'awarded')
+                    AS my_awarded,
+                (SELECT COUNT(*) FROM campaign_action_completions c
+                  WHERE c.action_id = a.id AND c.contact_id = $2 AND c.status = 'pending_review')
+                    AS my_pending,
+                (SELECT MAX(c.created_at) FROM campaign_action_completions c
+                  WHERE c.action_id = a.id AND c.contact_id = $2) AS my_last
+           FROM campaign_actions a
+          WHERE a.campaign_id = $1 AND a.is_active = true
+          ORDER BY a.points DESC, a.created_at",
+    )
+    .bind(campaign.id)
+    .bind(contact_id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let awarded: i64 = r.get("my_awarded");
+            let pending: i64 = r.get("my_pending");
+            let max: i32 = r.get("max_completions");
+            let cooldown: i32 = r.get("cooldown_seconds");
+            let last: Option<chrono::DateTime<chrono::Utc>> = r.get("my_last");
+            let cooling = match (cooldown, last) {
+                (0, _) | (_, None) => false,
+                (secs, Some(t)) => {
+                    (chrono::Utc::now() - t).num_seconds() < i64::from(secs)
+                }
+            };
+            let exhausted = awarded >= i64::from(max);
+            json!({
+                "id": r.get::<Uuid, _>("id"),
+                "action_type": r.get::<String, _>("action_type"),
+                "label": r.get::<String, _>("label"),
+                "description": r.get::<String, _>("description"),
+                "points": r.get::<i32, _>("points"),
+                "cooldown_seconds": cooldown,
+                "max_completions": max,
+                "config": r.get::<Value, _>("config"),
+                "mine_awarded": awarded,
+                "mine_pending": pending,
+                "can_complete": !exhausted && !cooling,
+                "blocked_reason": if exhausted { "done" } else if cooling { "cooldown" } else { "" },
+            })
+        })
+        .collect();
+
+    let balance: i32 = match contact_id {
+        Some(cid) => sqlx::query_scalar(
+            "SELECT COALESCE(SUM(delta), 0)::int FROM campaign_points_ledger
+              WHERE campaign_id = $1 AND contact_id = $2",
+        )
+        .bind(campaign.id)
+        .bind(cid)
+        .fetch_one(&state.db)
+        .await
+        .unwrap_or(0),
+        None => 0,
+    };
+
+    // The threshold rewards on offer, so the player sees what the points are FOR (never the codes
+    // themselves — a code is only ever revealed by a claim).
+    let tiers = sqlx::query(
+        "SELECT name, reward_label, threshold_points
+           FROM campaign_reward_tiers
+          WHERE campaign_id = $1 AND is_active = true
+          ORDER BY threshold_points ASC",
+    )
+    .bind(campaign.id)
+    .fetch_all(&state.db)
+    .await?;
+    let rewards: Vec<Value> = tiers
+        .iter()
+        .map(|r| {
+            json!({
+                "name": r.get::<String, _>("name"),
+                "reward": r.get::<String, _>("reward_label"),
+                "threshold_points": r.get::<i32, _>("threshold_points"),
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "campaign": { "id": campaign.id, "slug": campaign.slug, "name": campaign.name },
+        "known_player": contact_id.is_some(),
+        "balance": balance,
+        "tasks": items,
+        "rewards": rewards,
+        "count": items.len(),
+    })))
+}
+
+#[derive(Deserialize)]
 pub struct CompleteBody {
     #[serde(default)]
     pub contact_id: Option<String>,

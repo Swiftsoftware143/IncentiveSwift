@@ -768,6 +768,16 @@ pub async fn get_play_view(
         "company": company_info,
     });
 
+    // Turnstile (adopted gap 4, kanban t_570d3193): the play shell renders Cloudflare's widget only
+    // when this campaign asks for it AND the platform has a public site key. Both values are public
+    // by design; the SECRET never leaves the server, and the door fails closed when it is missing.
+    if crate::captcha::required_for(&config) {
+        payload["captcha_required"] = json!(true);
+        if let Some(key) = crate::captcha::site_key() {
+            payload["captcha_site_key"] = json!(key);
+        }
+    }
+
     // The flag the play shell reads before it shows the Play button (see the computation above).
     if needs_prize_pool {
         payload["playable"] = json!(!prize_pool_empty);
