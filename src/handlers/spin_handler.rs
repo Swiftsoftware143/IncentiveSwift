@@ -351,6 +351,14 @@ pub async fn spin(
         result.total_spins
     );
 
+    // Logic-based completion redirects (kanban t_0e525c6f): loaded HERE, while `state` is still
+    // ours — the win arm below moves it into a spawned integration task, and the response is built
+    // after that. Resolved later, at the response, so it runs after the prize is stored.
+    let redirect_rules = crate::campaign_redirects::load(&state.db, &campaign.id)
+        .await
+        .unwrap_or_default();
+    let campaign_slug_for_redirect = campaign.slug.clone();
+
     // CoreSwift lead sync (kanban t_4b20c221): the spin/prize-draw mechanic is a customer-capture
     // door. The interest tag is the campaign name verbatim (the thing the customer responded to);
     // the draw outcome rides in `fields`, and the operator's own entry-form answers (answers._custom,
@@ -650,6 +658,49 @@ pub async fn spin(
             )
             .await;
         });
+    }
+
+    // Logic-based completion redirect (kanban t_0e525c6f). Runs for a LOSS as well as a win — a
+    // losing segment can carry its own destination — and AFTER the prize draw, the redemption code,
+    // the entry and the delivery above, so a redirect can never cost a prize or a lead. A matching
+    // rule beats the delivery redirect; with no rule the delivery redirect (if any) stands, exactly
+    // as before. `{code}`, `{prize_label}` and `{contact_id}` are filled the same way the delivery
+    // arm fills them, so a rule URL can carry the redemption code to the next page.
+    {
+        let rules = &redirect_rules;
+        let completion = crate::campaign_redirects::Completion {
+            answers: Vec::new(),
+            score_percent: 0.0,
+            outcome: if result.won { "won" } else { "lost" }.to_string(),
+            segment_id: Some(result.prize_id.clone()),
+            total_spins: result.total_spins,
+        };
+        let host = headers
+            .get("host")
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or("")
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        let path = format!("/play/{}", campaign_slug_for_redirect);
+        if let Some((url, rule_id)) =
+            crate::campaign_redirects::resolve_destination(rules, &completion, &host, &path)
+        {
+            let filled = url
+                .replace("{code}", redemption_code.as_deref().unwrap_or(""))
+                .replace("{prize_label}", &result.prize_label)
+                .replace("{contact_id}", &contact_id.to_string());
+            tracing::info!(
+                "spin campaign={} contact={} segment={} rule={} -> {}",
+                campaign_slug_for_redirect,
+                contact_id,
+                result.prize_id,
+                rule_id,
+                filled
+            );
+            redirect_url = Some(filled);
+        }
     }
 
     // Build response

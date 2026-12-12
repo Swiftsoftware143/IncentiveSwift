@@ -670,6 +670,52 @@ pub async fn submit_quiz(
         }
     };
 
+    // Logic-based completion redirect (kanban t_0e525c6f). Evaluated LAST — after the entry, the
+    // score, the tags, the lead, the mail, the CRM push and the automations above — because a
+    // redirect must never cost a lead. A rule the operator configured for THIS campaign beats the
+    // campaign's own delivery redirect; when no rule matches, that delivery redirect (if any) stands,
+    // exactly as before.
+    let redirect_url = {
+        let rules = crate::campaign_redirects::load(&state.db, &campaign.id)
+            .await
+            .unwrap_or_default();
+        let completion = crate::campaign_redirects::Completion {
+            answers: answer_inputs
+                .iter()
+                .map(|a| (a.question_id, a.value.clone()))
+                .collect(),
+            score_percent: percentage,
+            outcome: if passed {
+                "qualified".to_string()
+            } else {
+                "disqualified".to_string()
+            },
+            segment_id: None,
+            total_spins: 0,
+        };
+        let host = headers
+            .get("host")
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or("")
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_string();
+        let path = format!("/play/{}", campaign.slug);
+        match crate::campaign_redirects::resolve_destination(&rules, &completion, &host, &path) {
+            Some((url, rule_id)) => {
+                tracing::info!(
+                    "quiz entry {}: redirect rule {} sends this visitor to {}",
+                    entry_id,
+                    rule_id,
+                    url
+                );
+                Some(url)
+            }
+            None => delivery.redirect_url.clone(),
+        }
+    };
+
     let result = QuizResult {
         score,
         max_score,
@@ -679,7 +725,7 @@ pub async fn submit_quiz(
         persona_tag,
         entry_id,
         crm_fields,
-        redirect_url: delivery.redirect_url.clone(),
+        redirect_url,
         referral_code,
         referral_link,
     };

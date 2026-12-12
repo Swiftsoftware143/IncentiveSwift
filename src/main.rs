@@ -61,6 +61,9 @@ mod campaign_clock;
 mod campaign_emails;
 mod campaign_gallery;
 mod campaign_path;
+/// Logic-based completion redirects (kanban t_0e525c6f) — the bin crate declares its own module
+/// tree, so this must appear here as well as in `lib.rs`.
+pub mod campaign_redirects;
 mod campaign_rules;
 /// Cloudflare Turnstile on the public play door (kanban t_570d3193).
 mod captcha;
@@ -521,6 +524,18 @@ fn build_router(state: state::AppState) -> Router {
             "/api/v1/campaigns/:slug/prize-pool",
             get(handlers::prize_pool_handler::get_prize_pool)
                 .put(handlers::prize_pool_handler::set_prize_pool),
+        )
+        // Logic-based completion redirects (kanban t_0e525c6f): the console's Redirects panel reads
+        // and replaces the rule set here, and previews a destination with the SAME matcher the play
+        // doors run at completion.
+        .route(
+            "/api/v1/campaigns/:slug/redirects",
+            get(handlers::campaign_redirects_handler::get_redirects)
+                .put(handlers::campaign_redirects_handler::replace_redirects),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/redirects/preview",
+            post(handlers::campaign_redirects_handler::preview_redirect),
         )
         .route(
             "/api/v1/campaigns/subdomain/:t_slug",

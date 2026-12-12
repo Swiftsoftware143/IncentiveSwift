@@ -122,7 +122,7 @@ const FONT_OPTIONS = [
 
 
 const Campaigns = () => {
-  const st = viewState('campaigns', { list: [], showModal: false, editItem: null, search: '', theme: null, themeErr: '', themeSaved: '', embedItem: null, embed: null, embedErr: '', embedCopied: '', deliveryItem: null, deliveryLegs: null, deliveryTargets: null, deliveryErr: '', deliverySaved: '', boostItem: null, boostCfg: null, boostLoaded: false, boostOn: false, boostType: 'dining_voucher', boostAmount: '50', boostDest: '', boostSender: '', boostBusiness: '', boostWin: true, boostRedeem: true, boostDests: null, boostDestsErr: '', boostErr: '', boostSaved: '', fieldsItem: null, fields: null, fieldsErr: '', fieldsSaved: '', fieldsForm: { field_label: '', field_type: 'text', required: false, options: '' }, cloneMsg: '', cloneErr: '', linkItem: null, links: null, linkTargets: null, linkErr: '', linkMsg: '', linkPick: '', linkSaving: false, drawItem: null, drawEntries: null, drawErr: '', drawMsg: '' });
+  const st = viewState('campaigns', { list: [], showModal: false, editItem: null, search: '', theme: null, themeErr: '', themeSaved: '', embedItem: null, embed: null, embedErr: '', embedCopied: '', deliveryItem: null, deliveryLegs: null, deliveryTargets: null, deliveryErr: '', deliverySaved: '', boostItem: null, boostCfg: null, boostLoaded: false, boostOn: false, boostType: 'dining_voucher', boostAmount: '50', boostDest: '', boostSender: '', boostBusiness: '', boostWin: true, boostRedeem: true, boostDests: null, boostDestsErr: '', boostErr: '', boostSaved: '', fieldsItem: null, fields: null, fieldsErr: '', fieldsSaved: '', fieldsForm: { field_label: '', field_type: 'text', required: false, options: '' }, cloneMsg: '', cloneErr: '', linkItem: null, links: null, linkTargets: null, linkErr: '', linkMsg: '', linkPick: '', linkSaving: false, drawItem: null, drawEntries: null, drawErr: '', drawMsg: '', redirectsItem: null, redirects: null, redirectsErr: '', redirectsMsg: '', redirectDraft: null, redirectChoices: null, redirectFallback: null, redirectPreview: null, redirectPreviewErr: '' });
   // A quiz campaign keeps its questions in the `questions` table (POST /campaigns/:slug/questions),
   // so the list payload cannot carry a count. Ask each quiz's OWN endpoint once per screen load and
   // stamp `question_count` on the row, so `needsQuizQuestions` can warn before the link is shared.
@@ -613,6 +613,174 @@ const Campaigns = () => {
     </div>`;
   };
 
+  // ── Redirects: where a visitor goes when they finish (kanban t_0e525c6f) ─────
+  // David: "if they answer the question a certain way they get redirected one way or the other …
+  // with spin the wheel … when they land on a win give them two different types of wins … whichever
+  // one they land on, they get redirected to a particular place." One row per TRIGGER lives in
+  // campaign_redirects; the play doors resolve it SERVER-SIDE after the entry, score, lead and prize
+  // are written, so a redirect can never cost a lead. This panel is the table's only writer.
+  const REDIRECT_KINDS = [
+    { id: 'answer', label: 'They answer a question a certain way' },
+    { id: 'segment', label: 'The wheel / card lands on a segment' },
+    { id: 'score', label: 'Their score is in a range' },
+    { id: 'outcome', label: 'The outcome is…' },
+    { id: 'spins', label: 'After a number of plays' },
+  ];
+  const redirectDraftFrom = (r) => ({
+    rule_kind: (r && r.rule_kind) || 'outcome',
+    match: Object.assign({}, (r && r.match) || {}),
+    url: (r && r.url) || '',
+    priority: r && r.priority != null ? r.priority : 100,
+    is_active: !r || r.is_active !== false,
+  });
+  const blankRedirect = (kind) => {
+    const ch = st.redirectChoices || {};
+    const base = { rule_kind: kind, url: '', priority: 100, is_active: true, match: {} };
+    if (kind === 'answer') {
+      const q = (ch.questions || [])[0];
+      const o = (q && q.options || [])[0];
+      base.match = { question_id: q ? q.id : '', value: o ? o.value : '' };
+    } else if (kind === 'segment') {
+      const sg = (ch.segments || [])[0];
+      base.match = { segment_id: sg ? sg.id : '' };
+    } else if (kind === 'score') base.match = { min: 0, max: 59 };
+    else if (kind === 'outcome') base.match = { outcome: (ch.outcomes || ['qualified'])[0] };
+    else base.match = { max_spins: 3 };
+    return base;
+  };
+  const openRedirects = async (item) => {
+    st.redirectsItem = item; st.redirects = null; st.redirectDraft = null;
+    st.redirectChoices = null; st.redirectFallback = null;
+    st.redirectsErr = ''; st.redirectsMsg = '';
+    st.redirectPreview = null; st.redirectPreviewErr = '';
+    renderApp();
+    try {
+      const d = await API.get('/campaigns/' + (item.slug || item.id) + '/redirects');
+      st.redirects = d;
+      st.redirectChoices = d.choices || {};
+      st.redirectFallback = d.fallback || {};
+      st.redirectDraft = (d.rules || []).map(redirectDraftFrom);
+    } catch (e) { st.redirectsErr = 'Could not read this campaign redirects: ' + e.message; }
+    renderApp();
+  };
+  const closeRedirects = () => {
+    st.redirectsItem = null; st.redirects = null; st.redirectDraft = null;
+    st.redirectsErr = ''; st.redirectsMsg = '';
+    st.redirectPreview = null; st.redirectPreviewErr = '';
+    renderApp();
+  };
+  const addRedirect = () => {
+    const first = (st.redirectsItem && st.redirectsItem.type === 'quiz') ? 'answer' : 'segment';
+    st.redirectDraft = (st.redirectDraft || []).concat([blankRedirect(first)]);
+    st.redirectsMsg = ''; st.redirectPreview = null; renderApp();
+  };
+  const delRedirect = (i) => {
+    st.redirectDraft = st.redirectDraft.filter((_, k) => k !== i);
+    st.redirectsMsg = ''; st.redirectPreview = null; renderApp();
+  };
+  const setRedirectKind = (i, kind) => {
+    const cur = st.redirectDraft[i];
+    const next = blankRedirect(kind);
+    next.url = cur.url; next.priority = cur.priority; next.is_active = cur.is_active;
+    st.redirectDraft = st.redirectDraft.map((r, k) => k === i ? next : r);
+    st.redirectsMsg = ''; st.redirectPreview = null; renderApp();
+  };
+  const setRedirectMatch = (i, key, value, again) => {
+    st.redirectDraft = st.redirectDraft.map((r, k) => k === i
+      ? Object.assign({}, r, { match: Object.assign({}, r.match, { [key]: value }) }) : r);
+    st.redirectsMsg = '';
+    if (again) renderApp();
+  };
+  const setRedirectQuestion = (i, questionId) => {
+    const ch = st.redirectChoices || {};
+    const q = (ch.questions || []).filter(x => String(x.id) === String(questionId))[0];
+    const first = (q && q.options || [])[0] || {};
+    st.redirectDraft = st.redirectDraft.map((r, k) => k === i
+      ? Object.assign({}, r, { match: { question_id: questionId, value: first.value || '' } }) : r);
+    st.redirectsMsg = ''; renderApp();
+  };
+  const saveRedirects = async () => {
+    st.redirectsErr = ''; st.redirectsMsg = ''; renderApp();
+    const slug = st.redirectsItem.slug || st.redirectsItem.id;
+    try {
+      const d = await API.put('/campaigns/' + slug + '/redirects', { rules: st.redirectDraft });
+      st.redirects = d;
+      st.redirectChoices = d.choices || st.redirectChoices;
+      st.redirectFallback = d.fallback || st.redirectFallback;
+      st.redirectDraft = (d.rules || []).map(redirectDraftFrom);
+      st.redirectsMsg = (d && d.message ? d.message + ' ' : '') + 'The play page now follows these rules, after it saves the lead and the result.';
+      load();
+    } catch (e) { st.redirectsErr = e.message; }
+    renderApp();
+  };
+  // "Test" runs the rule the operator is looking at through the SAME matcher the play doors run
+  // (POST /redirects/preview), so the panel can never promise a destination the live door refuses.
+  const previewRedirect = async (r) => {
+    st.redirectPreview = null; st.redirectPreviewErr = ''; renderApp();
+    const body = { rules: st.redirectDraft };
+    if (r.rule_kind === 'answer') { body.question_id = r.match.question_id || null; body.answer_value = r.match.value || ''; }
+    else if (r.rule_kind === 'segment') body.segment_id = r.match.segment_id || '';
+    else if (r.rule_kind === 'score') body.score = (Number(r.match.min != null ? r.match.min : 0) + Number(r.match.max != null ? r.match.max : 100)) / 2;
+    else if (r.rule_kind === 'outcome') body.outcome = r.match.outcome || '';
+    else if (r.rule_kind === 'spins') body.total_spins = Number(r.match.max_spins || 3);
+    try {
+      const d = await API.post('/campaigns/' + (st.redirectsItem.slug || st.redirectsItem.id) + '/redirects/preview', body);
+      st.redirectPreview = Object.assign({ at: Date.now() }, d, { rule: r });
+    } catch (e) { st.redirectPreviewErr = e.message; }
+    renderApp();
+  };
+  const redirectTriggerHtml = (r, i) => {
+    const ch = st.redirectChoices || {};
+    if (r.rule_kind === 'answer') {
+      const qs = ch.questions || [];
+      const q = qs.filter(x => String(x.id) === String(r.match.question_id))[0] || qs[0] || null;
+      const opts = (q && q.options) || [];
+      return html`<div class="grid grid-cols-2 gap-2 mt-2">
+        <div><label class="text-xs text-gray-500 block mb-1">Question</label>
+          <select class="input" id=${'redirect-' + i + '-question'} onChange=${e => setRedirectQuestion(i, e.target.value)}>
+            ${qs.length === 0 ? html`<option value="">This campaign has no questions yet</option>` : qs.map(qq => html`<option value=${String(qq.id)} selected=${!!q && String(q.id) === String(qq.id)}>${qq.text || String(qq.id).slice(0, 8)}</option>`)}
+          </select></div>
+        <div><label class="text-xs text-gray-500 block mb-1">Answer</label>
+          <select class="input" id=${'redirect-' + i + '-answer'} onChange=${e => setRedirectMatch(i, 'value', e.target.value, true)}>
+            ${opts.length === 0 ? html`<option value="">No answers recorded</option>` : opts.map(o => html`<option value=${o.value} selected=${String(o.value) === String(r.match.value)}>${o.label}</option>`)}
+          </select></div>
+      </div>`;
+    }
+    if (r.rule_kind === 'segment') {
+      const segs = ch.segments || [];
+      return html`<div class="mt-2"><label class="text-xs text-gray-500 block mb-1">Wheel segment they land on</label>
+        <select class="input" id=${'redirect-' + i + '-segment'} onChange=${e => setRedirectMatch(i, 'segment_id', e.target.value, true)}>
+          ${segs.length === 0 ? html`<option value="">No prize pool on this campaign yet</option>` : segs.map(sg => html`<option value=${String(sg.id)} selected=${String(sg.id) === String(r.match.segment_id)}>${sg.label}${sg.prize_type === 'lose' ? ' (no win)' : ''}</option>`)}
+        </select></div>`;
+    }
+    if (r.rule_kind === 'score') {
+      return html`<div class="grid grid-cols-2 gap-2 mt-2">
+        <div><label class="text-xs text-gray-500 block mb-1">From %</label><input class="input" type="number" min="0" max="100" id=${'redirect-' + i + '-scoremin'} value=${r.match.min != null ? r.match.min : 0} onInput=${e => setRedirectMatch(i, 'min', Number(e.target.value))} /></div>
+        <div><label class="text-xs text-gray-500 block mb-1">To %</label><input class="input" type="number" min="0" max="100" id=${'redirect-' + i + '-scoremax'} value=${r.match.max != null ? r.match.max : 100} onInput=${e => setRedirectMatch(i, 'max', Number(e.target.value))} /></div>
+      </div>`;
+    }
+    if (r.rule_kind === 'outcome') {
+      return html`<div class="mt-2"><label class="text-xs text-gray-500 block mb-1">Outcome</label>
+        <select class="input" id=${'redirect-' + i + '-outcome'} onChange=${e => setRedirectMatch(i, 'outcome', e.target.value, true)}>
+          ${(ch.outcomes || ['qualified', 'disqualified', 'won', 'lost']).map(o => html`<option value=${o} selected=${String(o) === String(r.match.outcome)}>${o === 'qualified' ? 'qualified (passed the quiz)' : o === 'disqualified' ? 'disqualified (failed the quiz)' : o === 'won' ? 'won a prize' : 'lost (no prize)'}</option>`)}
+        </select></div>`;
+    }
+    return html`<div class="mt-2"><label class="text-xs text-gray-500 block mb-1">Send them here once they have played this many times</label>
+      <input class="input" type="number" min="1" id=${'redirect-' + i + '-spins'} value=${r.match.max_spins != null ? r.match.max_spins : 3} onInput=${e => setRedirectMatch(i, 'max_spins', Number(e.target.value))} /></div>`;
+  };
+  const redirectFallbackHtml = () => {
+    const f = st.redirectFallback || {};
+    const items = [];
+    if (f.delivery_win || f.delivery_lose) items.push('this campaign\'s Delivery redirect' + (f.delivery_win ? ' (on win: ' + f.delivery_win + ')' : '') + (f.delivery_lose ? ' (on lose: ' + f.delivery_lose + ')' : ''));
+    if (f.campaign) items.push('the campaign\'s own Redirect URL (' + f.campaign + ')');
+    if (f.workspace) items.push('your workspace address (' + f.workspace + ')');
+    items.push('otherwise the normal result screen — never a dead end');
+    return html`<div class="text-xs text-gray-500 mt-3" id="redirectFallback">
+      <div class="font-semibold text-sm mb-1 text-gray-700">When no rule matches</div>
+      <div>${items.join(' → ')}.</div>
+    </div>`;
+  };
+
   // ── Connected integrations: the Campaign Integration Hub bindings ─────────────
   // The hub's whole API shipped with no way to reach it from this console:
   //   GET    /campaigns/:slug/integrations             bindings, target details joined
@@ -702,7 +870,7 @@ const Campaigns = () => {
           <td class="font-medium">${c.name}</td>
           <td><span class="badge badge-blue">${(MECHANICS.find(m => m.id === c.type) || {}).label || c.type || '—'}</span>${needsPrizePool(c) && html` <span class="badge badge-yellow" data-needs-prize-pool=${c.slug} title="Nobody can play this campaign yet: the spin refuses because no prize pool is set. Open Prize Pools, add at least one prize, then share the link.">Needs a prize pool</span>`}${needsPersonalityQuestions(c) && html` <span class="badge badge-yellow" data-needs-personality-questions=${c.slug} title="Nobody can play this quiz yet: it has no questions. Edit the campaign, add questions to Config (each with two options), then share the link.">Needs questions</span>`}${needsQuizQuestions(c) && html` <span class="badge badge-yellow" data-needs-quiz-questions=${c.slug} title="Nobody can answer anything yet: this quiz has no questions, so a visitor presses the button and is told they did not win. Add questions on the campaign's Questions screen, then share the link.">Needs questions</span>`}</td>
           <td><span class="badge ${c.status === 'active' ? 'badge-green' : (c.status === 'paused' ? 'badge-yellow' : 'badge-blue')}" data-campaign-status=${c.slug} title=${c.status === 'active' ? 'Active — accepting entries on phones, tablets and embeds.' : (c.status === 'paused' ? 'Paused — nothing is accepted anywhere, the public link says so in your branding, and every entry, lead and result is kept.' : 'Draft — never published, so it is not public and accepts nothing.')}>${c.status === 'active' ? 'Active' : (c.status === 'paused' ? 'Paused' : 'Draft')}</span></td>
-          <td>${c.status === 'active' ? html`<button class="btn btn-sm btn-outline" data-pause-slug=${c.slug} title="Stop accepting entries everywhere. The shared link keeps working and says so in your branding; nothing is deleted." onClick=${() => setCampaignStatus(c, 'paused')}>Pause campaign</button>` : html`<button class="btn btn-sm btn-blue" data-publish-slug=${c.slug} title="Start accepting entries again, exactly where it left off. Every entry, lead and result is still here." onClick=${() => setCampaignStatus(c, 'active')}>Resume campaign</button>`}<button class="btn btn-sm btn-outline" data-export-slug=${c.slug} title="Download this campaign's data as a CSV: one row per entry with the lead, score, outcome, tags and date." onClick=${() => downloadCampaignData(c)}>Download data</button><button class="btn btn-sm btn-outline" onClick=${() => { show(c); }}>Edit</button><button class="btn btn-sm btn-outline" data-clone-slug=${c.slug} onClick=${() => cloneCampaign(c)}>Clone</button><button class="btn btn-sm btn-outline" data-embed-slug=${c.slug} onClick=${() => openEmbed(c)}>Embed</button><button class="btn btn-sm btn-outline" data-fields-slug=${c.slug} onClick=${() => openFields(c)}>Fields</button><button class="btn btn-sm btn-outline" data-deliver-slug=${c.slug} onClick=${() => openDelivery(c)}>Delivery</button><button class="btn btn-sm btn-outline" data-links-slug=${c.slug} onClick=${() => openLinks(c)}>Connections</button><button class="btn btn-sm btn-outline" data-boost-slug=${c.slug} onClick=${() => openBoost(c)}>Marketing Boost</button>${c.type === 'raffle' && html`<button class="btn btn-sm btn-outline" data-draw-slug=${c.slug} onClick=${() => openDraw(c)}>Draw winner</button>`}<button class="btn btn-sm btn-red" data-delete-slug=${c.slug} onClick=${() => openDelete(c)}>Delete</button></td>
+          <td>${c.status === 'active' ? html`<button class="btn btn-sm btn-outline" data-pause-slug=${c.slug} title="Stop accepting entries everywhere. The shared link keeps working and says so in your branding; nothing is deleted." onClick=${() => setCampaignStatus(c, 'paused')}>Pause campaign</button>` : html`<button class="btn btn-sm btn-blue" data-publish-slug=${c.slug} title="Start accepting entries again, exactly where it left off. Every entry, lead and result is still here." onClick=${() => setCampaignStatus(c, 'active')}>Resume campaign</button>`}<button class="btn btn-sm btn-outline" data-export-slug=${c.slug} title="Download this campaign's data as a CSV: one row per entry with the lead, score, outcome, tags and date." onClick=${() => downloadCampaignData(c)}>Download data</button><button class="btn btn-sm btn-outline" onClick=${() => { show(c); }}>Edit</button><button class="btn btn-sm btn-outline" data-clone-slug=${c.slug} onClick=${() => cloneCampaign(c)}>Clone</button><button class="btn btn-sm btn-outline" data-embed-slug=${c.slug} onClick=${() => openEmbed(c)}>Embed</button><button class="btn btn-sm btn-outline" data-fields-slug=${c.slug} onClick=${() => openFields(c)}>Fields</button><button class="btn btn-sm btn-outline" data-deliver-slug=${c.slug} onClick=${() => openDelivery(c)}>Delivery</button><button class="btn btn-sm btn-outline" data-redirects-slug=${c.slug} onClick=${() => openRedirects(c)}>Redirects</button><button class="btn btn-sm btn-outline" data-links-slug=${c.slug} onClick=${() => openLinks(c)}>Connections</button><button class="btn btn-sm btn-outline" data-boost-slug=${c.slug} onClick=${() => openBoost(c)}>Marketing Boost</button>${c.type === 'raffle' && html`<button class="btn btn-sm btn-outline" data-draw-slug=${c.slug} onClick=${() => openDraw(c)}>Draw winner</button>`}<button class="btn btn-sm btn-red" data-delete-slug=${c.slug} onClick=${() => openDelete(c)}>Delete</button></td>
         </tr>`)}
         ${filtered.length === 0 && html`<tr><td colspan="4" class="text-center ${S.loadError ? 'text-red-500' : 'text-gray-400'} py-8">${S.loadError ? 'Not loaded - the request failed, so this is not a count of your records. The reason is at the top of the screen.' : 'No campaigns yet — press + New Campaign above to create your first one.'}</td></tr>`}
       </tbody></table>
@@ -1070,6 +1238,45 @@ const Campaigns = () => {
         </div>
       </div>
     </div>`}
+    ${st.redirectsItem && html`<div class="modal" id="redirectsModal" onClick=${e => e.target === e.currentTarget && (closeRedirects())}>
+      <div class="modal-content" style="max-width:820px">
+        <h3 class="text-lg font-bold mb-1">Redirects — ${st.redirectsItem.name}</h3>
+        <p class="text-xs text-gray-500 mb-4">Where a visitor goes after they finish. A specific answer or wheel segment beats a score band or outcome; every rule is checked AFTER the entry, score, lead and prize are saved, so a redirect can never cost you a lead.</p>
+        ${st.redirectsErr && html`<div class="text-red-500 text-sm mb-3" id="redirectsErr">${st.redirectsErr}</div>`}
+        ${st.redirectsMsg && html`<div class="text-xs text-green-600 mb-3" id="redirectsMsg">${st.redirectsMsg}</div>`}
+        ${st.redirects === null && !st.redirectsErr && html`<div class="text-xs text-gray-400" id="redirectsLoading">Reading this campaign's rules…</div>`}
+        ${st.redirectDraft && html`<div>
+          ${st.redirectDraft.length === 0 && html`<div class="text-sm text-gray-500 mb-3" id="redirectsEmpty">No rules yet — everyone sees the normal result screen. Add a rule to send a particular answer, wheel segment, score, outcome or Nth play somewhere else.</div>`}
+          <div id="redirectRules">${st.redirectDraft.map((r, i) => html`<div class="rounded-lg p-3 mb-2" style="border:1px solid #e2e8f0" id=${'redirect-rule-' + i}>
+            <div class="flex items-center gap-2">
+              <select class="input" id=${'redirect-' + i + '-kind'} onChange=${e => setRedirectKind(i, e.target.value)}>
+                ${REDIRECT_KINDS.map(k => html`<option value=${k.id} selected=${r.rule_kind === k.id}>${k.label}</option>`)}
+              </select>
+              <label class="flex items-center gap-1 text-xs whitespace-nowrap"><input type="checkbox" id=${'redirect-' + i + '-active'} checked=${r.is_active !== false} onChange=${e => { st.redirectDraft[i].is_active = e.target.checked; st.redirectsMsg = ''; renderApp(); }} /> on</label>
+              <button class="btn btn-sm btn-outline whitespace-nowrap" id=${'redirect-' + i + '-test'} onClick=${() => previewRedirect(r)}>Test</button>
+              <button class="btn btn-sm btn-red" id=${'redirect-' + i + '-remove'} onClick=${() => delRedirect(i)}>Remove</button>
+            </div>
+            ${redirectTriggerHtml(r, i)}
+            <div class="mt-2"><label class="text-xs text-gray-500 block mb-1">Send them to</label>
+              <input class="input" type="url" id=${'redirect-' + i + '-url'} placeholder="https://example.com/winner" value=${r.url || ''} onInput=${e => { st.redirectDraft[i].url = e.target.value; }} /></div>
+            <div class="text-xs text-gray-400 mt-1">Full address including https://. On a spin wheel you can put {code} in it and the winner's redemption code is filled in.</div>
+          </div>`)}</div>
+          <button class="btn btn-outline" id="redirectAdd" onClick=${addRedirect}>+ Add rule</button>
+          ${st.redirectPreviewErr && html`<div class="text-red-500 text-sm mt-3" id="redirectPreviewErr">${st.redirectPreviewErr}</div>`}
+          ${st.redirectPreview && html`<div class="rounded-lg p-3 mt-3 text-sm" style="background:#f0f9ff;border:1px solid #bae6fd" id="redirectPreview">
+            <div class="font-semibold mb-1">Test result</div>
+            ${st.redirectPreview.redirect_url
+              ? html`<div>A visitor matching this rule is sent to <b>${st.redirectPreview.redirect_url}</b>${st.redirectPreview.matched ? html` <span class="text-xs text-gray-500">(decided by: ${st.redirectPreview.matched.description})</span>` : ''}${st.redirectPreview.loop_guard_applied ? html`<div class="text-xs text-amber-600 mt-1">That address points back at this play page, so the visitor would loop — save a different address.</div>` : ''}</div>`
+              : html`<div class="text-xs text-gray-600">${st.redirectPreview.fallback_shown || 'No rule matched.'}</div>`}
+          </div>`}
+          ${redirectFallbackHtml()}
+        </div>`}
+        <div class="flex gap-2 justify-end mt-4">
+          <button class="btn btn-outline" id="redirectsClose" onClick=${closeRedirects}>Close</button>
+          <button class="btn" id="redirectsSave" disabled=${!st.redirectDraft} onClick=${saveRedirects}>Save redirects</button>
+        </div>
+      </div>
+    </div>`}
     ${st.deleteItem && html`<div class="modal" id="deleteCampaignModal" onClick=${e => e.target === e.currentTarget && closeDelete()}>
       <div class="modal-content" style="max-width:620px">
         <h3 class="text-lg font-bold mb-1">Delete “${st.deleteItem.name}” permanently?</h3>
@@ -1125,7 +1332,7 @@ register({
    David's rule: the guide lives where the user does the thing. Keeping it here means the
    screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
-  "campaigns": { title: "Campaigns", desc: "Your incentive campaigns \u2014 the games and forms customers play (quizzes, spin wheels, scratch cards and more). Every row shows Active, Paused or Draft. Pausing stops a campaign everywhere (phone link, tablet, embed) and keeps every entry, lead and result; Resume campaign starts it again where it left off. Download data saves every entry as a spreadsheet file. Delete is the only action that removes data, and it asks you to type DELETE first.", actions: ["Create a campaign", "Pause or resume a campaign without deleting anything", "Download a campaign's data as a spreadsheet", "Delete a campaign only after the warning and the typed DELETE"] , guideHref: '/admin-guide.html#campaigns' }
+  "campaigns": { title: "Campaigns", desc: "Your incentive campaigns \u2014 the games and forms customers play (quizzes, spin wheels, scratch cards and more). Every row shows Active, Paused or Draft. Pausing stops a campaign everywhere (phone link, tablet, embed) and keeps every entry, lead and result; Resume campaign starts it again where it left off. Download data saves every entry as a spreadsheet file. Redirects decides where a finished player goes — a chosen answer, a wheel segment, a score band, an outcome, or after a set number of plays — and Test shows the destination before you save. Delete is the only action that removes data, and it asks you to type DELETE first.", actions: ["Create a campaign", "Pause or resume a campaign without deleting anything", "Download a campaign's data as a spreadsheet", "Send finished players to different pages based on what they answered, which segment they landed on, their score or how many times they played", "Delete a campaign only after the warning and the typed DELETE"] , guideHref: '/admin-guide.html#campaigns' }
 });
 
 /* Used by another module in the console (one feature per file, explicit contract). */

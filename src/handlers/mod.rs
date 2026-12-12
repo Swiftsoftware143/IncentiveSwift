@@ -33,6 +33,7 @@ pub mod surface_handler;
 pub mod analytics_handler;
 pub mod billing_settings_handler;
 pub mod campaign_integrations;
+pub mod campaign_redirects_handler;
 pub mod campaign_secret_codes;
 pub mod chat_handler;
 pub mod countdown_handler;

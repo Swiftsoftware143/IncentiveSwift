@@ -61,6 +61,7 @@ pub mod campaign_clock;
 pub mod campaign_emails;
 pub mod campaign_gallery;
 pub mod campaign_path;
+pub mod campaign_redirects;
 pub mod campaign_rules;
 pub mod captcha;
 pub mod module_registry;
