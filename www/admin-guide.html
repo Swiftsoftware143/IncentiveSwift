@@ -109,6 +109,7 @@ html[data-theme="dark"]{--g50:#0f1117;--g100:#151925;--g200:#2d3148;--g300:#3a3f
     <a href="#campaign-analytics">Campaign Analytics</a>
     <a href="#account-modules">The Account Modules</a>
     <a href="#plan-requests">Plan Requests</a>
+    <a href="#reward-bank">Reward Bank</a>
   </div>
 </nav>
 <div class="container">
@@ -1026,6 +1027,49 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <p>A platform role (<code>admin</code> / <code>super_admin</code>) reads and works the whole
     install's queue. A customer stays scoped to their own workspace's tickets, and another workspace's
     request answers 404 rather than 403, so a refusal never confirms that the row exists.</p>
+  </div>
+</section>
+
+<section id="reward-bank">
+  <h2 class="sec-title"><span class="sec-num">19</span> 🏦 The reward bank</h2>
+  <div class="card">
+    <h3>Define the reward once</h3>
+    <p>Open <strong>Reward Bank</strong> in the console. A reward is defined once for the workspace &mdash;
+    its name, its value, how much stock exists, and <strong>how it is delivered</strong>: show the code on
+    screen, email the message and code, call an integration and hand back its claim link, or POST the win to
+    an integration. A campaign prize or a points tier then <em>points at</em> that reward by picking it in
+    its own editor, and the reward does the delivering.</p>
+    <p>That is the point of the bank: a campaign does not carry delivery code, so editing a campaign can
+    never break how a reward reaches a winner. Change a reward's destination or message once and every
+    campaign using it follows, with no campaign edited at all. A prize or tier that names no reward keeps
+    its old per-campaign behaviour, so nothing already running changes.</p>
+  </div>
+  <div class="card">
+    <h3>Test before you rely on it</h3>
+    <p>Every reward row has a <strong>Test delivery</strong> button. It runs the same code path a real win
+    takes &mdash; one real email, or one real call to the integration &mdash; and reports what came back,
+    including the claim link the provider returned. Press it before the reward is used live: a reward whose
+    test fails has never sent anything, and the console says so in words rather than pretending.</p>
+  </div>
+  <div class="card">
+    <h3>Approval above a threshold</h3>
+    <p>The same screen carries one number: <strong>approve rewards over</strong>. A reward worth that much
+    or less is sent as soon as it is won &mdash; hands-off. A reward worth more waits: a row appears under
+    <strong>Waiting for your approval</strong>, and the owner is told by email that nothing has been sent.
+    Pressing <strong>Approve &amp; send</strong> flips that same job, so it can only ever send once;
+    <strong>Decline</strong> sends nothing and the winner is shown that the prize is under review rather than
+    being told it was sent. Set the number to <strong>0</strong> to send everything instantly. A single
+    reward can be set to <strong>always ask first</strong> (untick &ldquo;Send automatically&rdquo;), which is
+    how a high-value or legally sensitive prize is kept under the owner's hand.</p>
+  </div>
+  <div class="card">
+    <h3>Where wins are written down</h3>
+    <p><strong>Recent deliveries</strong> lists one row per reward win: the reward and value, the campaign,
+    the winner's address, the status (waiting, queued, sent, failed, suppressed, declined, out of stock),
+    the code the winner was shown, and the claim link the provider returned. A failed send keeps its error
+    beside it instead of disappearing, and the same rows are readable over the API and through the MCP tools
+    (<code>incentiveswift_list_rewards</code>, <code>incentiveswift_list_reward_deliveries</code>,
+    <code>incentiveswift_approve_reward_delivery</code>).</p>
   </div>
 </section>
 
