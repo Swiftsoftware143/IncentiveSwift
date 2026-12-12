@@ -185,6 +185,9 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // The public quiz player page (/q/<slug>): a visitor must be able to open a quiz without an
     // account — the page itself only renders the published definition.
     "/q/:slug",
+    // The kiosk page a tablet opens: public by design (the tablet authenticates with its own
+    // device token, never a user session). Missing here meant a tablet got 401 instead of the game.
+    "/s/:slug",
     // The public campaign player page (/play/<slug>), served by the APP since kanban t_fad1d4ce:
     // a tenant host proxies every path here, and the handler answers 200 only for a campaign the
     // Host's OWN account owns (a foreign slug is the same branded 404 as a missing one). Anonymous
