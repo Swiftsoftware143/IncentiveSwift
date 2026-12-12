@@ -412,61 +412,6 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         );
     }
 
-    // 4 ── list_rewards ───────────────────────────────────────────────────────
-    {
-        let pool = pool.clone();
-        reg = reg.with_fn(
-            ToolSpec::read(
-                "incentiveswift_list_loyalty_programs",
-                "List loyalty programs and their reward tiers (names and points required) for this workspace.",
-            ),
-            move |ctx, _args| {
-                let pool = pool.clone();
-                Box::pin(async move {
-                    let account = account_id(&ctx)?;
-                    let programs = sqlx::query(
-                        "SELECT id, name, slug, is_active, currency_name FROM loyalty_programs \
-                         WHERE account_id = $1 ORDER BY created_at",
-                    )
-                    .bind(account)
-                    .fetch_all(&pool)
-                    .await
-                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                    let mut items = Vec::with_capacity(programs.len());
-                    for p in &programs {
-                        let pid = p.get::<Uuid, _>("id");
-                        let tiers = sqlx::query(
-                            "SELECT name, points_required FROM loyalty_reward_tiers \
-                             WHERE program_id = $1 ORDER BY sort_order",
-                        )
-                        .bind(pid)
-                        .fetch_all(&pool)
-                        .await
-                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                        let tiers: Vec<Value> = tiers
-                            .iter()
-                            .map(|t| {
-                                json!({
-                                    "name": t.get::<String, _>("name"),
-                                    "points_required": t.get::<i32, _>("points_required"),
-                                })
-                            })
-                            .collect();
-                        items.push(json!({
-                            "id": pid,
-                            "name": p.get::<String, _>("name"),
-                            "slug": p.get::<String, _>("slug"),
-                            "is_active": p.get::<bool, _>("is_active"),
-                            "currency_name": p.get::<Option<String>, _>("currency_name"),
-                            "tiers": tiers,
-                        }));
-                    }
-                    Ok(json!({ "count": items.len(), "items": items }))
-                })
-            },
-        );
-    }
-
     // 5 ── list_scans ─────────────────────────────────────────────────────────
     {
         let pool = pool.clone();
