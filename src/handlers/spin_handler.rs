@@ -713,9 +713,9 @@ pub async fn spin(
             .and_then(|p| p.get("prizes"))
             .and_then(|p| p.as_array())
             .and_then(|prizes| {
-                prizes
-                    .iter()
-                    .find(|p| p.get("id").and_then(|id| id.as_str()) == Some(result.prize_id.as_str()))
+                prizes.iter().find(|p| {
+                    p.get("id").and_then(|id| id.as_str()) == Some(result.prize_id.as_str())
+                })
             })
             .and_then(|p| p.get("reward_id"))
             .and_then(|v| v.as_str())

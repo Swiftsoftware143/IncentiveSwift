@@ -195,14 +195,12 @@ pub async fn issue(
         }));
     }
 
-    let threshold: i32 = sqlx::query_scalar(
-        "SELECT reward_approval_threshold_cents FROM workspaces WHERE id = $1",
-    )
-    .bind(workspace_id)
-    .fetch_one(&state.db)
-    .await?;
-    let requires_approval =
-        !auto_deliver || (threshold > 0 && value_cents > threshold);
+    let threshold: i32 =
+        sqlx::query_scalar("SELECT reward_approval_threshold_cents FROM workspaces WHERE id = $1")
+            .bind(workspace_id)
+            .fetch_one(&state.db)
+            .await?;
+    let requires_approval = !auto_deliver || (threshold > 0 && value_cents > threshold);
     let status = if requires_approval {
         "awaiting_approval"
     } else {
@@ -250,12 +248,11 @@ pub async fn issue(
 
     // Send now (same atomic claim as the worker) so a spin can show its claim link immediately.
     let _ = claim_and_send(state, job_id).await;
-    let row = sqlx::query(
-        "SELECT status, claim_url, last_error FROM reward_deliveries WHERE id = $1",
-    )
-    .bind(job_id)
-    .fetch_one(&state.db)
-    .await?;
+    let row =
+        sqlx::query("SELECT status, claim_url, last_error FROM reward_deliveries WHERE id = $1")
+            .bind(job_id)
+            .fetch_one(&state.db)
+            .await?;
     let status: String = row.get("status");
     Ok(json!({
         "reward_id": reward_id,
@@ -298,13 +295,12 @@ async fn notify_owner_of_approval(
             .flatten(),
         None => None,
     };
-    let ws_name: Option<String> =
-        sqlx::query_scalar("SELECT name FROM workspaces WHERE id = $1")
-            .bind(workspace_id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten();
+    let ws_name: Option<String> = sqlx::query_scalar("SELECT name FROM workspaces WHERE id = $1")
+        .bind(workspace_id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten();
     let vars = json!({
         "reward_name": reward_name,
         "reward_value": crate::rewards::money(value_cents),
@@ -473,15 +469,9 @@ async fn send_job(state: &AppState, job: &Job) -> Result<SendOk, AppError> {
                         "No email address for this winner — the code is on the win screen.".into(),
                     )
                 })?;
-            crate::delivery::sender::send_email(
-                &state.db,
-                job.tenant_id,
-                &to,
-                &subject,
-                &html,
-            )
-            .await
-            .map_err(|e| AppError::Internal(format!("Reward email not sent: {e}")))?;
+            crate::delivery::sender::send_email(&state.db, job.tenant_id, &to, &subject, &html)
+                .await
+                .map_err(|e| AppError::Internal(format!("Reward email not sent: {e}")))?;
             Ok(SendOk {
                 status: "sent".into(),
                 claim_url: None,
@@ -504,9 +494,9 @@ async fn send_job(state: &AppState, job: &Job) -> Result<SendOk, AppError> {
             .await?
             .ok_or_else(|| AppError::BadRequest("The reward's integration is gone.".into()))?;
             let url: Option<String> = target.get("webhook_url");
-            let url = url
-                .filter(|u| !u.trim().is_empty())
-                .ok_or_else(|| AppError::BadRequest("The reward's integration has no URL.".into()))?;
+            let url = url.filter(|u| !u.trim().is_empty()).ok_or_else(|| {
+                AppError::BadRequest("The reward's integration has no URL.".into())
+            })?;
             let allowed: Vec<String> = target
                 .get::<Option<Vec<String>>, _>("allowed_domains")
                 .unwrap_or_default();
@@ -542,9 +532,12 @@ async fn send_job(state: &AppState, job: &Job) -> Result<SendOk, AppError> {
             let answer: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
             rendered["provider_response"] = answer.clone();
             let claim_url = if job.delivery_kind == "claim_link" {
-                read_path(&answer, job.claim_link_path.as_deref().unwrap_or("claim_url"))
-                    .or_else(|| read_path(&answer, "claim_url"))
-                    .or_else(|| read_path(&answer, "data.claim_url"))
+                read_path(
+                    &answer,
+                    job.claim_link_path.as_deref().unwrap_or("claim_url"),
+                )
+                .or_else(|| read_path(&answer, "claim_url"))
+                .or_else(|| read_path(&answer, "data.claim_url"))
             } else {
                 None
             };
@@ -599,7 +592,12 @@ async fn scope_for(
             r.get::<String, _>("name"),
             r.get::<Option<String>, _>("subdomain"),
         )),
-        None => Ok(workspace_scope(tenant_id, workspace_id, "your workspace".into(), None)),
+        None => Ok(workspace_scope(
+            tenant_id,
+            workspace_id,
+            "your workspace".into(),
+            None,
+        )),
     }
 }
 
@@ -617,12 +615,10 @@ async fn render(
     if subject_tpl.is_none() || body_tpl.is_none() {
         let tpl = match job.delivery_template_id {
             Some(id) => {
-                sqlx::query(
-                    "SELECT subject, body, html_body FROM email_templates WHERE id = $1",
-                )
-                .bind(id)
-                .fetch_optional(&state.db)
-                .await?
+                sqlx::query("SELECT subject, body, html_body FROM email_templates WHERE id = $1")
+                    .bind(id)
+                    .fetch_optional(&state.db)
+                    .await?
             }
             None => {
                 sqlx::query(
@@ -642,12 +638,12 @@ async fn render(
         }
     }
     let contact = match job.contact_id {
-        Some(cid) => sqlx::query(
-            "SELECT first_name, last_name, email FROM contacts WHERE id = $1",
-        )
-        .bind(cid)
-        .fetch_optional(&state.db)
-        .await?,
+        Some(cid) => {
+            sqlx::query("SELECT first_name, last_name, email FROM contacts WHERE id = $1")
+                .bind(cid)
+                .fetch_optional(&state.db)
+                .await?
+        }
         None => None,
     };
     let (first, last, email) = match &contact {
@@ -734,7 +730,11 @@ async fn outbound_payload(
     let business = metadata
         .get("marketingboost_business_id")
         .or_else(|| metadata.get("business_id"))
-        .and_then(|v| v.as_str().map(|s| s.to_string()).or_else(|| v.as_i64().map(|n| n.to_string())));
+        .and_then(|v| {
+            v.as_str()
+                .map(|s| s.to_string())
+                .or_else(|| v.as_i64().map(|n| n.to_string()))
+        });
     let sender = metadata
         .get("marketingboost_sender")
         .or_else(|| metadata.get("sender"))

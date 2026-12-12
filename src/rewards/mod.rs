@@ -121,12 +121,17 @@ fn reward_json(r: &sqlx::postgres::PgRow) -> Value {
     })
 }
 
-const REWARD_COLUMNS: &str = "r.id, r.workspace_id, r.name, r.kind, r.value_cents, r.delivery_kind, \
+const REWARD_COLUMNS: &str =
+    "r.id, r.workspace_id, r.name, r.kind, r.value_cents, r.delivery_kind, \
      r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
      r.delivery_subject, r.delivery_body, r.claim_link_path, r.inventory_cap, r.inventory_used, \
      r.auto_deliver, r.is_active, r.created_at";
 
-async fn reward_row(state: &AppState, tid: Uuid, id: Uuid) -> Result<sqlx::postgres::PgRow, AppError> {
+async fn reward_row(
+    state: &AppState,
+    tid: Uuid,
+    id: Uuid,
+) -> Result<sqlx::postgres::PgRow, AppError> {
     sqlx::query(&format!(
         "SELECT {REWARD_COLUMNS} FROM rewards r \
          LEFT JOIN integration_targets it ON it.id = r.delivery_integration_id \
@@ -391,11 +396,12 @@ pub async fn update_reward(
          WHERE id = $1 AND tenant_id = $14",
     )
     .bind(id)
-    .bind(
-        blank_to_none(&body.name).unwrap_or_else(|| current.get::<String, _>("name")),
-    )
+    .bind(blank_to_none(&body.name).unwrap_or_else(|| current.get::<String, _>("name")))
     .bind(&kind)
-    .bind(body.value_cents.unwrap_or_else(|| current.get::<i32, _>("value_cents")))
+    .bind(
+        body.value_cents
+            .unwrap_or_else(|| current.get::<i32, _>("value_cents")),
+    )
     .bind(&delivery_kind)
     .bind(integration)
     .bind(template)
@@ -422,8 +428,14 @@ pub async fn update_reward(
             .map(|v| v as i32)
             .or_else(|| current.get::<Option<i32>, _>("inventory_cap")),
     )
-    .bind(body.auto_deliver.unwrap_or_else(|| current.get::<bool, _>("auto_deliver")))
-    .bind(body.is_active.unwrap_or_else(|| current.get::<bool, _>("is_active")))
+    .bind(
+        body.auto_deliver
+            .unwrap_or_else(|| current.get::<bool, _>("auto_deliver")),
+    )
+    .bind(
+        body.is_active
+            .unwrap_or_else(|| current.get::<bool, _>("is_active")),
+    )
     .bind(tid)
     .execute(&state.db)
     .await?;
@@ -635,12 +647,16 @@ pub async fn attach_tier(
             ));
         }
     }
-    sqlx::query("UPDATE campaign_reward_tiers SET reward_id = $2, updated_at = now() WHERE id = $1")
-        .bind(body.tier_id)
-        .bind(reward_id)
-        .execute(&state.db)
-        .await?;
-    Ok(Json(json!({ "tier_id": body.tier_id, "reward_id": reward_id })))
+    sqlx::query(
+        "UPDATE campaign_reward_tiers SET reward_id = $2, updated_at = now() WHERE id = $1",
+    )
+    .bind(body.tier_id)
+    .bind(reward_id)
+    .execute(&state.db)
+    .await?;
+    Ok(Json(
+        json!({ "tier_id": body.tier_id, "reward_id": reward_id }),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -693,7 +709,9 @@ pub async fn list_deliveries(
         .iter()
         .filter(|d| d["status"] == "awaiting_approval")
         .count();
-    Ok(Json(json!({ "deliveries": items, "pending_approvals": pending })))
+    Ok(Json(
+        json!({ "deliveries": items, "pending_approvals": pending }),
+    ))
 }
 
 pub async fn approve_delivery(
@@ -730,7 +748,9 @@ pub async fn approve_delivery(
                     .await?;
             Ok(Json(json!({ "approved": true, "status": status })))
         }
-        Err(e) => Ok(Json(json!({ "approved": true, "status": "queued", "note": e.to_string() }))),
+        Err(e) => Ok(Json(
+            json!({ "approved": true, "status": "queued", "note": e.to_string() }),
+        )),
     }
 }
 

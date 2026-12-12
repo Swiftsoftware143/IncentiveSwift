@@ -203,9 +203,17 @@ pub async fn set_prize_pool(
         // A bank reward reference: validated against THIS caller's own bank, so a prize can never
         // point at another tenant's reward (or at a reward that was deleted). The delivery itself is
         // read from the reward at win time — nothing about it is copied into the campaign.
-        if let Some(raw) = p.reward_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(raw) = p
+            .reward_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             let reward_id: uuid::Uuid = raw.parse().map_err(|_| {
-                AppError::BadRequest(format!("\"{}\" names a reward id that is not a uuid.", label))
+                AppError::BadRequest(format!(
+                    "\"{}\" names a reward id that is not a uuid.",
+                    label
+                ))
             })?;
             let owned: i64 = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM rewards WHERE id = $1 AND tenant_id = $2 AND is_active = true",

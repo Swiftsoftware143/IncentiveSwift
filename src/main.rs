@@ -125,6 +125,7 @@ mod quiz_fields;
 mod quiz_player;
 mod referral_engine;
 pub mod referral_vesting;
+pub mod rewards;
 mod secret_box;
 pub mod security;
 mod smtp;
@@ -135,7 +136,6 @@ pub mod template_types;
 mod theme;
 pub mod workspace_redirect;
 pub mod workspaces;
-pub mod rewards;
 
 use axum::{
     http::HeaderValue,
