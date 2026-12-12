@@ -1218,6 +1218,12 @@ fn build_router(state: state::AppState) -> Router {
             get(crate::kiosk::list_devices),
         )
         .route("/api/v1/kiosk/claim", post(crate::kiosk::claim_device))
+        // The Devices screen's campaign picker and its per-campaign tablet switch, in ONE read:
+        // name, status and `kiosk_enabled` for every campaign in the caller's active workspace.
+        .route(
+            "/api/v1/kiosk/campaigns",
+            get(crate::kiosk::list_kiosk_campaigns),
+        )
         .route(
             "/api/v1/kiosk/devices/:id",
             put(crate::kiosk::update_device).delete(crate::kiosk::revoke_device),

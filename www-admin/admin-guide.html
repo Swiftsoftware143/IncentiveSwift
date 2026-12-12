@@ -1619,6 +1619,31 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li><strong>Refunded</strong> on a credited row takes the credit back by adding a reversal row — history is added to, never edited. The balance nets back down and the referral waits again; if the points were already spent, the reversal records a debt.</li>
       <li>The referral ladder itself (points, caps, milestones, abuse rules) is set on its own <strong>Referral ladder</strong> screen; this screen only decides <em>when</em> it is allowed to pay.</li>
     </ul>
+  </div></section>
+
+<section id="tablets">
+  <h2 class="sec-title"><span class="sec-num">S45</span> 📱 Tablets (kiosk mode)</h2>
+  <div class="card">
+    <p>A <strong>tablet</strong> plays one campaign on the <em>business's own</em> device — a counter, a table, a desk. Customers never sign in and never touch their phone. The tablet fills the screen with an attract screen and the campaign itself; the same campaign's results land in the same ledger as every other surface.</p>
+    <h3>Connecting a tablet</h3>
+    <ul>
+      <li>Open the campaign's tablet address on the tablet: <code>https://app.incentiveswift.com/s/&lt;campaign-path&gt;</code>, which redirects to the workspace's own address. The Tablets screen lists the exact address for each campaign.</li>
+      <li>The tablet shows a <strong>six-character code</strong>. In the console open <strong>Tablets</strong>, type that code, choose the campaign and press <strong>Connect this tablet</strong>. The tablet picks the campaign up within a few seconds.</li>
+      <li>The tablet holds a <strong>device token</strong>, never an account key: it can register itself, ask what it should show, and submit plays to its own campaign — nothing else. The token is stored only as a hash, and the code expires in 30 minutes.</li>
+    </ul>
+    <h3>Three switches, and what each one really stops</h3>
+    <ul>
+      <li><strong>Campaign Active / Paused</strong> — the campaign itself. Paused refuses on <em>every</em> surface (phone link, embed, full page and tablet) and keeps every entry and result. Resuming carries on where it left off.</li>
+      <li><strong>Tablets on / off</strong> (<code>campaigns.kiosk_enabled</code>) — this campaign on tablets only. The tablet shows a branded "Not available right now" screen and returns to its attract screen; phones, embeds and full pages keep working. Data is untouched.</li>
+      <li><strong>Disconnect</strong> — one device. Its token stops working on its next check-in. The campaign and its data are not touched.</li>
+    </ul>
+    <h3>Re-pointing, offline plays and data retention</h3>
+    <ul>
+      <li><strong>Re-pointing</strong> a tablet at another campaign changes only what the screen shows next. Entries, leads, tags and results stay attached to the campaign they happened on and stay reportable.</li>
+      <li><strong>A dropped connection never loses a play.</strong> The player writes each play to the tablet's own storage with a client reference before it calls the server, and retries with the same reference — the server's unique <code>(device_id, client_ref)</code> row turns a retry into a replay instead of a second entry. A service worker keeps the shell and player on the device so the screen still paints offline.</li>
+      <li><strong>Nothing is deleted by switching.</strong> Only deleting a campaign removes its data. Disconnecting a tablet, pausing it, or pointing it elsewhere removes no entries, leads or results.</li>
+      <li><strong>Locking the tablet</strong> to the page is a device setting: Guided Access (iPad) or screen pinning / kiosk mode (Android). The app cannot do that remotely, and the guide tells the owner so.</li>
+    </ul>
   </div>
 </section>
 

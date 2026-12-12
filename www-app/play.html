@@ -165,6 +165,130 @@ label.opt:hover{border-color:var(--brand)}
 (function () {
   var slug = decodeURIComponent(window.location.pathname.replace(/^\/play\//, '').replace(/\/+$/, ''));
   var api = window.location.origin + '/api/v1';
+
+  // ── KIOSK MODE (kanban t_3afd8d6a) ───────────────────────────────────────────────────────────
+  // `?kiosk=1` is the SAME player on the BUSINESS'S tablet: the shell at /s/<path> hosts this page
+  // and the play lives here, so there is one implementation of every mechanic, not two. In this
+  // mode a submission carries the tablet's device token and a client reference, and a play that
+  // cannot reach the server is written to this device FIRST and retried — the tablet is the one
+  // place where a customer is standing in front of you while the wifi is down.
+  var KIOSK = /(?:^|[?&])kiosk=1(?:&|$)/.test(window.location.search);
+  var KIOSK_TOKEN_KEY = 'iw_kiosk_token';
+  function kioskToken() {
+    if (!KIOSK) { return null; }
+    try { return localStorage.getItem(KIOSK_TOKEN_KEY); } catch (e) { return null; }
+  }
+  function newClientRef() {
+    try {
+      if (window.crypto && window.crypto.randomUUID) { return window.crypto.randomUUID(); }
+    } catch (e) { /* older browser: fall through */ }
+    var b = new Uint8Array(16);
+    (window.crypto || window.msCrypto).getRandomValues(b);
+    var out = '';
+    for (var i = 0; i < b.length; i++) { out += ('0' + b[i].toString(16)).slice(-2); }
+    return out;
+  }
+  function kioskTellParent(type) {
+    try { if (KIOSK && window.parent && window.parent !== window) { window.parent.postMessage({ type: type }, window.location.origin); } } catch (e) {}
+  }
+
+  // The offline queue: one small IndexedDB store, one row per unsent play, keyed by its client
+  // reference so a replay can never become a second entry (the server answers the stored response).
+  var QUEUE_DB = 'iw_kiosk_queue', QUEUE_STORE = 'plays';
+  function queueOpen() {
+    return new Promise(function (resolve, reject) {
+      if (!('indexedDB' in window)) { reject(new Error('no indexedDB')); return; }
+      var req = indexedDB.open(QUEUE_DB, 1);
+      req.onupgradeneeded = function () {
+        var db = req.result;
+        if (!db.objectStoreNames.contains(QUEUE_STORE)) { db.createObjectStore(QUEUE_STORE, { keyPath: 'ref' }); }
+      };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { reject(req.error); };
+    });
+  }
+  function queuePut(row) {
+    return queueOpen().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(QUEUE_STORE, 'readwrite');
+        tx.objectStore(QUEUE_STORE).put(row);
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function () { reject(tx.error); };
+      });
+    });
+  }
+  function queueAll() {
+    return queueOpen().then(function (db) {
+      return new Promise(function (resolve) {
+        var tx = db.transaction(QUEUE_STORE, 'readonly');
+        var req = tx.objectStore(QUEUE_STORE).getAll();
+        req.onsuccess = function () { resolve(req.result || []); };
+        req.onerror = function () { resolve([]); };
+      });
+    });
+  }
+  function queueDel(ref) {
+    return queueOpen().then(function (db) {
+      return new Promise(function (resolve) {
+        var tx = db.transaction(QUEUE_STORE, 'readwrite');
+        tx.objectStore(QUEUE_STORE).delete(ref);
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function () { resolve(false); };
+      });
+    }).catch(function () { return false; });
+  }
+  function queueCount() {
+    return queueAll().then(function (rows) { return rows.length; }).catch(function () { return 0; });
+  }
+
+  // ONE submit path: every mechanic's fetch goes through here, so kiosk headers and the offline
+  // queue are implemented once. A non-kiosk visit posts exactly what it posted before.
+  function submitPost(url, body) {
+    var token = kioskToken();
+    var headers = { 'Content-Type': 'application/json' };
+    var ref = null;
+    if (token) {
+      ref = newClientRef();
+      headers['X-Kiosk-Token'] = token;
+      headers['X-Client-Ref'] = ref;
+    }
+    return fetch(url, { method: 'POST', headers: headers, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, data: d }; }); })
+      .catch(function (err) {
+        // Only a KIOSK device keeps the play: a phone visitor who loses signal gets the error.
+        if (!token || !ref) { throw err; }
+        return queuePut({ ref: ref, url: url, body: body, at: Date.now() })
+          .then(function () { return { ok: true, status: 202, data: { queued: true } }; });
+      });
+  }
+
+  // Send anything this device saved while it had no connection. Each row keeps its own reference,
+  // so the server either writes it once or replays what it already wrote.
+  function flushQueue() {
+    if (!KIOSK || !navigator.onLine) { return Promise.resolve(0); }
+    return queueAll().then(function (rows) {
+      if (!rows.length) { return 0; }
+      var token = kioskToken();
+      if (!token) { return 0; }
+      var sent = 0;
+      return rows.reduce(function (chain, row) {
+        return chain.then(function () {
+          return fetch(row.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Kiosk-Token': token, 'X-Client-Ref': row.ref },
+            body: JSON.stringify(row.body)
+          }).then(function (r) {
+            // Any answer means the server saw it: drop the row (a refusal is not retried forever).
+            if (r.status < 500) { sent++; return queueDel(row.ref); }
+          }).catch(function () { /* still offline: keep the row */ });
+        });
+      }, Promise.resolve()).then(function () { return sent; });
+    }).catch(function () { return 0; });
+  }
+  if (KIOSK) {
+    window.addEventListener('online', function () { flushQueue(); });
+    flushQueue();
+  }
   var el = function (id) { return document.getElementById(id); };
   var campaign = null;
   var theme = {};
@@ -1105,9 +1229,24 @@ label.opt:hover{border-color:var(--brand)}
     btn.disabled = true;
     btn.textContent = 'Working…';
 
-    fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, data: d }; }); })
+    submitPost(url, body)
       .then(function (out) {
+        // QUEUED: this tablet had no connection and the play is saved locally. The customer is
+        // told the truth (their entry goes in), the form is cleared for the next person, and the
+        // tablet returns to its attract screen — the retry happens by itself.
+        if (out && out.data && out.data.queued) {
+          el('playForm').style.display = 'none';
+          el('error').style.display = 'none';
+          el('success').textContent = 'Thanks! This play is saved on this tablet and is sent automatically when the connection returns.';
+          el('success').style.display = 'block';
+          if (KIOSK) {
+            queueCount().then(function (n) {
+              el('success').textContent = 'Thanks! This play is saved on this tablet (' + n + ' waiting to send) and goes through automatically when the connection returns.';
+            });
+            kioskTellParent('iw-kiosk-done');
+          }
+          return;
+        }
         if (!out.ok) {
           var m = visitorMessage(out.status, out.data);
           el('error').textContent = m;

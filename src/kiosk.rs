@@ -694,6 +694,46 @@ pub struct UpdateDeviceBody {
     pub campaign_id: Option<String>,
 }
 
+/// `GET /api/v1/kiosk/campaigns` — the Devices screen's ONE read: every campaign in the caller's
+/// active workspace with its own tablet switch, so the picker and the switch can never disagree.
+///
+/// The switch is per campaign and per SURFACE (`campaigns.kiosk_enabled`): a campaign that is
+/// Paused (`status <> 'active'`) refuses on every surface, while `kiosk_enabled = false` refuses
+/// only on tablets. Neither switch touches a single entry, lead or result.
+pub async fn list_kiosk_campaigns(
+    State(state): State<AppState>,
+    user: AuthenticatedUser,
+) -> Result<Json<Value>, AppError> {
+    let account_id = Uuid::parse_str(&user.account_id)
+        .map_err(|_| AppError::Unauthorized("Your session names no account.".to_string()))?;
+    let workspace_id = crate::handlers::campaigns::active_workspace(&state, &user, account_id).await?;
+
+    let rows: Vec<(Uuid, String, String, String, bool)> = sqlx::query_as(
+        "SELECT id, name, path, status, kiosk_enabled FROM campaigns
+          WHERE account_id = $1 AND workspace_id = $2
+          ORDER BY created_at DESC",
+    )
+    .bind(account_id)
+    .bind(workspace_id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let out: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, name, path, status, kiosk_enabled)| {
+            json!({
+                "id": id,
+                "name": name,
+                "path": path,
+                "status": status,
+                "kiosk_enabled": kiosk_enabled,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "campaigns": out })))
+}
+
 /// `PUT /api/v1/kiosk/devices/:id` — rename a tablet or re-point it at another campaign.
 ///
 /// Re-pointing changes NOTHING about the previous campaign's data: entries, leads, tags, results

@@ -66,7 +66,13 @@ pub struct RegisterDomainInput {
 /// Input for updating surface config.
 #[derive(Deserialize)]
 pub struct UpdateSurfaceConfigInput {
+    #[serde(default)]
     pub surface_config: Value,
+    /// The per-campaign TABLET switch (`campaigns.kiosk_enabled`, kanban t_3afd8d6a). It lives on
+    /// the surface update because it IS a surface setting: a campaign can stay Active on phones,
+    /// embeds and full pages while its tablet experience is switched off. Absent = unchanged, so a
+    /// theme-only save can never silently flip the tablets back on.
+    pub kiosk_enabled: Option<bool>,
 }
 
 /// The embeddable popup widget runtime served by `GET /api/v1/widget/{hash}`.
@@ -1041,19 +1047,32 @@ pub async fn get_surface_config(
     let campaign_id = Uuid::parse_str(&id)
         .map_err(|_| AppError::BadRequest("Invalid campaign ID".to_string()))?;
 
-    let surface_config: Option<Value> =
-        sqlx::query_scalar("SELECT surface_config FROM campaigns WHERE id = $1")
+    // One read answers both switches' state; `kiosk_enabled` is NOT NULL, so `None` here means the
+    // campaign row does not exist rather than "no value".
+    let kiosk_enabled: Option<bool> =
+        sqlx::query_scalar("SELECT kiosk_enabled FROM campaigns WHERE id = $1")
             .bind(campaign_id)
             .fetch_optional(&state.db)
             .await?
             .ok_or_else(|| AppError::NotFound("Campaign not found".to_string()))?;
 
+    let surface_config: Option<Value> =
+        sqlx::query_scalar("SELECT surface_config FROM campaigns WHERE id = $1")
+            .bind(campaign_id)
+            .fetch_optional(&state.db)
+            .await?
+            .flatten();
+
     let sc = surface_config.clone().unwrap_or_else(|| json!({}));
     let theme = crate::theme::resolve_theme(&sc);
 
-    Ok(Json(
-        json!({ "surface_config": surface_config, "theme": theme }),
-    ))
+    Ok(Json(json!({
+        "surface_config": surface_config,
+        "theme": theme,
+        // The tablet switch belongs to this payload: the console renders "plays on tablets" from
+        // the same read that renders the theme, so the two can never disagree.
+        "kiosk_enabled": kiosk_enabled,
+    })))
 }
 
 /// GET /api/v1/embed/campaign/all — List all active campaigns for public embed lobby
@@ -1226,12 +1245,30 @@ pub async fn update_surface_config(
         .execute(&state.db)
         .await?;
 
+    // `kiosk_enabled` is written ONLY when the caller named it. Data is never touched by this
+    // switch: pausing the tablet experience keeps every entry, lead and result on the campaign.
+    let kiosk_enabled: Option<bool> = if let Some(flag) = body.kiosk_enabled {
+        sqlx::query("UPDATE campaigns SET kiosk_enabled = $1 WHERE id = $2")
+            .bind(flag)
+            .bind(campaign_id)
+            .execute(&state.db)
+            .await?;
+        Some(flag)
+    } else {
+        sqlx::query_scalar("SELECT kiosk_enabled FROM campaigns WHERE id = $1")
+            .bind(campaign_id)
+            .fetch_optional(&state.db)
+            .await?
+            .flatten()
+    };
+
     let theme = crate::theme::resolve_theme(&merged);
 
     Ok(Json(json!({
         "status": "updated",
         "surface_config": merged,
         "theme": theme,
+        "kiosk_enabled": kiosk_enabled,
     })))
 }
 
