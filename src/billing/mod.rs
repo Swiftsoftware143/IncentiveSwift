@@ -30,6 +30,9 @@ use axum::{
 pub mod checkout;
 pub mod instructions;
 pub mod providers;
+// THE TWO RAILS AT THE TILL (ARCHITECTURE 4.17) — the ONE place the 5%/list arithmetic lives.
+// `checkout` derives what it charges from this module and the catalogue publishes its numbers.
+pub mod rails;
 pub mod stripe_signature;
 pub mod webhooks;
 

@@ -318,6 +318,13 @@ pub async fn list_public_plans(State(state): State<AppState>) -> Result<Json<Val
            -- inventing a figure.
            SELECT p.id, p.name, p.slug, ROUND(p.price)::int as monthly_price, 0 as monthly_zc_pool, NULL::text as description,
                   COALESCE(NULLIF(p.price_yearly, 0), NULLIF(pt.price_annual, 0), 0)::float8 as annual_price,
+                  -- THE TWO RAILS' NUMBERS (ARCHITECTURE 4.17, 2026-12-12). Each priced plan publishes
+                  -- its list price, its card price (= today's price) and the discount, in EXACT integer
+                  -- cents derived by `billing::rails` — the page prints arithmetic it was given and
+                  -- never computes money itself. `plans.price*` stays today's price = the card price;
+                  -- the list price PayPal pays is never stored, so the two can never drift apart.
+                  round(COALESCE(NULLIF(p.price_monthly, 0), p.price) * 100)::bigint as monthly_cents,
+                  round(COALESCE(NULLIF(p.price_yearly, 0), NULLIF(pt.price_annual, 0), 0) * 100)::bigint as annual_cents,
                   -- THE TWO BASE ALLOWANCES (2026-11-17). `plan_tiers.max_campaigns` and
                   -- `plan_tiers.max_entries_per_month` are the tier columns every runtime gate reads
                   -- (features.rs), and the public price list already states both — but neither has a
@@ -385,6 +392,12 @@ pub async fn list_public_plans(State(state): State<AppState>) -> Result<Json<Val
             // request path they already had. A string is a working hosted checkout the buyer can be
             // sent to directly.
             "purchase_url": row.get::<Option<String>,_>("purchase_url"),
+            // THE TWO NUMBERS, SIDE BY SIDE: list, card (list − 5%, = today's price), the discount,
+            // and what PayPal pays (the list). Integer cents, derived once in `billing::rails`.
+            "pricing": {
+                "monthly": crate::billing::rails::json_pair(row.get::<i64,_>("monthly_cents")),
+                "yearly": crate::billing::rails::json_pair(row.get::<i64,_>("annual_cents")),
+            },
         }));
     }
     // HOW TO PAY while this installation has no card provider (2026-11-17). The operator writes his
@@ -394,9 +407,23 @@ pub async fn list_public_plans(State(state): State<AppState>) -> Result<Json<Val
     // everywhere a customer decides to buy. Same rule as FunnelSwift's feed: empty/absent stays
     // absent, so the page is byte-for-byte what it was until the operator fills the field in.
     let payment_instructions = crate::billing::instructions::load(&state.db).await;
+    // WHICH RAILS CAN TAKE MONEY ON THIS INSTALL, published beside the prices so the marketing page
+    // and the console label their buttons from the server's own answer. Each rail is offered only
+    // when it can charge: a card button that cannot take money is the defect 4.17 forbids.
+    let card_ready = crate::billing::checkout::card_rail_ready(&state).await;
+    let paypal_ready = crate::billing::checkout::paypal_rail_ready(
+        crate::billing::checkout::paypal_configured(&state)
+            .await
+            .unwrap_or(false),
+    );
     Ok(Json(json!({
         "plans": plans,
         "payment_instructions": payment_instructions,
+        "rails": {
+            "card": { "available": card_ready, "label": crate::billing::rails::CARD_RAIL_COPY },
+            "paypal": { "available": paypal_ready, "label": crate::billing::rails::PAYPAL_RAIL_COPY },
+        },
+        "discount_copy": crate::billing::rails::CARD_DISCOUNT_COPY,
     })))
 }
 

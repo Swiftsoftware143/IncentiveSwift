@@ -153,12 +153,18 @@ function pbBillingState(v) {
   if (map[s]) return map[s];
   return s ? s.replace(/_/g, ' ') : '\u2014';
 }
-function pbBillingThrough(v) {
+function pbBillingThrough(v, railLabel) {
+  // THE PROVIDER IS INVISIBLE (David, 2026-12-11): the customer reads the RAIL they chose — "Credit
+  // card" or "PayPal" — never the gateway's brand, on the receipt as much as at the till.
+  if (railLabel) return railLabel;
   var s = String(v || '').trim().toLowerCase();
   if (!s) return '\u2014';
   if (s === 'payment_link') return 'Your own payment page';
-  if (s === 'stripe') return 'Stripe';
   if (s === 'paypal') return 'PayPal';
+  // A refused attempt names no gateway (`none`): it reached no till choice, so it must not be
+  // dressed up as a card sale in the history.
+  if (s === 'none') return '\u2014';
+  if (s === 'stripe' || s === 'nmi' || s === 'epi' || s === 'edi') return 'Credit card';
   return s.replace(/_/g, ' ');
 }
 function pbBillingWhen(v) {
@@ -186,7 +192,7 @@ function pbLoadBilling() {
         + '<th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Date</th>'
         + '<th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">What for</th>'
         + '<th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Amount</th>'
-        + '<th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">Paid through</th>'
+        + '<th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">How you paid</th>'
         + '<th style="text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0;color:#475569;font-weight:600">What happened</th>'
         + '</tr></thead><tbody>';
       for (var i = 0; i < rows.length; i++) {
@@ -195,11 +201,18 @@ function pbLoadBilling() {
         var amt = (s2.price_amount !== undefined && s2.price_amount !== null) ? s2.price_amount : s2.amount;
         var money = (amt === undefined || amt === null || amt === '') ? '\u2014'
           : ((cur === 'USD' || !cur) ? pbPrice(amt) : String(amt) + ' ' + cur);
+        var amtLine = esc(money);
+        // THE DISCOUNT THE BUYER GOT, beside the amount. The row carries the exact cents; this is
+        // the "what did the PayPal customer pay and why" answer on the customer's own screen.
+        if (s2.discount_cents && s2.list_amount_cents) {
+          amtLine += '<div style="font-size:11.5px;color:#16a34a">list ' + pbPrice(Number(s2.list_amount_cents) / 100)
+            + ' \u2014 ' + pbPrice(Number(s2.discount_cents) / 100) + ' off</div>';
+        }
         h += '<tr data-billing-row="' + esc(s2.id || '') + '">'
           + '<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">' + esc(pbBillingWhen(s2.created_at)) + '</td>'
           + '<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">' + esc(s2.description || s2.purchasable_type || 'Plan') + '</td>'
-          + '<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">' + esc(money) + '</td>'
-          + '<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">' + esc(pbBillingThrough(s2.payment_provider || s2.provider_type)) + '</td>'
+          + '<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">' + amtLine + '</td>'
+          + '<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">' + esc(pbBillingThrough(s2.payment_provider || s2.provider_type, s2.rail_label)) + '</td>'
           + '<td style="padding:6px 8px;border-bottom:1px solid #f1f5f9">' + esc(pbBillingState(s2.status)) + '</td>'
           + '</tr>';
       }
@@ -406,6 +419,20 @@ function pbRender() {
     var dir = (curPrice === null || price === curPrice) ? 'switch' : (price > curPrice ? 'up' : 'down');
     var verb = (dir === 'up') ? 'Upgrade to ' : (dir === 'down' ? 'Downgrade to ' : 'Switch to ');
     var btnStyle = (dir === 'up') ? '' : 'background:#64748b';
+    // THE TWO RAILS, as the server priced them (ARCHITECTURE 4.17, 2026-12-12). `pricing.monthly|yearly`
+    // carries list_cents / card_cents / paypal_cents / discount_cents — exact integer cents derived
+    // once in `billing::rails`. This page prints the numbers it was given and does no money
+    // arithmetic of its own, so a button and the charge behind it can never differ. A rail is
+    // offered only when the server says it can take money.
+    var rails = (PB.till && PB.till.rails) || {};
+    var cardRail = !!(rails.card && rails.card.available);
+    var paypalRail = !!(rails.paypal && rails.paypal.available);
+    var discCopy = (PB.till && PB.till.discount_copy) || '5% off when you pay by card';
+    var railPricing = (p.pricing && (yearlyHere ? p.pricing.yearly : p.pricing.monthly)) || null;
+    var cardCents = railPricing ? Number(railPricing.card_cents) : Math.round(amount * 100);
+    var listCents = (railPricing && railPricing.list_cents !== null && railPricing.list_cents !== undefined) ? Number(railPricing.list_cents) : null;
+    var discCents = (railPricing && railPricing.discount_cents) ? Number(railPricing.discount_cents) : 0;
+    var paypalCents = (railPricing && railPricing.paypal_cents !== null && railPricing.paypal_cents !== undefined) ? Number(railPricing.paypal_cents) : listCents;
     var pressVerb = verb;
     var pressPath = 'checkout';
     if (tillPath === 'request') { pressVerb = 'Request '; pressPath = 'request'; }
@@ -428,27 +455,60 @@ function pbRender() {
       // A yearly ask on a tier with no yearly price is refused by the server BY NAME; the button is
       // never offered, so nobody can be sold a term this tier does not have.
       action = '<div data-pb-no-yearly="' + esc(p.slug || '') + '" style="margin-top:10px;font-size:12.5px;color:#475569">Yearly price not set for this tier \u2014 choose <strong>Monthly</strong>.</div>';
+    } else if (pressPath === 'checkout' && (cardRail || paypalRail)) {
+      // ONE BUTTON PER RAIL THAT CAN TAKE MONEY. The amount on each is the server's number for that
+      // rail, and the rail travels with the press — never a cookie, never a default.
+      var slugAttr = esc(p.slug || '');
+      var base = ' data-pb-upgrade="' + slugAttr + '" data-pb-term="' + (yearlyHere ? 'year' : 'month') + '"'
+        + ' data-pb-id="' + esc(p.id || '') + '" data-pb-name="' + esc(p.name || p.slug) + '"'
+        + ' data-pb-dir="' + dir + '" data-pb-path="checkout"';
+      var btnsHtml = '';
+      // Label from the server's own rail copy ("Credit card" / "PayPal") — never a gateway name.
+      var cardLabel = esc((rails.card && rails.card.label) || 'Credit card');
+      var paypalLabel = esc((rails.paypal && rails.paypal.label) || 'PayPal');
+      if (cardRail) {
+        btnsHtml += '<button class="btn btn-sm" style="margin-top:10px" data-pb-rail="card" data-pb-price="'
+          + (cardCents / 100) + '"' + base + '>' + esc(pressVerb) + esc(p.name || p.slug)
+          + ' \u2014 ' + cardLabel + ' ' + pbPrice(cardCents / 100) + '</button>';
+      }
+      if (paypalRail) {
+        btnsHtml += '<button class="btn btn-sm" style="margin-top:6px;background:#64748b" data-pb-rail="paypal" data-pb-price="'
+          + (paypalCents / 100) + '"' + base + '>'
+          + esc(pressVerb) + esc(p.name || p.slug)
+          + ' \u2014 ' + paypalLabel + ' ' + pbPrice(paypalCents / 100) + '</button>';
+      }
+      action = btnsHtml;
     } else {
       action = '<button class="btn btn-sm" style="margin-top:10px;' + btnStyle + '" data-pb-upgrade="' + esc(p.slug || '') + '" data-pb-price="' + amount + '" data-pb-term="' + (yearlyHere ? 'year' : 'month') + '" data-pb-id="' + esc(p.id || '') + '" data-pb-name="' + esc(p.name || p.slug) + '" data-pb-dir="' + dir + '" data-pb-path="' + pressPath + '">' + pressVerb + esc(p.name || p.slug) + '</button>';
     }
-    // The price block: the yearly figure carries its own per-month equivalent and the saving, both
-    // computed from the two numbers in this row so a price change can never leave a stale claim.
-    var priceHtml;
+    // The price block, from the rail numbers declared above (ARCHITECTURE 4.17, 2026-12-12). One
+    // declaration per rail per card: the same figures price the buttons and the headline, so the
+    // number pressed is always the number printed.
+    var per = yearlyHere ? '/year' : '/mo';
+    var headlineCents = (cardRail || !paypalRail) ? cardCents : paypalCents;
+    var priceHtml = '<div style="font-size:22px;font-weight:700;color:#1e293b;margin:6px 0">'
+      + pbPrice(headlineCents / 100)
+      + '<span style="font-size:12px;font-weight:400;color:#64748b">' + per + '</span></div>';
+    if (discCents > 0 && listCents !== null) {
+      // The two numbers side by side: what PayPal pays, and the discount the card buyer gets off it.
+      priceHtml += '<div style="margin:-2px 0 8px;font-size:12px;color:#16a34a;font-weight:600">'
+        + esc(discCopy) + ' \u2014 list ' + pbPrice(listCents / 100) + '</div>';
+    }
+    if (paypalRail && paypalCents !== null) {
+      priceHtml += '<div style="margin:-4px 0 8px;font-size:12px;color:#475569">'
+        + esc((rails.paypal && rails.paypal.label) || 'PayPal') + ' '
+        + pbPrice(paypalCents / 100) + per + '</div>';
+    }
     if (yearlyHere) {
-      var freeMonths = Math.round(((price * 12) - annual) / price);
+      var yearCents = Math.round(amount * 100);
+      var freeMonths = Math.round(((cardCents * 12) - yearCents) / cardCents);
       var saving = (freeMonths >= 1)
         ? (freeMonths + ' month' + (freeMonths === 1 ? '' : 's') + ' free')
-        : (pbPrice((price * 12) - annual) + ' off a year');
-      priceHtml = '<div style="font-size:22px;font-weight:700;color:#1e293b;margin:6px 0">' + pbPrice(annual)
-        + '<span style="font-size:12px;font-weight:400;color:#64748b">/year</span></div>'
-        + '<div style="margin:-2px 0 8px;font-size:12px;color:#16a34a;font-weight:600">'
-        + pbPrice(Math.round((annual / 12) * 100) / 100) + '/mo \u2014 ' + esc(saving) + '</div>';
-    } else {
-      priceHtml = '<div style="font-size:22px;font-weight:700;color:#1e293b;margin:6px 0">' + pbPrice(price)
-        + '<span style="font-size:12px;font-weight:400;color:#64748b">/mo</span></div>'
-        + ((PB.term === 'year' && price > 0)
-            ? '<div style="margin:-2px 0 8px;font-size:12px;color:#64748b">Monthly only \u2014 this tier has no yearly price</div>'
-            : '');
+        : (pbPrice(((cardCents * 12) - yearCents) / 100) + ' off a year');
+      priceHtml += '<div style="margin:-4px 0 8px;font-size:12px;color:#16a34a;font-weight:600">'
+        + pbPrice(yearCents / 1200) + '/mo \u2014 ' + esc(saving) + '</div>';
+    } else if (PB.term === 'year' && price > 0) {
+      priceHtml += '<div style="margin:-4px 0 8px;font-size:12px;color:#64748b">Monthly only \u2014 this tier has no yearly price</div>';
     }
     h += '<div style="border:1px solid #e2e8f0;border-radius:10px;padding:14px;background:#fff">'
       + '<div style="font-weight:600;color:#1e293b">' + esc(p.name || p.slug) + '</div>'
@@ -476,7 +536,7 @@ function pbRender() {
         return;
       }
       if (dir === 'down' && !window.confirm('Move this workspace down to the ' + name + ' plan? You keep access until the change is made, then the lower plan applies.')) return;
-      pbUpgrade(this.getAttribute('data-pb-upgrade'), Number(this.getAttribute('data-pb-price')), this.getAttribute('data-pb-id'), name, this.getAttribute('data-pb-term'));
+      pbUpgrade(this.getAttribute('data-pb-upgrade'), Number(this.getAttribute('data-pb-price')), this.getAttribute('data-pb-id'), name, this.getAttribute('data-pb-term'), this.getAttribute('data-pb-rail'));
     });
   }
 }
@@ -569,18 +629,21 @@ function pbMoveWord(slug) {
   if (curP === null || wantP === null || wantP === curP) return 'Plan change';
   return wantP > curP ? 'Upgrade' : 'Downgrade';
 }
-function pbUpgrade(slug, price, planId, name, term) {
+function pbUpgrade(slug, price, planId, name, term, rail) {
   if (PB.busy) return;
   // The amount and the term come from the card the customer is looking at (both read from the plan
   // record), so the confirmation can never disagree with the price on screen. `term` is what the
-  // server is asked to sell: "month" or "year".
+  // server is asked to sell: "month" or "year". `rail` is the button that was pressed — "card" or
+  // "paypal" — and it travels with the request: the till never remembers it and never defaults it.
   var t = (term === 'year') ? 'year' : 'month';
+  var railChosen = (rail === 'paypal') ? 'paypal' : (rail === 'card' ? 'card' : null);
   var planName = name || pbPlanName(slug);
   var shown = '$' + (Math.round(Number(price) * 100) / 100) + '/' + t;
   // The term as a WORD for the sentence this page prints after a recorded request. The
   // response-parsing callback below shadows `t` with the response TEXT, so it cannot use `t`.
   var termWord = (t === 'year') ? 'yearly' : 'monthly';
-  if (!window.confirm('Move this workspace to ' + planName + ' \u2014 ' + shown + '?\n\nNothing is charged until the payment provider confirms the payment.')) return;
+  var how = railChosen === 'paypal' ? ' with PayPal' : (railChosen === 'card' ? ' by card' : '');
+  if (!window.confirm('Move this workspace to ' + planName + ' \u2014 ' + shown + how + '?\n\nNothing is charged until the payment provider confirms the payment.')) return;
   PB.busy = true;
   pbMsg('Starting checkout\u2026', 'i');
   fetch(window.location.origin + '/api/v1/checkout/create', {
@@ -594,6 +657,9 @@ function pbUpgrade(slug, price, planId, name, term) {
       // WHICH TERM (2026-10-24). Absent used to be the ONLY option the server had: a monthly
       // session. The field is optional there, so this is additive.
       billing_cycle: t,
+      // WHICH RAIL (2026-12-12): the button the customer pressed. Required by the server the moment
+      // a press would reach a processor; null on an installation that can take no money.
+      payment_rail: railChosen,
       success_url: window.location.origin + '/dashboard/?checkout=success',
       cancel_url: window.location.origin + '/dashboard/?checkout=cancelled'
     })

@@ -27,6 +27,7 @@
 //! NO arm creates a session, and NO arm invents a URL. When a payment credential is supplied and
 //! the Stripe call is implemented, this is the single place to add it.
 
+use crate::billing::rails::{self, Rail};
 use crate::error::AppError;
 use crate::security::auth::AuthenticatedUser;
 use crate::security::provider_key_crypto::{decrypt_from_storage, mask};
@@ -78,6 +79,13 @@ pub struct CreateCheckoutInput {
     /// Anything else is a 400 that names this field — never a silent fallback to monthly.
     #[serde(default)]
     pub billing_cycle: Option<String>,
+    /// THE RAIL, CHOSEN AT THE TILL (ARCHITECTURE 4.17, 2026-12-12): `"card"` (list − 5%, the best
+    /// price) or `"paypal"` (list, deliberately undiscounted). It is REQUIRED the moment a press
+    /// would actually reach a processor, and is never remembered, defaulted or inferred — a buyer
+    /// who is about to be charged must have said which way they are paying. On an installation
+    /// that can take no money the field is ignored, because nothing is charged.
+    #[serde(default)]
+    pub payment_rail: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -164,6 +172,15 @@ pub async fn checkout_status(
         "request"
     };
 
+    // ── THE TWO RAILS, EACH WITH ITS OWN SWITCH (ARCHITECTURE 4.17, 2026-12-12) ────────────────
+    // A rail is offered only when it can actually take money: `card` when the resolved gateway's
+    // charge path exists in this app and its key reads back usable (the `configured` verdict above),
+    // `paypal` when its order path exists AND a credential is present. The page renders one button
+    // per available rail and the two prices beside them; it renders neither where it cannot charge.
+    let paypal_credential = paypal_configured(&state).await.unwrap_or(false);
+    let paypal_ready = paypal_rail_ready(paypal_credential);
+    let card_ready = configured;
+
     Ok(Json(json!({
         "configured": configured,
         "provider": match (&configured, &provider_type) {
@@ -176,6 +193,11 @@ pub async fn checkout_status(
         },
         "upgrade_path": upgrade_path,
         "sellable_plans": sellable_plans,
+        "rails": {
+            "card": { "available": card_ready, "label": rails::CARD_RAIL_COPY },
+            "paypal": { "available": paypal_ready, "label": rails::PAYPAL_RAIL_COPY },
+        },
+        "discount_copy": rails::CARD_DISCOUNT_COPY,
         // ── How this business actually takes money (2026-11-16) ─────────────────────────────────
         // With no provider row the till answers `request`, so the customer presses "Request the
         // plan" — and until this field existed nothing in the product told them where to send the
@@ -192,6 +214,131 @@ pub async fn checkout_status(
                   onto it.",
         },
     })))
+}
+
+/// Does this installation hold a usable PayPal credential?
+///
+/// The shape is PayPal's own OAuth pair, `client_id:client_secret`, stored sealed in
+/// `payment_providers.api_key` exactly like every other provider secret (see
+/// [`crate::billing::providers::lookup_paypal_verification`]). A row with an unreadable or
+/// wrong-shaped value is not a credential: it cannot take a payment, so it must not light a button.
+pub async fn paypal_configured(state: &AppState) -> Result<bool, sqlx::Error> {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT COALESCE(api_key, '') FROM payment_providers \
+         WHERE provider_type = 'paypal' AND is_active = true",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    for stored in rows {
+        if let Ok(key) = decrypt_from_storage(&state.db, stored.trim()).await {
+            let key = key.trim();
+            if key.contains(':') && key.len() > 3 {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// THE PAYPAL RAIL'S MONEY PATH, AS A CODE FACT RATHER THAN A COMMENT.
+///
+/// This app has no PayPal ORDER path: `billing::providers::lookup_paypal_verification` verifies a
+/// DELIVERY PayPal sends us, and nothing here creates a sale or captures one. So even with a
+/// credential the rail cannot take money end to end, and the page must not offer it — a button that
+/// cannot take money is the exact defect ARCHITECTURE 4.17 forbids. When the order path lands, this
+/// constant flips in the same commit as `create_checkout_session`'s PayPal arm, which is today a
+/// refusal in words.
+pub const PAYPAL_ORDER_PATH_IMPLEMENTED: bool = false;
+
+/// Can the PayPal rail sell right now? Credential AND money path. Both, never either.
+pub fn paypal_rail_ready(credential_present: bool) -> bool {
+    PAYPAL_ORDER_PATH_IMPLEMENTED && credential_present
+}
+
+/// Is the CARD rail able to take money from ANY buyer on this install?
+///
+/// Used by the public catalogue (no session, so no `resolve_plan_provider`): true when some active
+/// processor row names a gateway whose charge path exists in this app — Stripe is the only one the
+/// till can charge through today; `nmi`/`epi` slots can be configured but answer 501 — and its key
+/// decrypts to something non-empty.
+pub async fn card_rail_ready(state: &AppState) -> bool {
+    let rows: Vec<(String, String)> = match sqlx::query_as(
+        "SELECT provider_type, COALESCE(api_key, '') FROM payment_providers WHERE is_active = true",
+    )
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => return false,
+    };
+    for (provider_type, stored) in rows {
+        if provider_type != "stripe" {
+            continue;
+        }
+        if let Ok(key) = decrypt_from_storage(&state.db, stored.trim()).await {
+            if !key.trim().is_empty() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Record a PayPal attempt that could not be charged, so the history screen and the reconciliation
+/// both know what the buyer tried, on which rail, at which list price. The three numbers satisfy the
+/// database invariants by construction (`list − 0 = charged` on this rail).
+async fn record_rail_refusal(
+    state: &AppState,
+    account_id: Uuid,
+    plan_id: Uuid,
+    plan_slug: &str,
+    interval: &str,
+    prices: &rails::Prices,
+    configured: bool,
+) {
+    let record_user: Option<Uuid> = sqlx::query_scalar(
+        "SELECT u.id FROM users u JOIN accounts a ON a.tenant_id = u.tenant_id \
+         WHERE a.id = $1 ORDER BY u.created_at LIMIT 1",
+    )
+    .bind(account_id)
+    .fetch_optional(&state.db)
+    .await
+    .unwrap_or(None);
+    let status = if configured {
+        "not_implemented"
+    } else {
+        "provider_missing"
+    };
+    let recorded = sqlx::query(
+        "INSERT INTO checkout_sessions \
+         (id, account_id, user_id, price_amount, price_currency, status, payment_provider, rail, \
+          list_amount_cents, discount_cents, metadata) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'paypal', 'paypal', $7, 0, $8)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(account_id)
+    .bind(record_user.unwrap_or(account_id))
+    .bind(rust_decimal::Decimal::from_i128_with_scale(
+        prices.charged_cents as i128,
+        2,
+    ))
+    .bind(CHECKOUT_CURRENCY)
+    .bind(status)
+    .bind(prices.list_cents)
+    .bind(json!({
+        "kind": "plan",
+        "reason": if configured { "paypal_order_path_missing" } else { "paypal_not_configured" },
+        "account_id": account_id.to_string(),
+        "plan_id": plan_id.to_string(),
+        "plan_slug": plan_slug,
+        "billing_cycle": interval,
+        "rail_choice": Rail::Paypal.as_str(),
+    }))
+    .execute(&state.db)
+    .await;
+    if let Err(e) = recorded {
+        tracing::error!(%account_id, "checkout/create: could not record the refused paypal attempt: {e:?}");
+    }
 }
 
 /// POST /api/v1/checkout/create
@@ -265,6 +412,7 @@ pub async fn create_checkout_session(
         "metadata": body.metadata,
         "payment_provider": body.payment_provider,
         "billing_cycle": body.billing_cycle,
+        "payment_rail": body.payment_rail,
     });
 
     // WHICH TERM (2026-10-24). Absent means month — the only term this handler could build before
@@ -303,16 +451,15 @@ pub async fn create_checkout_session(
     let raw_plan_id = body.plan_id.as_deref().map(str::trim).unwrap_or("");
     let plan_id =
         Uuid::parse_str(raw_plan_id).map_err(|_| AppError::NotFound("Unknown plan".to_string()))?;
-    // The MONTHLY figure is `COALESCE(NULLIF(price_monthly, 0), price)` — the expression `/auth/me`
-    // and the public catalogue use. The YEARLY figure follows the same precedence one level down:
-    // `plans.price_yearly` when an operator has filled it in, else `plan_tiers.price_annual`, which
-    // is the table the operator's own Tier editor writes (measured 2026-10-24: `plans.price_yearly`
-    // is 0 on every row while `plan_tiers.price_annual` carries Pro 399 / Enterprise 1699 — so
-    // reading only `plans` would advertise a yearly term that can never be bought).
-    let plan: Option<(String, String, f64, f64)> = sqlx::query_as(
+    // THE PLAN'S PRICE IN EXACT CENTS (2026-12-12). The money path is integer cents all the way to
+    // the processor; `round(... * 100)::bigint` is the ONE conversion from the NUMERIC column, so a
+    // float can never decide what a customer is charged. `plans.*` keeps today's price = the CARD
+    // price; the list price the PayPal rail pays is derived by `billing::rails` and never stored on
+    // the plan, so the two numbers can never disagree.
+    let plan: Option<(String, String, i64, i64)> = sqlx::query_as(
         "SELECT p.slug, p.name, \
-                COALESCE(NULLIF(p.price_monthly, 0), p.price)::float8, \
-                COALESCE(NULLIF(p.price_yearly, 0), NULLIF(pt.price_annual, 0)::float8, 0)::float8 \
+                round(COALESCE(NULLIF(p.price_monthly, 0), p.price) * 100)::bigint, \
+                round(COALESCE(NULLIF(p.price_yearly, 0), NULLIF(pt.price_annual, 0), 0) * 100)::bigint \
          FROM plans p \
          LEFT JOIN plan_tiers pt ON lower(pt.slug) = lower(p.slug) \
          WHERE p.id = $1 AND p.is_active = true",
@@ -320,7 +467,7 @@ pub async fn create_checkout_session(
     .bind(plan_id)
     .fetch_optional(&state.db)
     .await?;
-    let Some((plan_slug, plan_name, plan_price, plan_annual)) = plan else {
+    let Some((plan_slug, plan_name, plan_price_cents, plan_annual_cents)) = plan else {
         tracing::warn!(%account_id, %plan_id, "checkout/create REFUSED: unknown or inactive plan");
         return Ok((
             StatusCode::NOT_FOUND,
@@ -332,16 +479,94 @@ pub async fn create_checkout_session(
             })),
         ));
     };
-    // The amount for the term the buyer asked for, and the ONE guard over it. A yearly ask on a tier
-    // with no yearly price is refused BY NAME: charging the monthly rate instead would bill someone
-    // for a term they did not choose.
-    let amount = if yearly { plan_annual } else { plan_price };
-    if !amount.is_finite() || amount <= 0.0 {
+    // The CARD price for the term the buyer asked for, and the ONE guard over it. A yearly ask on a
+    // tier with no yearly price is refused BY NAME: charging the monthly rate instead would bill
+    // someone for a term they did not choose.
+    let card_cents = if yearly {
+        plan_annual_cents
+    } else {
+        plan_price_cents
+    };
+    if card_cents <= 0 {
         return Err(AppError::BadRequest(if yearly {
             format!("The {plan_name} plan has no yearly price, so it can only be bought monthly.")
         } else {
             "That plan costs nothing — there is nothing to check out.".to_string()
         }));
+    }
+
+    // ── 1a. THE RAIL, CHOSEN AT THE TILL (ARCHITECTURE 4.17) ─────────────────────────────────────
+    // No cookie, no remembered preference, no default. An unknown value is named in a 400 rather
+    // than quietly sold on the other rail; an ABSENT value is only legal while nothing is charged
+    // (the request arm below), and is refused the moment a press would reach a processor.
+    let rail = match body
+        .payment_rail
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        None => None,
+        Some(raw) => match Rail::parse(raw) {
+            Some(r) => Some(r),
+            None => {
+                return Err(AppError::BadRequest(format!(
+                    "Unknown payment_rail '{raw}' — choose 'card' or 'paypal'. Nothing was charged."
+                )))
+            }
+        },
+    };
+    // WHAT THIS BUYER PAYS: card = list − 5% (= today's price), paypal = list. One function, one
+    // place, integer cents. With no rail chosen yet the numbers are the card price — the price a
+    // request quotes — and nothing is charged on that arm anyway.
+    let prices = rails::prices_for(rail.unwrap_or(Rail::Card), card_cents);
+    // The amount every legacy arm below keeps using: today's price for the term asked for.
+    let amount = prices.charged_cents as f64 / 100.0;
+
+    // ── 1b. THE PAYPAL RAIL ───────────────────────────────────────────────────────────────────────
+    // PayPal is its own rail with its own credential and its own money path. This app has no PayPal
+    // ORDER path yet — `billing::providers::lookup_paypal_verification` verifies a delivery, nothing
+    // creates a sale — so the rail refuses IN WORDS and records the attempt. This arm is the
+    // server-side floor under the page's rule: a button that cannot take money is never shown, and
+    // a hand-made request that asks for it cannot reach the card processor instead.
+    if rail == Some(Rail::Paypal) {
+        let configured = paypal_configured(&state).await.unwrap_or(false);
+        record_rail_refusal(
+            &state, account_id, plan_id, &plan_slug, interval, &prices, configured,
+        )
+        .await;
+        tracing::warn!(
+            %account_id, %plan_slug, configured,
+            list_cents = prices.list_cents,
+            "checkout/create REFUSED: the paypal rail has no money path on this install"
+        );
+        let message = if configured {
+            "PayPal is set up for this installation, but it cannot yet take a payment end to end, \
+             so nothing was charged. Pay by card instead — that is the lower price."
+        } else {
+            "PayPal is not switched on for this installation yet, so nothing was charged. Pay by \
+             card instead — that is the lower price."
+        };
+        return Ok((
+            if configured {
+                StatusCode::NOT_IMPLEMENTED
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            },
+            Json(json!({
+                "error": if configured {
+                    "checkout_not_implemented"
+                } else {
+                    "payment_provider_not_configured"
+                },
+                "message": message,
+                "rail": Rail::Paypal.as_str(),
+                "configured": configured,
+                "list_cents": prices.list_cents,
+                "discount_cents": prices.discount_cents,
+                "amount_cents": prices.charged_cents,
+                "requested": requested,
+            })),
+        ));
     }
 
     // ── 2. Which merchant account funds this purchase? ───────────────────────────────────────────
@@ -570,7 +795,32 @@ pub async fn create_checkout_session(
         ));
     };
 
-    // ── 4. The real Stripe session. ──────────────────────────────────────────────────────────────
+    // ── 3b. THE BUYER MUST HAVE SAID HOW THEY ARE PAYING ────────────────────────────────────────
+    // This is the first arm that would actually reach the processor, so it is where an absent rail
+    // stops: a caller that never offered the choice gets words, not a silent card charge.
+    let Some(rail_chosen) = rail else {
+        tracing::warn!(
+            %account_id, plan = %plan_slug,
+            "checkout/create REFUSED: no payment_rail sent to a till that can charge"
+        );
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": "rail_required",
+                "message": "Choose how you are paying — by card, or with PayPal — then try again. \
+                            Nothing was charged.",
+                "list_cents": prices.list_cents,
+                "discount_cents": prices.discount_cents,
+                "amount_cents": prices.charged_cents,
+                "requested": requested,
+            })),
+        ));
+    };
+
+    // ── 4. The real Stripe session, for WHAT THIS RAIL CHARGES. ─────────────────────────────────
+    // `prices.charged_cents` is the card price (list − 5%) — the amount the buyer was shown. The
+    // rail chosen is `Rail::Card` by construction here; `paypal` left for its own arm above.
+    debug_assert_eq!(rail_chosen, Rail::Card);
     let (url, provider_session_id) = match create_stripe_plan_session(
         account_id,
         &auth.email,
@@ -614,15 +864,23 @@ pub async fn create_checkout_session(
     let user_id = user_id.unwrap_or(account_id);
 
     sqlx::query(
+        // THE SALE RECORD carries the rail and the discount, not just the amount — so a later
+        // reconciliation can answer "what did this PayPal customer pay, and why", and a refund has
+        // a rail to match. `price_amount` is WHAT WAS CHARGED (the card price); `rail` names the
+        // route that took it (`stripe` here), `list_amount_cents` what it was quoted against.
         "INSERT INTO checkout_sessions \
          (id, account_id, user_id, price_amount, price_currency, description, success_url, cancel_url, \
-          metadata, status, payment_provider, provider_session_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', 'stripe', $10)",
+          metadata, status, payment_provider, provider_session_id, rail, list_amount_cents, discount_cents) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', $10, $11, $12, $13, $14)",
     )
     .bind(Uuid::new_v4())
     .bind(account_id)
     .bind(user_id)
-    .bind(amount)
+    // EXACT DECIMAL, never an f64: the cents that were quoted are the cents that are stored.
+    .bind(rust_decimal::Decimal::from_i128_with_scale(
+        prices.charged_cents as i128,
+        2,
+    ))
     .bind(CHECKOUT_CURRENCY)
     .bind(body.description.clone())
     .bind(body.success_url.clone())
@@ -636,13 +894,20 @@ pub async fn create_checkout_session(
         // changes no entitlement — it makes the money record say 399.00|year instead of implying a
         // monthly sale, which is what an operator reconciling against Stripe needs.
         "billing_cycle": interval,
+        // The rail the buyer chose at the till, in the client's own vocabulary, beside the gateway
+        // that took the money in `rail`/`payment_provider`. Never a cookie, never a default.
+        "rail_choice": rail_chosen.as_str(),
     }))
+    .bind(&provider_type)
     .bind(&provider_session_id)
+    .bind(prices.list_cents)
+    .bind(prices.discount_cents)
     .execute(&state.db)
     .await?;
 
     tracing::info!(
         %account_id, plan = %plan_slug, session = %provider_session_id, term = interval, amount,
+        rail = %provider_type, list_cents = prices.list_cents, discount_cents = prices.discount_cents,
         "stripe checkout session created"
     );
     Ok((
@@ -653,6 +918,14 @@ pub async fn create_checkout_session(
             "plan": plan_slug,
             "billing_cycle": interval,
             "amount": amount,
+            // The two numbers the buyer was shown, echoed exactly as charged.
+            "rail": provider_type,
+            "rail_choice": rail_chosen.as_str(),
+            "list_amount": prices.list_cents as f64 / 100.0,
+            "discount": prices.discount_cents as f64 / 100.0,
+            "list_cents": prices.list_cents,
+            "discount_cents": prices.discount_cents,
+            "amount_cents": prices.charged_cents,
         })),
     ))
 }
@@ -1028,7 +1301,9 @@ pub async fn list_checkout_sessions(
         r#"
         SELECT cs.id, cs.account_id, cs.user_id, cs.price_amount, cs.price_currency,
                cs.description, cs.status, cs.payment_provider, cs.payment_id,
-               cs.metadata, cs.created_at, cs.updated_at
+               cs.metadata, cs.created_at, cs.updated_at,
+               cs.rail, cs.list_amount_cents, cs.discount_cents,
+               cs.refund_amount_cents, cs.refunded_at
         FROM checkout_sessions cs
         WHERE cs.account_id = $1
         ORDER BY cs.created_at DESC
@@ -1041,6 +1316,10 @@ pub async fn list_checkout_sessions(
     let items: Vec<Value> = rows
         .iter()
         .map(|row| {
+            // THE SALE RECORD, as the invoice/history must read it: what was charged, against which
+            // list, with what discount, on which rail — plus the refund, which always mirrors the
+            // charge. A row from before the two-rail change answers nulls here rather than a guess.
+            let rail: Option<String> = row.get::<Option<String>, _>("rail");
             json!({
                 "id": row.get::<Uuid, _>("id"),
                 "account_id": row.get::<Uuid, _>("account_id"),
@@ -1048,7 +1327,18 @@ pub async fn list_checkout_sessions(
                 "price_currency": row.get::<String, _>("price_currency"),
                 "description": row.get::<Option<String>, _>("description"),
                 "status": row.get::<String, _>("status"),
+                // The route that took (or would have taken) the money. Named as the customer chose
+                // it: a card gateway is shown as "Credit card", PayPal as "PayPal" — never by the
+                // processor's brand.
                 "payment_provider": row.get::<String, _>("payment_provider"),
+                "rail": rail,
+                "rail_label": rail.as_deref().map(|r| {
+                    if r == Rail::Paypal.as_str() { Rail::Paypal.label() } else { Rail::Card.label() }
+                }),
+                "list_amount_cents": row.get::<Option<i64>, _>("list_amount_cents"),
+                "discount_cents": row.get::<Option<i64>, _>("discount_cents"),
+                "refund_amount_cents": row.get::<Option<i64>, _>("refund_amount_cents"),
+                "refunded_at": row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("refunded_at"),
                 "payment_id": row.get::<Option<String>, _>("payment_id"),
                 "metadata": row.get::<Option<serde_json::Value>, _>("metadata"),
                 "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
@@ -1057,7 +1347,11 @@ pub async fn list_checkout_sessions(
         })
         .collect();
 
-    Ok(Json(json!({ "items": items, "count": items.len() })))
+    Ok(Json(json!({
+        "items": items,
+        "count": items.len(),
+        "discount_copy": rails::CARD_DISCOUNT_COPY,
+    })))
 }
 
 /// The exact `application/x-www-form-urlencoded` body for a PLAN checkout session on `interval`.
