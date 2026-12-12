@@ -76,7 +76,7 @@
       '<div class="q">Where should we send your result?</div>' +
       '<label for="fn">First name</label><input id="fn" autocomplete="given-name">' +
       '<label for="ln">Last name</label><input id="ln" autocomplete="family-name">' +
-      '<label for="em">Email</label><input id="em" type="email" autocomplete="email">' +
+      '<label for="em">Provide the email you want your rewards sent to</label><input id="em" type="email" autocomplete="email">' +
       '<label for="ph">Phone (optional)</label><input id="ph" type="tel" inputmode="tel" autocomplete="tel">' +
       '<button class="primary" id="go" type="button">See my result</button>';
     document.getElementById("go").addEventListener("click", submit);
