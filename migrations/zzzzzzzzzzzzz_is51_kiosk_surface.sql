@@ -67,3 +67,25 @@ CREATE INDEX IF NOT EXISTS kiosk_submissions_campaign_idx
 -- The tablet switch, per campaign. TRUE (default) keeps every existing campaign doing what it did
 -- yesterday; only an operator turning it OFF changes anything.
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS kiosk_enabled boolean NOT NULL DEFAULT true;
+
+-- RLS ON THE KIOSK TABLES (incident 2026-12-12): the app's startup tenant gate REFUSED TO SERVE and
+-- the container crash-looped because kiosk_devices and kiosk_submissions were created without row
+-- level security. The gate is right — a tenant table without RLS is a cross-tenant leak waiting.
+-- Every tenant table in this app uses the same policy shape.
+ALTER TABLE kiosk_devices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE kiosk_devices FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS kiosk_devices_tenant ON kiosk_devices;
+CREATE POLICY kiosk_devices_tenant ON kiosk_devices
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+           OR current_setting('app.service', true) = 'on')
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+           OR current_setting('app.service', true) = 'on');
+
+ALTER TABLE kiosk_submissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE kiosk_submissions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS kiosk_submissions_tenant ON kiosk_submissions;
+CREATE POLICY kiosk_submissions_tenant ON kiosk_submissions
+    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+           OR current_setting('app.service', true) = 'on')
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+           OR current_setting('app.service', true) = 'on');
