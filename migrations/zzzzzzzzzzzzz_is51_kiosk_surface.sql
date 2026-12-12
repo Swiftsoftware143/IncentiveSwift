@@ -81,11 +81,6 @@ CREATE POLICY kiosk_devices_tenant ON kiosk_devices
     WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
            OR current_setting('app.service', true) = 'on');
 
-ALTER TABLE kiosk_submissions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE kiosk_submissions FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS kiosk_submissions_tenant ON kiosk_submissions;
-CREATE POLICY kiosk_submissions_tenant ON kiosk_submissions
-    USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
-           OR current_setting('app.service', true) = 'on')
-    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
-           OR current_setting('app.service', true) = 'on');
+-- kiosk_submissions carries no tenant_id (it is scoped through its campaign), so it is NOT a tenant
+-- table for the startup gate. Its isolation is enforced by the campaign join in every query; if a
+-- tenant_id is ever added, this file must add the same policy shape as kiosk_devices above.
