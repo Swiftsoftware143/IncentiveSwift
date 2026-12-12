@@ -203,6 +203,11 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // The generic completion door (kanban t_570d3193): one POST, idempotent at the DATABASE.
     // It has no read arm, so it cannot be listed method-blind by accident without a test leg.
     "/api/v1/play/:id/actions/:action_id/complete",
+    // The READ twin the player renders from (kanban t_570d3193). It was left off this list, so the
+    // served play page's "ways to earn" panel answered 401 and the whole action model was invisible
+    // in the browser — a completion door nobody could reach. It carries labels and points only,
+    // never a code, and scopes to the campaign's own account.
+    "/api/v1/play/:id/tasks",
     "/api/v1/play/:id/earn/verify",
     "/api/v1/play/:campaign_id/questions",
     // The signed embed page and the signed page-visit redirect. The signature IS the credential
