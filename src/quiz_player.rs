@@ -53,12 +53,13 @@ pub async fn quiz_page(
 
     // Same resolution the API uses: a campaign that exists and is active, with a published version.
     let row = sqlx::query(
-        "SELECT c.name, c.path, c.account_id, v.version_number FROM campaigns c
-         JOIN quizzes q ON q.campaign_id = c.id
-         JOIN quiz_versions v ON v.id = q.active_version_id
-         WHERE c.slug = $1 AND c.status = 'active' AND q.tenant_id = c.account_id
-           AND c.workspace_id = $2
-         LIMIT 1",
+        "SELECT c.name, c.path, c.account_id, v.version_number, c.status, c.config
+           FROM campaigns c
+           JOIN quizzes q ON q.campaign_id = c.id
+           JOIN quiz_versions v ON v.id = q.active_version_id
+          WHERE c.slug = $1 AND c.status IN ('active', 'paused') AND q.tenant_id = c.account_id
+            AND c.workspace_id = $2
+          LIMIT 1",
     )
     .bind(&slug)
     .bind(workspace)
@@ -74,12 +75,29 @@ pub async fn quiz_page(
                 .await?;
         return Ok(crate::workspace_redirect::found(&target));
     };
-    let (name, path, version_no, account_id) = (
+    let (name, path, version_no, account_id, status, config) = (
         r.get::<String, _>("name"),
         r.get::<String, _>("path"),
         r.get::<i32, _>("version_number"),
         r.get::<uuid::Uuid, _>("account_id"),
+        r.get::<String, _>("status"),
+        r.get::<serde_json::Value, _>("config"),
     );
+
+    // A paused quiz keeps its link and answers the owner's branded "paused" page (David,
+    // 2026-12-11 — kanban t_3afd8d6a). A draft was never public, so it keeps the dead-link rule.
+    if status != "active" {
+        return Ok(crate::paused_page::render(
+            &state,
+            crate::paused_page::Paused {
+                name: &name,
+                surface: crate::public_badge::Surface::Quiz,
+                config: &config,
+                account_id,
+            },
+        )
+        .await);
+    }
 
     // The canonical address a customer shares is THEIR WORKSPACE's address, never the shared app
     // host (David, 2026-12-11).
@@ -119,7 +137,7 @@ async fn canonical_for(
     let row = sqlx::query_as::<_, (String, String)>(
         "SELECT w.subdomain, c.path FROM campaigns c \
            JOIN workspaces w ON w.id = c.workspace_id \
-          WHERE (c.slug = $1 OR lower(c.path) = lower($1)) AND c.status = 'active' \
+          WHERE (c.slug = $1 OR lower(c.path) = lower($1)) AND c.status IN ('active', 'paused') \
             AND w.subdomain IS NOT NULL LIMIT 1",
     )
     .bind(ident)

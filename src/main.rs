@@ -96,6 +96,12 @@ pub mod mechanics;
 /// Plan resolution for the ported private-inbox module — IncentiveSwift sells through
 /// `plan_tiers`/`tier_features`, not CoreSwift's module registry.
 mod module_registry;
+/// The powered-by badge every customer page carries (fleet rule ARCHITECTURE 4.18, David
+/// 2026-12-11): one shared component, derived labels, removal gated on the `white_label`
+/// entitlement, refused server-side with a sentence. See `public_badge`.
+/// The branded page a PAUSED campaign's public link answers instead of a dead end
+/// (kanban t_3afd8d6a).
+pub mod paused_page;
 /// Three selectable payment-processor slots + one active per workspace (kanban t_0ad5f2d3).
 pub mod payment_processors;
 /// No account is ever left without a named plan tier (measured 2026-11-14: one real customer and
@@ -109,9 +115,6 @@ pub mod private_email;
 /// (`X-Swift-Harness`, kanban t_4a744754) — see `probe_harness`.
 pub mod probe_harness;
 mod probe_sweep;
-/// The powered-by badge every customer page carries (fleet rule ARCHITECTURE 4.18, David
-/// 2026-12-11): one shared component, derived labels, removal gated on the `white_label`
-/// entitlement, refused server-side with a sentence. See `public_badge`.
 mod public_badge;
 mod quiz_defs;
 mod quiz_delivery;
@@ -500,6 +503,16 @@ fn build_router(state: state::AppState) -> Router {
             get(handlers::campaigns::get_campaign)
                 .put(handlers::campaigns::update_campaign)
                 .delete(handlers::campaigns::delete_campaign_by_id),
+        )
+        // What a delete would cost, and the data itself as a file (kanban t_3afd8d6a, comment 4):
+        // the warning states real counts, and "download my data" exists on its own too.
+        .route(
+            "/api/v1/campaigns/:slug/impact",
+            get(handlers::campaigns::campaign_impact),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/export.csv",
+            get(handlers::campaigns::export_campaign_csv),
         )
         // The prize pool. `prize_draw` has always READ `config.prize_pool` and nothing ever WROTE
         // it, so every campaign answered 400 "Campaign has no prize_pool configured" and the loyalty
