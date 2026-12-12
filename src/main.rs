@@ -50,6 +50,7 @@ pub const SCHEMA: &integration_schema::AppSchema = &integration_schema::AppSchem
 };
 /// The ONE mint of a self-serve signup unit (kanban t_3724204f) — see `account_mint`.
 pub mod account_mint;
+pub mod affiliate_provision;
 mod anti_fraud;
 pub mod billing;
 mod body_deadline;
@@ -595,6 +596,15 @@ fn build_router(state: state::AppState) -> Router {
         .route(
             "/api/v1/internal/provision-free-account",
             post(handlers::tag_provision_handler::handle_provision_free_account),
+        )
+        // FunnelSwift AFFILIATE provisioning (kanban t_0349df76). Deliberately OUTSIDE `/api/v1`:
+        // its credential is an HMAC over the raw body, judged on the bytes before anything is
+        // parsed (`affiliate_provision::handle_provision`), not a session and not the shared
+        // `x-internal-key`. It mints through the same ONE writer as the signup door and writes the
+        // account's affiliate attribution once, at creation.
+        .route(
+            "/api/internal/provision",
+            post(affiliate_provision::handle_provision),
         )
         .route(
             "/api/v1/internal/portfolio-companies",

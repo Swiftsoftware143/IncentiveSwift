@@ -571,7 +571,8 @@ async fn deliver_credentials(
 /// to `completed`, so a second event finds nothing and falls through as if it were not ours.
 async fn grant_plan_session(state: &AppState, provider_session_id: &str) -> Result<bool, AppError> {
     let row = sqlx::query(
-        "SELECT account_id, COALESCE(metadata->>'plan_slug', '') AS plan_slug \
+        "SELECT account_id, COALESCE(metadata->>'plan_slug', '') AS plan_slug, \
+                COALESCE((price_amount * 100)::bigint, 0) AS amount_cents \
            FROM checkout_sessions \
           WHERE provider_session_id = $1 AND payment_provider = 'stripe' \
             AND COALESCE(metadata->>'kind', '') = 'plan' \
@@ -586,6 +587,9 @@ async fn grant_plan_session(state: &AppState, provider_session_id: &str) -> Resu
 
     let account_id: Uuid = row.try_get("account_id")?;
     let plan_slug: String = row.try_get("plan_slug")?;
+    // What the buyer was actually charged, in whole cents — the amount the affiliate's commission is
+    // computed against. Read from OUR OWN sale row, never from the event's metadata.
+    let amount_cents: i64 = row.try_get("amount_cents").unwrap_or(0);
 
     // No tier of that slug: grant nothing rather than leave a half-applied plan, and say so.
     let tier_id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM plan_tiers WHERE slug = $1")
@@ -626,6 +630,21 @@ async fn grant_plan_session(state: &AppState, provider_session_id: &str) -> Resu
     {
         crate::handlers::plans_handler::attribute_plan_upgrade(state, account_id, plan_id).await;
     }
+
+    // THE AFFILIATE COMMISSION (kanban t_0349df76, spec §3). This is the PAYMENT WEBHOOK — the money
+    // has arrived — and that is exactly why the event is sent from HERE and not from the checkout
+    // handler. An unattributed account sends nothing (no id, no attribution, no commission). The
+    // event id is derived from the provider's own session id, so it is identical on a re-delivery.
+    crate::affiliate_provision::notify_user_upgraded(
+        &state.db,
+        account_id,
+        &plan_slug,
+        amount_cents,
+        crate::billing::checkout::CHECKOUT_CURRENCY,
+        "stripe",
+        provider_session_id,
+    )
+    .await;
     Ok(true)
 }
 

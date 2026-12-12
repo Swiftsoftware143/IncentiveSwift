@@ -821,6 +821,10 @@ pub async fn create_checkout_session(
     // `prices.charged_cents` is the card price (list − 5%) — the amount the buyer was shown. The
     // rail chosen is `Rail::Card` by construction here; `paypal` left for its own arm above.
     debug_assert_eq!(rail_chosen, Rail::Card);
+    // The affiliate attribution the CHARGE must carry (spec §4), read from the account at charge
+    // time. `None` for an unattributed account — then neither merchant field is sent.
+    let affiliate_fields =
+        crate::affiliate_provision::attribution_for_checkout(&state.db, account_id).await?;
     let (url, provider_session_id) = match create_stripe_plan_session(
         account_id,
         &auth.email,
@@ -830,6 +834,7 @@ pub async fn create_checkout_session(
         amount,
         interval,
         &secret_key,
+        affiliate_fields.as_ref(),
     )
     .await
     {
@@ -1231,6 +1236,7 @@ async fn create_stripe_plan_session(
     price: f64,
     interval: &str,
     secret_key: &str,
+    merchant_fields: Option<&(String, String)>,
 ) -> Result<(String, String), String> {
     let api_base = std::env::var("STRIPE_API_BASE")
         .unwrap_or_else(|_| "https://api.stripe.com".to_string())
@@ -1242,7 +1248,15 @@ async fn create_stripe_plan_session(
         .to_string();
 
     let body = plan_session_form(
-        account_id, email, plan_id, plan_slug, plan_name, price, interval, &origin,
+        account_id,
+        email,
+        plan_id,
+        plan_slug,
+        plan_name,
+        price,
+        interval,
+        &origin,
+        merchant_fields,
     );
 
     let resp = reqwest::Client::new()
@@ -1372,6 +1386,10 @@ fn plan_session_form(
     price: f64,
     interval: &str,
     origin: &str,
+    // `(merchant_defined_field_1, merchant_defined_field_2)` — the affiliate id and this app's
+    // slug, present ONLY for an attributed account (spec: an unattributed account sends NEITHER
+    // field, never an empty string).
+    merchant_fields: Option<&(String, String)>,
 ) -> String {
     // A recurring plan, so the session is a subscription rather than a one-off charge. Stripe takes
     // the amount in whole cents.
@@ -1413,6 +1431,30 @@ fn plan_session_form(
         ("metadata[plan_id]", plan_id.to_string()),
         ("metadata[plan_slug]", plan_slug.to_string()),
     ];
+    // AFFILIATE CARRIAGE (kanban t_0349df76, spec §4). A charge taken for an ATTRIBUTED account
+    // carries `merchant_defined_field_1` = the affiliate id and `merchant_defined_field_2` = this
+    // app's slug. Stripe has no `merchant_defined_field`, so both ride `metadata` under those exact
+    // names — the same keys the settlement/rebill read — on the SESSION and on the SUBSCRIPTION, so
+    // every recurring rebill carries them too and lifetime commission needs no per-month work.
+    // An unattributed account sends NEITHER field: an empty string is a value to some gateways and
+    // a blank merchant reference reads as a real one.
+    let mut params = params;
+    if let Some((affiliate, slug)) = merchant_fields {
+        for (key, value) in [
+            ("metadata[merchant_defined_field_1]", affiliate),
+            ("metadata[merchant_defined_field_2]", slug),
+            (
+                "subscription_data[metadata][merchant_defined_field_1]",
+                affiliate,
+            ),
+            (
+                "subscription_data[metadata][merchant_defined_field_2]",
+                slug,
+            ),
+        ] {
+            params.push((key, value.clone()));
+        }
+    }
     params
         .iter()
         .map(|(k, v)| format!("{}={}", urlencode(k), urlencode(v)))
