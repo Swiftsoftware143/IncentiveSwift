@@ -488,6 +488,9 @@ pub async fn handle_provision_free_account(
             // The machine door never asks a lead for a workspace name; the mint falls back to the
             // historical "My Workspace" default.
             workspace_name: None,
+            // The tag door carries no affiliate attribution; a referred account arrives through
+            // `POST /api/internal/provision` (kanban t_6637b55f) with the id in the event.
+            referred_by_affiliate_id: None,
         },
     )
     .await?;

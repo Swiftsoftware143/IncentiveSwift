@@ -7083,6 +7083,7 @@ mod tests {
                 jwt_secret: String::new(),
                 db_max_connections: 1,
                 internal_sync_key: String::new(),
+                affiliate_hmac_secret: String::new(),
                 coreswift_url: String::new(),
                 funnelswift_url: String::new(),
                 allowed_origins: vec![],

@@ -400,30 +400,52 @@ pub(crate) async fn attribute_plan_upgrade(state: &AppState, account_id: Uuid, p
     // cross-app attribution was dead. `COALESCE(NULLIF(price_monthly, 0), price)` keeps
     // `price_monthly` authoritative the moment an operator fills it in, and falls back to the price
     // the app actually sells at until then.
-    let plan: Option<(String, Option<f64>)> = sqlx::query_as(
-        "SELECT name, COALESCE(NULLIF(price_monthly, 0), price)::float8 FROM plans WHERE id = $1",
+    let plan: Option<(String, String, Option<f64>)> = sqlx::query_as(
+        "SELECT name, slug, COALESCE(NULLIF(price_monthly, 0), price)::float8 \
+         FROM plans WHERE id = $1",
     )
     .bind(plan_id)
     .fetch_optional(&state.db)
     .await
     .ok()
     .flatten();
-    let Some((plan_name, price)) = plan else {
+    let Some((plan_name, plan_slug, price)) = plan else {
         return;
     };
     let plan_price = price.unwrap_or(0.0);
     if plan_price <= 0.0 {
         return;
     }
-    let email: Option<String> = sqlx::query_scalar("SELECT email FROM accounts WHERE id = $1")
-        .bind(account_id)
-        .fetch_optional(&state.db)
-        .await
-        .ok()
-        .flatten();
-    let Some(email) = email else {
+    let account: Option<(String, Option<Uuid>)> =
+        sqlx::query_as("SELECT email, referred_by_affiliate_id FROM accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
+    let Some((email, affiliate_id)) = account else {
         return;
     };
+
+    // ATTRIBUTED first (kanban t_6637b55f): when this account was provisioned through an affiliate
+    // link, tell the affiliate platform with the SIGNED `user-upgraded` event so the affiliate's
+    // dashboard badge flips Free → Upgraded. Money and status travel separately on purpose — the
+    // commission itself is settled by the platform's own money path, and a lagging payment webhook
+    // must never make the dashboard lie.
+    //
+    // Only the unattributed arm keeps the legacy x-internal-key call: sending both would count one
+    // upgrade twice on the flagship.
+    if let Some(affiliate_id) = affiliate_id {
+        crate::affiliate_provisioning::notify_user_upgraded(
+            &state.config,
+            account_id,
+            &email,
+            affiliate_id,
+            &plan_slug,
+        );
+        return;
+    }
+
     notify_funnelswift_upgrade(
         &state.config,
         &email,

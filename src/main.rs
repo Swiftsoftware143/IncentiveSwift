@@ -50,6 +50,8 @@ pub const SCHEMA: &integration_schema::AppSchema = &integration_schema::AppSchem
 };
 /// The ONE mint of a self-serve signup unit (kanban t_3724204f) — see `account_mint`.
 pub mod account_mint;
+/// Target-side affiliate provisioning receiver (kanban t_6637b55f).
+pub mod affiliate_provisioning;
 mod anti_fraud;
 pub mod billing;
 mod body_deadline;
@@ -603,6 +605,23 @@ fn build_router(state: state::AppState) -> Router {
         .route(
             "/api/v1/internal/portfolio-sync",
             post(handlers::portfolio_sync_handler::portfolio_sync_internal),
+        )
+        // AFFILIATE PROVISIONING (kanban t_6637b55f). The flagship creates a lead through an
+        // affiliate's link and POSTs a SIGNED event here; this app mints the free account
+        // ATTRIBUTED to that affiliate, or attaches attribution to an existing account.
+        //
+        // Two paths, one handler: `/api/internal/provision` is the contract's address (and the one
+        // written into the blueprint), `/api/v1/internal/provision` matches every other internal
+        // door on this router so an operator's nginx allow-list needs nothing new. The credential
+        // is the HMAC over `timestamp.body` — not the shared internal key — and the handler is the
+        // ONLY verifier, which is why both paths are in `security::route_policy::PUBLIC_ROUTES`.
+        .route(
+            "/api/internal/provision",
+            post(crate::affiliate_provisioning::provision),
+        )
+        .route(
+            "/api/v1/internal/provision",
+            post(crate::affiliate_provisioning::provision),
         )
         // Loyalty V2 — Purchase Verification & Vouchers (public)
         // POST /api/v1/loyalty/generate-pin and POST /api/v1/loyalty/issue-voucher were RETIRED

@@ -14,6 +14,11 @@ pub struct AppConfig {
     pub jwt_secret: String,
     pub db_max_connections: u32,
     pub internal_sync_key: String,
+    /// The HMAC secret shared with the affiliate platform (FunnelSwift) for the target-side
+    /// provisioning receiver (`POST /api/internal/provision`) and the outbound
+    /// `user-upgraded` event (kanban t_6637b55f). Empty means the receiver answers 503 and no
+    /// signed event is sent — it NEVER falls back to a shared password.
+    pub affiliate_hmac_secret: String,
     pub coreswift_url: String,
     pub funnelswift_url: String,
     pub allowed_origins: Vec<String>,
@@ -88,6 +93,11 @@ impl AppConfig {
             jwt_secret: required("JWT_SECRET")?,
 
             internal_sync_key: std::env::var("INTERNAL_SYNC_KEY").unwrap_or_else(|_| String::new()),
+
+            // One secret per app, shared with the flagship (`AFFILIATE_HMAC_SECRET`). No default:
+            // an unset value makes the receiver refuse (503) instead of accepting anything.
+            affiliate_hmac_secret: std::env::var("AFFILIATE_HMAC_SECRET")
+                .unwrap_or_else(|_| String::new()),
 
             coreswift_url: std::env::var("CORESWIFT_URL")
                 .unwrap_or_else(|_| "http://localhost:8084".to_string()),

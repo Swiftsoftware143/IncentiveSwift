@@ -175,6 +175,9 @@ pub async fn register(
             // The first workspace is named from the signup's "Workspace name" field; `None` keeps
             // the historical "My Workspace" default.
             workspace_name: body.workspace_name.as_deref(),
+            // Self-serve signups arrive unattributed; attribution is written by the affiliate
+            // provisioning receiver (kanban t_6637b55f), never by the public signup.
+            referred_by_affiliate_id: None,
         },
     )
     .await
@@ -2211,7 +2214,7 @@ pub async fn reset_password(
     .execute(&state.db)
     .await?;
 
-    sqlx::query("UPDATE password_resets SET used = true WHERE token = $1")
+    sqlx::query("UPDATE password_resets SET used = true, used_at = now() WHERE token = $1")
         .bind(&token_digest)
         .execute(&state.db)
         .await?;

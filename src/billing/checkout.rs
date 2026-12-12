@@ -571,6 +571,11 @@ pub async fn create_checkout_session(
     };
 
     // ── 4. The real Stripe session. ──────────────────────────────────────────────────────────────
+    // Attribution is read from the ACCOUNT at charge time — never from a session or a cookie
+    // (affiliate blueprint, kanban t_6637b55f). `None` sends NEITHER merchant-defined field: some
+    // gateways treat an empty string as a value.
+    let attribution =
+        crate::affiliate_provisioning::attribution_for_checkout(&state.db, account_id).await;
     let (url, provider_session_id) = match create_stripe_plan_session(
         account_id,
         &auth.email,
@@ -580,6 +585,7 @@ pub async fn create_checkout_session(
         amount,
         interval,
         &secret_key,
+        attribution,
     )
     .await
     {
@@ -958,6 +964,7 @@ async fn create_stripe_plan_session(
     price: f64,
     interval: &str,
     secret_key: &str,
+    attribution: Option<Uuid>,
 ) -> Result<(String, String), String> {
     let api_base = std::env::var("STRIPE_API_BASE")
         .unwrap_or_else(|_| "https://api.stripe.com".to_string())
@@ -969,7 +976,15 @@ async fn create_stripe_plan_session(
         .to_string();
 
     let body = plan_session_form(
-        account_id, email, plan_id, plan_slug, plan_name, price, interval, &origin,
+        account_id,
+        email,
+        plan_id,
+        plan_slug,
+        plan_name,
+        price,
+        interval,
+        &origin,
+        attribution,
     );
 
     let resp = reqwest::Client::new()
@@ -1060,6 +1075,14 @@ pub async fn list_checkout_sessions(
     Ok(Json(json!({ "items": items, "count": items.len() })))
 }
 
+/// Exact key names for the affiliate attribution pair. Named constants (never built at run time)
+/// because the params vector carries `&'static str` keys — a `String::leak` per checkout would be a
+/// slow memory leak on a hot path.
+const MDF1_SESSION: &str = "metadata[merchant_defined_field_1]";
+const MDF2_SESSION: &str = "metadata[merchant_defined_field_2]";
+const MDF1_SUBSCRIPTION: &str = "subscription_data[metadata][merchant_defined_field_1]";
+const MDF2_SUBSCRIPTION: &str = "subscription_data[metadata][merchant_defined_field_2]";
+
 /// The exact `application/x-www-form-urlencoded` body for a PLAN checkout session on `interval`.
 ///
 /// Split out of the outbound call for one reason: Stripe validates the API key BEFORE it parses the
@@ -1078,6 +1101,7 @@ fn plan_session_form(
     price: f64,
     interval: &str,
     origin: &str,
+    attribution: Option<Uuid>,
 ) -> String {
     // A recurring plan, so the session is a subscription rather than a one-off charge. Stripe takes
     // the amount in whole cents.
@@ -1119,6 +1143,27 @@ fn plan_session_form(
         ("metadata[plan_id]", plan_id.to_string()),
         ("metadata[plan_slug]", plan_slug.to_string()),
     ];
+    // AFFILIATE ATTRIBUTION (kanban t_6637b55f). The affiliate blueprint's vocabulary travels
+    // unchanged into the provider: `merchant_defined_field_1` = the affiliate id,
+    // `merchant_defined_field_2` = this app's slug. They are set on the SESSION (so the first
+    // charge and its receipt carry them) and on `subscription_data[metadata]` (so every rebill
+    // does too). With no attribution NEITHER key is emitted — never an empty string, which some
+    // gateways treat as a value.
+    let mut params = params;
+    if let Some(affiliate_id) = attribution {
+        params.push((MDF1_SESSION, affiliate_id.to_string()));
+        params.push((
+            MDF2_SESSION,
+            crate::affiliate_provisioning::APP_SLUG.to_string(),
+        ));
+        // Recurring invoices read the SUBSCRIPTION's metadata, so the same pair is set there —
+        // otherwise only the first charge would carry the attribution.
+        params.push((MDF1_SUBSCRIPTION, affiliate_id.to_string()));
+        params.push((
+            MDF2_SUBSCRIPTION,
+            crate::affiliate_provisioning::APP_SLUG.to_string(),
+        ));
+    }
     params
         .iter()
         .map(|(k, v)| format!("{}={}", urlencode(k), urlencode(v)))
@@ -1417,6 +1462,7 @@ mod plan_session_form_tests {
             49.0,
             "month",
             "https://app.incentiveswift.com",
+            None,
         );
         // The raw body is percent-encoded...
         assert!(body.contains("line_items%5B0%5D%5Bprice_data%5D%5Bunit_amount%5D=4900"));
@@ -1471,6 +1517,7 @@ mod plan_session_form_tests {
             199.0,
             "month",
             "https://o",
+            None,
         );
         assert_eq!(
             value(&decoded(&body), "line_items[0][price_data][unit_amount]"),
@@ -1485,6 +1532,7 @@ mod plan_session_form_tests {
             9.005,
             "month",
             "https://o",
+            None,
         );
         assert_eq!(
             value(&decoded(&body), "line_items[0][price_data][unit_amount]"),
@@ -1506,6 +1554,7 @@ mod plan_session_form_tests {
             399.0,
             "year",
             "https://o",
+            None,
         );
         let pairs = decoded(&body);
         assert_eq!(
@@ -1531,5 +1580,68 @@ mod plan_session_form_tests {
         assert_eq!(urlencode("+&=%"), "%2B%26%3D%25");
         // UTF-8 goes out byte-wise (é is two bytes), never as a raw byte.
         assert_eq!(urlencode("é"), "%C3%A9");
+    }
+
+    /// The affiliate attribution pair (kanban t_6637b55f): an attributed account carries
+    /// `merchant_defined_field_1` = affiliate id and `merchant_defined_field_2` = app slug on BOTH
+    /// the session and the subscription; an unattributed account carries NEITHER key — never an
+    /// empty string.
+    #[test]
+    fn attribution_fields_travel_on_the_session_and_the_subscription_or_not_at_all() {
+        // Built from integers: the deploy gate refuses literal UUIDs in `src/`.
+        let account = Uuid::from_u128(0x1111_1111_1111_1111_1111_1111_1111_1111);
+        let affiliate = Uuid::from_u128(0x3333_3333_3333_3333_3333_3333_3333_3333);
+
+        let attributed = plan_session_form(
+            account,
+            "buyer@example.invalid",
+            Uuid::nil(),
+            "pro",
+            "Pro",
+            49.0,
+            "month",
+            "https://o",
+            Some(affiliate),
+        );
+        let pairs = decoded(&attributed);
+        assert_eq!(
+            value(&pairs, "metadata[merchant_defined_field_1]"),
+            affiliate.to_string()
+        );
+        assert_eq!(
+            value(&pairs, "metadata[merchant_defined_field_2]"),
+            crate::affiliate_provisioning::APP_SLUG
+        );
+        // Recurring invoices read the subscription's metadata.
+        assert_eq!(
+            value(
+                &pairs,
+                "subscription_data[metadata][merchant_defined_field_1]"
+            ),
+            affiliate.to_string()
+        );
+        assert_eq!(
+            value(
+                &pairs,
+                "subscription_data[metadata][merchant_defined_field_2]"
+            ),
+            crate::affiliate_provisioning::APP_SLUG
+        );
+
+        let unattributed = plan_session_form(
+            account,
+            "buyer@example.invalid",
+            Uuid::nil(),
+            "pro",
+            "Pro",
+            49.0,
+            "month",
+            "https://o",
+            None,
+        );
+        assert!(
+            !unattributed.contains("merchant_defined_field"),
+            "an unattributed account must send neither field: {unattributed}"
+        );
     }
 }

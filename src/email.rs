@@ -850,6 +850,36 @@ pub async fn send_reset_email(
     send_template_email(pool, Some(account_id), to, "password_reset", &vars).await
 }
 
+/// The ONE claim mail an affiliate-provisioned account receives (kanban t_6637b55f).
+///
+/// It carries a single-use link and NEVER a password: the account is minted with a random
+/// credential nobody is told, and the customer sets their own. `password_resets` holds the DIGEST
+/// (2026-11-19 rule), so the raw token exists only in this message.
+///
+/// The link points at the served `reset-password.html` screen — the page that already consumes
+/// `?token=` and posts `new_password` to `/api/v1/auth/reset-password` — because that screen IS the
+/// set-a-password door this app ships. The blueprint's `/set-password?t=` address would need a new
+/// served page in the shared nginx root; the intent (one link that lets the customer set a
+/// password) is met without inventing a second screen.
+///
+/// The outcome is returned so the receiver can report `queued` vs `withheld` honestly.
+pub async fn send_claim_email(
+    pool: &sqlx::PgPool,
+    account_id: uuid::Uuid,
+    to: &str,
+    token: &str,
+    name: &str,
+) -> Result<SendOutcome, String> {
+    let vars = json!({
+        "token": token,
+        "name": if name.trim().is_empty() { "there" } else { name.trim() },
+        "claim_url": format!("{}/reset-password.html?token={}", APP_URL, token),
+        "app_url": APP_URL,
+        "login_url": APP_URL,
+    });
+    send_template_email_outcome(pool, Some(account_id), to, "affiliate_account_claim", &vars).await
+}
+
 /// Tell a customer their own request moved (2026-10-19).
 ///
 /// Until this existed the loop ended silently: a workspace asked for a paid plan from the Plan &

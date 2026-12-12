@@ -79,6 +79,11 @@ pub struct MintRequest<'a> {
     /// `zz_is9zz_workspace_name_from_account.sql` that label is the ACCOUNT's own name, so the
     /// machine door (which passes `None`) no longer leaves a generic 'My Workspace' behind.
     pub workspace_name: Option<&'a str>,
+    /// The affiliate this account is attributed to (kanban t_6637b55f). Written INSIDE the same
+    /// INSERT that mints the account, so an attributed account can never exist without its
+    /// attribution. Write-once: the column is set only here, and a database trigger refuses any
+    /// later change. `None` mints exactly the row every door minted before the column existed.
+    pub referred_by_affiliate_id: Option<Uuid>,
 }
 
 /// The tier id a mint will be seated on, or `None` when this app has no such free, active tier.
@@ -169,8 +174,8 @@ pub async fn mint_account(db: &PgPool, req: MintRequest<'_>) -> Result<MintedAcc
     // `?` turned the unique violation into. BOTH index names are matched: the lower() index is the
     // one a mixed-case retry trips (Bob@x.com after bob@x.com), and it answers the same sentence.
     let account_insert = sqlx::query(
-        r#"INSERT INTO accounts (id, name, email, password_hash, role, plan_tier_id, tenant_id, slug, purchase_pin, probe_harness)
-           VALUES ($1, $2, $3, $4, 'company_admin', $5, $6, $7, '0000', $8)"#,
+        r#"INSERT INTO accounts (id, name, email, password_hash, role, plan_tier_id, tenant_id, slug, purchase_pin, probe_harness, referred_by_affiliate_id, referred_at)
+           VALUES ($1, $2, $3, $4, 'company_admin', $5, $6, $7, '0000', $8, $9, CASE WHEN $9::uuid IS NULL THEN NULL ELSE now() END)"#,
     )
     .bind(account_id)
     .bind(&name)
@@ -180,6 +185,7 @@ pub async fn mint_account(db: &PgPool, req: MintRequest<'_>) -> Result<MintedAcc
     .bind(account_id) // tenant_id = self (standalone workspace)
     .bind(&slug)
     .bind(req.probe_harness)
+    .bind(req.referred_by_affiliate_id)
     .execute(&mut *tx)
     .await;
     if let Err(e) = account_insert {

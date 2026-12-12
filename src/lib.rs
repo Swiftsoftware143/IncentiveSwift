@@ -45,6 +45,9 @@ pub const SCHEMA: &integration_schema::AppSchema = &integration_schema::AppSchem
 // The ONE mint of a self-serve signup unit (kanban t_3724204f): the signup door and the FunnelSwift
 // tag door both call `account_mint::mint_account`.
 pub mod account_mint;
+/// The affiliate provisioning receiver — the target-side half of the affiliate blueprint
+/// (kanban t_6637b55f). Signed `POST /api/internal/provision`.
+pub mod affiliate_provisioning;
 // Billing is also compiled into the LIB since 2026-10-01: the self-signup handler lives in
 // `handlers` (a lib module) and now MINTS a credential with `billing::webhooks::generate_temp_password`
 // — one generator, not a second copy of the charset. It was previously declared only in `main.rs`, so

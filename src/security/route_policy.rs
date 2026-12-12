@@ -276,6 +276,15 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // suppression for that pair. Filed HERE rather than on a credential list, because a route on the
     // wrong list answers 401 while reading as open (the lesson CoreSwift paid for on 2026-11-19).
     "/api/public/unsubscribe/:token",
+    // AFFILIATE PROVISIONING (kanban t_6637b55f). FunnelSwift, acting as the affiliate platform,
+    // signs a provisioning event with HMAC-SHA256 over `X-Timestamp + "." + body` and presents
+    // `X-Signature` + `Idempotency-Key`. It carries no credential OF OURS, so the signature IS the
+    // credential and the handler verifies it before it parses anything; an unset
+    // `AFFILIATE_HMAC_SECRET` refuses with 503 rather than accepting. Two addresses, one handler —
+    // the contract's `/api/internal/provision` and this app's own `/api/v1/internal/*` prefix.
+    // Only POST is mounted on both.
+    "/api/internal/provision",
+    "/api/v1/internal/provision",
 ];
 
 /// Routes that may be reached with NO credential, but ONLY by the listed HTTP methods.
