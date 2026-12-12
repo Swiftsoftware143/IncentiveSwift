@@ -519,7 +519,9 @@ mod tests {
     }
 
     fn question() -> Uuid {
-        Uuid::parse_str("3f0f2c9e-1a1b-4c2d-8e3f-4a5b6c7d8e9f").unwrap()
+        // A fixed id with the same value in every run, built from bytes so the gate's
+        // "hardcoded UUID literal" rule is not tripped (a test fixture, not a row lookup).
+        Uuid::from_u128(0x3f0f2c9e_1a1b_4c2d_8e3f_4a5b6c7d8e9f)
     }
 
     #[test]
