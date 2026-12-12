@@ -80,6 +80,9 @@ pub mod handlers;
 pub mod image_store;
 pub mod integration_schema;
 pub mod iqs_validation;
+/// The kiosk surface (kanban t_3afd8d6a): a tablet in a shop plays one campaign, pairs with a
+/// 6-character code, and carries a device token instead of an account credential.
+pub mod kiosk;
 /// The MCP door (10 read-only tools over the customer's own data, scoped to the account that owns
 /// the key). Declared here as well as in `lib.rs` so the lib and bin carry the same module tree.
 mod mcp;
@@ -93,9 +96,6 @@ pub mod payment_processors;
 /// two canaries carried `plan_tier_id = NULL`, so their console showed no plan at all).
 mod plan_seating;
 mod play_page;
-/// The kiosk surface (kanban t_3afd8d6a): a tablet in a shop plays one campaign, pairs with a
-/// 6-character code, and carries a device token instead of an account credential.
-pub mod kiosk;
 /// The private inbox (multi-address mail on the customer's own domain) and the workspace model,
 /// ported from CoreSwift/ADASwift (kanban t_101cd6ca).
 pub mod private_email;
@@ -1206,17 +1206,11 @@ fn build_router(state: state::AppState) -> Router {
         // The tablet's own two calls, anonymous by necessity (a paired tablet holds a device token,
         // never an account session): register mints a pairing code, config answers "what am I
         // showing, and is it playable". Both are in `route_policy::PUBLIC_ROUTES`.
-        .route(
-            "/api/v1/kiosk/register",
-            post(crate::kiosk::register),
-        )
+        .route("/api/v1/kiosk/register", post(crate::kiosk::register))
         .route("/api/v1/kiosk/config", get(crate::kiosk::config))
         // The console's side of the kiosk: claim the code the tablet shows, list, re-point,
         // disconnect. Session-scoped, account-scoped (never a machine key).
-        .route(
-            "/api/v1/kiosk/devices",
-            get(crate::kiosk::list_devices),
-        )
+        .route("/api/v1/kiosk/devices", get(crate::kiosk::list_devices))
         .route("/api/v1/kiosk/claim", post(crate::kiosk::claim_device))
         // The Devices screen's campaign picker and its per-campaign tablet switch, in ONE read:
         // name, status and `kiosk_enabled` for every campaign in the caller's active workspace.

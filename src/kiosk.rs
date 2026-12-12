@@ -132,10 +132,16 @@ pub struct DeviceRow {
     pub paired_at: Option<DateTime<Utc>>,
 }
 
-const DEVICE_COLUMNS: &str = "id, account_id, workspace_id, campaign_id, name, pairing_code, \
-     pairing_expires_at, token_hint, status, last_seen_at, last_play_at, paired_at";
+// The tablet row, selected in full at both doors. Written out as a literal at each call site on
+// purpose: the build gate refuses SQL assembled at run time (rule 5d), and a `const` spliced with
+// `format!` is exactly that. The two statements stay identical by being copied, not composed.
+//   id, account_id, workspace_id, campaign_id, name, pairing_code, pairing_expires_at,
+//   token_hint, status, last_seen_at, last_play_at, paired_at
 
-async fn device_by_token(state: &AppState, headers: &HeaderMap) -> Result<Option<DeviceRow>, AppError> {
+async fn device_by_token(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Option<DeviceRow>, AppError> {
     let Some(raw) = header_str(headers, "x-kiosk-token") else {
         return Ok(None);
     };
@@ -143,11 +149,14 @@ async fn device_by_token(state: &AppState, headers: &HeaderMap) -> Result<Option
         return Ok(None);
     }
     let hash = hash_token(raw);
-    let sql = format!("SELECT {DEVICE_COLUMNS} FROM kiosk_devices WHERE token_hash = $1");
-    let row = sqlx::query_as::<_, DeviceRow>(&sql)
-        .bind(&hash)
-        .fetch_optional(&state.db)
-        .await?;
+    let row = sqlx::query_as::<_, DeviceRow>(
+        "SELECT id, account_id, workspace_id, campaign_id, name, pairing_code,
+                pairing_expires_at, token_hint, status, last_seen_at, last_play_at, paired_at
+           FROM kiosk_devices WHERE token_hash = $1",
+    )
+    .bind(&hash)
+    .fetch_optional(&state.db)
+    .await?;
     Ok(row)
 }
 
@@ -172,12 +181,11 @@ pub async fn register(
 ) -> Result<Json<Value>, AppError> {
     let hash = require_token_hash(&body.token_hash)?;
 
-    let existing: Option<(Uuid, String)> = sqlx::query_as(
-        "SELECT id, status FROM kiosk_devices WHERE token_hash = $1",
-    )
-    .bind(&hash)
-    .fetch_optional(&state.db)
-    .await?;
+    let existing: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT id, status FROM kiosk_devices WHERE token_hash = $1")
+            .bind(&hash)
+            .fetch_optional(&state.db)
+            .await?;
     if let Some((_, status)) = &existing {
         if status == "revoked" {
             return Err(AppError::Forbidden(
@@ -393,22 +401,21 @@ pub async fn guard(State(state): State<AppState>, req: Request, next: Next) -> R
     .bind(&hash)
     .fetch_optional(&state.db)
     .await;
-    let device = match device {
-        Ok(Some(d)) => d,
-        Ok(None) => {
-            return refusal(
+    let device =
+        match device {
+            Ok(Some(d)) => d,
+            Ok(None) => return refusal(
                 StatusCode::UNAUTHORIZED,
                 "This tablet is not connected to a campaign. Ask the business to connect it again.",
-            )
-        }
-        Err(e) => {
-            tracing::error!(error = %e, "kiosk guard could not read the device");
-            return refusal(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "The tablet connection could not be checked. Please try again.",
-            );
-        }
-    };
+            ),
+            Err(e) => {
+                tracing::error!(error = %e, "kiosk guard could not read the device");
+                return refusal(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "The tablet connection could not be checked. Please try again.",
+                );
+            }
+        };
     let (device_id, campaign_id) = device;
     let Some(campaign_id) = campaign_id else {
         return refusal(
@@ -552,7 +559,8 @@ pub async fn claim_device(
         )));
     }
 
-    let workspace_id = crate::handlers::campaigns::active_workspace(&state, &user, account_id).await?;
+    let workspace_id =
+        crate::handlers::campaigns::active_workspace(&state, &user, account_id).await?;
     let tenant_id: Uuid = sqlx::query_scalar("SELECT tenant_id FROM workspaces WHERE id = $1")
         .bind(workspace_id)
         .fetch_one(&state.db)
@@ -634,13 +642,16 @@ pub async fn list_devices(
     let account_id = Uuid::parse_str(&user.account_id)
         .map_err(|_| AppError::Unauthorized("Your session names no account.".to_string()))?;
 
-    let sql = format!(
-        "SELECT {DEVICE_COLUMNS} FROM kiosk_devices WHERE account_id = $1 AND status <> 'revoked' ORDER BY created_at DESC"
-    );
-    let devices = sqlx::query_as::<_, DeviceRow>(&sql)
-        .bind(account_id)
-        .fetch_all(&state.db)
-        .await?;
+    let devices = sqlx::query_as::<_, DeviceRow>(
+        "SELECT id, account_id, workspace_id, campaign_id, name, pairing_code,
+                pairing_expires_at, token_hint, status, last_seen_at, last_play_at, paired_at
+           FROM kiosk_devices
+          WHERE account_id = $1 AND status <> 'revoked'
+          ORDER BY created_at DESC",
+    )
+    .bind(account_id)
+    .fetch_all(&state.db)
+    .await?;
 
     let mut out = Vec::with_capacity(devices.len());
     for d in devices {
@@ -706,7 +717,8 @@ pub async fn list_kiosk_campaigns(
 ) -> Result<Json<Value>, AppError> {
     let account_id = Uuid::parse_str(&user.account_id)
         .map_err(|_| AppError::Unauthorized("Your session names no account.".to_string()))?;
-    let workspace_id = crate::handlers::campaigns::active_workspace(&state, &user, account_id).await?;
+    let workspace_id =
+        crate::handlers::campaigns::active_workspace(&state, &user, account_id).await?;
 
     let rows: Vec<(Uuid, String, String, String, bool)> = sqlx::query_as(
         "SELECT id, name, path, status, kiosk_enabled FROM campaigns
@@ -779,16 +791,19 @@ pub async fn update_device(
                 }
             }
         };
-        sqlx::query(
-            "UPDATE kiosk_devices SET campaign_id = $2, updated_at = now() WHERE id = $1",
-        )
-        .bind(id)
-        .bind(target)
-        .execute(&state.db)
-        .await?;
+        sqlx::query("UPDATE kiosk_devices SET campaign_id = $2, updated_at = now() WHERE id = $1")
+            .bind(id)
+            .bind(target)
+            .execute(&state.db)
+            .await?;
     }
 
-    if let Some(name) = body.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+    if let Some(name) = body
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+    {
         sqlx::query("UPDATE kiosk_devices SET name = $2, updated_at = now() WHERE id = $1")
             .bind(id)
             .bind(name)
@@ -891,7 +906,10 @@ pub async fn kiosk_page(
         path.trim_matches('/')
     );
     let mut html = include_str!("../www-app/kiosk.html")
-        .replace("<title>Kiosk</title>", &format!("<title>{}</title>", esc(&campaign_name)))
+        .replace(
+            "<title>Kiosk</title>",
+            &format!("<title>{}</title>", esc(&campaign_name)),
+        )
         .replace(
             "<link rel=\"canonical\" href=\"\">",
             &format!("<link rel=\"canonical\" href=\"{}\">", esc(&canonical)),
@@ -899,7 +917,10 @@ pub async fn kiosk_page(
 
     // Same three platform marks as the phone player: this is a CUSTOMER's page.
     html = crate::public_badge::strip_internal(&html)
-        .replace(r#"<link rel="icon" type="image/svg+xml" href="/favicon.svg">"#, "")
+        .replace(
+            r#"<link rel="icon" type="image/svg+xml" href="/favicon.svg">"#,
+            "",
+        )
         .replace(r#"<link rel="alternate icon" href="/favicon.ico">"#, "")
         .replace(
             r#"<meta property="og:site_name" content="IncentiveSwift">"#,
