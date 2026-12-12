@@ -4,15 +4,13 @@
 //! is the only thing that sends it, and it does so from the REWARD's own configuration
 //! (`delivery_kind`, integration, copy, claim-link path). A campaign never carries delivery code.
 //!
-//! Arms:
-//!   * `email`      — the rendered message goes through the app's own mail path
-//!                    (`delivery::sender::send_email`: tenant SMTP when configured, platform mailer
-//!                    otherwise). The fleet's harness/withheld policy still applies.
-//!   * `claim_link` — POST the win to the reward's Integration Center target and read the claim link
-//!                    out of the provider's JSON answer at the configured dot path. The link is
-//!                    stored on the job and shown to the winner (and mailed when there is an address).
-//!   * `webhook`    — POST the win to the target; no claim link expected.
-//!   * `none`       — on-screen only: the code is already on the row and on the win screen.
+//! Arms: `email` sends the rendered message through the app's own mail path
+//! (`delivery::sender::send_email` — tenant SMTP when configured, platform mailer otherwise; the
+//! fleet's harness/withheld policy still applies). `claim_link` POSTs the win to the reward's
+//! Integration Center target and reads the claim link out of the provider's JSON answer at the
+//! configured dot path, storing it on the job and showing it to the winner (and mailing it when
+//! there is an address). `webhook` POSTs the win to the target; no claim link is expected. `none`
+//! is on-screen only: the code is already on the row and on the win screen.
 //!
 //! Never twice: a queued row is claimed with ONE atomic `UPDATE … WHERE status = 'queued'`, so the
 //! inline send on a spin and the background worker can never both send the same job. Approval flips

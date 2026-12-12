@@ -7285,7 +7285,7 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     )
                     .bind(workspace)
                     .bind(account)
-                    .bind(limit as i64)
+                    .bind(limit)
                     .fetch_all(&pool)
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
@@ -7546,7 +7546,7 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     .bind(workspace)
                     .bind(account)
                     .bind(&status)
-                    .bind(limit as i64)
+                    .bind(limit)
                     .fetch_all(&pool)
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;

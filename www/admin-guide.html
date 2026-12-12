@@ -1099,9 +1099,79 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <a href="#feedback">Feedback</a> · <a href="#support-tickets">Support Tickets</a> ·
     <a href="#workspaces">Workspaces</a> · <a href="#domains">Domains</a> · <a href="#surfaces">Surfaces</a> ·
     <a href="#rules">Rules &amp; eligibility</a> · <a href="#gallery">Judged contests</a> ·
-    <a href="#quiz-versions">Quiz versions</a> · <a href="#quiz-builder">Quiz builder</a> · <a href="#integrations">Integration Center</a>
+    <a href="#quiz-versions">Quiz versions</a> · <a href="#quiz-builder">Quiz builder</a> · <a href="#points-and-rewards">Points &amp; rewards</a> · <a href="#integrations">Integration Center</a>
   </p>
 </div>
+
+<section id="points-and-rewards">
+  <h2 class="sec-title"><span class="sec-num">20</span> \u2728 Points &amp; rewards</h2>
+  <div class="card">
+    <h3>What people can do for points</h3>
+    <p>Open <strong>Points &amp; rewards</strong> in the console and pick a campaign. The first panel lists
+    the ways a participant earns points beyond playing once. Press <strong>Add an action</strong> and choose
+    one of five kinds:</p>
+    <ul>
+      <li><strong>Verified purchase</strong> &mdash; a purchase you can confirm.</li>
+      <li><strong>Quiz completion</strong> &mdash; they finish a quiz.</li>
+      <li><strong>Signed page visit</strong> &mdash; they land on a link we signed for them, so the visit is
+      the proof; nothing is self-reported.</li>
+      <li><strong>Webhook event</strong> &mdash; your own system tells us it happened (an order shipped, a
+      booking kept).</li>
+      <li><strong>Daily / streak</strong> &mdash; coming back on separate days; the wait between times is
+      what defines "a day".</li>
+    </ul>
+    <p>Each action carries its own name, points, how many times one person may do it, and how long they
+    must wait before doing it again. <strong>Pause</strong> hides an action from the play page without
+    deleting the points already earned. The play page shows the list under
+    <strong>Ways to earn points</strong>, with a <strong>Do it</strong> button per action.</p>
+  </div>
+  <div class="card">
+    <h3>Paid once, never twice</h3>
+    <p>A completion is written to a ledger with a unique key, and the database refuses a second write with
+    the same key. A double-click, a refreshed tab or a repeated webhook therefore cannot pay twice &mdash;
+    the refusal comes from the database itself, not from a check that a fast second click could slip past.
+    A balance is always the sum of the ledger rows; nothing sets a balance directly.</p>
+  </div>
+  <div class="card">
+    <h3>Rewards that unlock at a number of points</h3>
+    <p>In the second panel, <strong>Add a reward tier</strong>: a name, the points it needs, the reward the
+    winner sees, and how it is delivered &mdash; a code from a pool you paste in, one fixed code for
+    everybody, or a reward you fulfil by hand. For a code pool, paste the codes (one per line) into the row
+    and press <strong>Add codes</strong>. The row then shows how many codes exist and how many are still
+    free.</p>
+    <p>A code leaves the pool exactly once. Two people reaching the threshold at the same moment are handed
+    two different codes, never the same one. When the pool runs out the claim is held for you instead of
+    showing an empty "delivered" message, so nobody is told they won something they did not get.</p>
+  </div>
+  <div class="card">
+    <h3>Completions that wait for your decision</h3>
+    <p>Some completions are not paid immediately. They are held, and listed under <strong>Waiting for your
+    decision</strong>, when the same connection or the same email domain does too much too fast, when one
+    email address matches more than one contact in the workspace, or when a referral arrives from the
+    sharer's own network. Each row names the reason it was held. <strong>Approve &amp; pay</strong> adds the
+    points once; <strong>Reject</strong> pays nothing. Nothing is paid until you choose.</p>
+    <p>The visitor's address is never stored. Only a short scrambled fingerprint is kept, used for counting
+    and shown shortened on screen, and it is deleted after 90 days. That is deliberate: a scrambled address
+    can still identify a person under privacy law, so we keep as little as possible for as short a time as
+    possible.</p>
+  </div>
+  <div class="card">
+    <h3>The human check</h3>
+    <p>A public page that pays points is a target for automated scripts. When a campaign asks for a human
+    check, the play page shows Cloudflare's small "verify you are human" box, and a completion sent without
+    a valid answer is refused &mdash; a script posting straight to the server gets nothing. If the platform
+    has no verification key configured, such a campaign refuses the completion with a clear message rather
+    than quietly opening the door.</p>
+  </div>
+  <div class="card">
+    <h3>Put the campaign on your own website</h3>
+    <p>The last panel gives you a snippet to paste into your own site, where the campaign should appear. It
+    is an <strong>iframe</strong>: the campaign keeps its own styling and cannot be broken by your site's
+    stylesheet, and your site's design is not affected by ours. The link inside the snippet is signed and
+    expires after 30 days &mdash; copy a fresh snippet before then. A page requested without a valid signed
+    link shows "Embed not authorised" instead of the campaign.</p>
+  </div>
+</section>
 
 <section id="tags">
   <h2 class="sec-title"><span class="sec-num">S1</span> 🏷️ Tags</h2>

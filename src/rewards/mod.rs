@@ -37,7 +37,7 @@ use crate::state::AppState;
 use axum::{
     extract::{Path, State},
     middleware,
-    routing::{get, patch, post, put},
+    routing::{get, patch, post},
     Extension, Json, Router,
 };
 use serde::Deserialize;
