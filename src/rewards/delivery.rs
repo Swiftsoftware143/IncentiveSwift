@@ -57,18 +57,6 @@ struct Job {
     claim_link_path: Option<String>,
 }
 
-// Compile-time assembled (gate 5d): the delivery job projection, spliced into each
-// statement with `concat!` so no SQL text is built at run time.
-macro_rules! job_sql {
-    () => {
-        "SELECT d.id, d.tenant_id, d.workspace_id, d.reward_id, d.campaign_id, \
-         d.contact_id, d.value_cents, d.code, d.recipient_email, d.attempts, \
-         r.name AS reward_name, r.kind, r.delivery_kind, r.delivery_integration_id, \
-         r.delivery_template_id, r.delivery_subject, r.delivery_body, r.claim_link_path \
-         FROM reward_deliveries d JOIN rewards r ON r.id = d.reward_id "
-    };
-}
-
 fn job_from_row(r: &sqlx::postgres::PgRow) -> Job {
     Job {
         id: r.get("id"),
@@ -396,10 +384,20 @@ pub async fn claim_and_send(state: &AppState, id: Uuid) -> Result<(), AppError> 
     };
     let attempts: i32 = claimed.get("attempts");
 
-    let row = sqlx::query(concat!(job_sql!(), "WHERE d.id = $1"))
-        .bind(id)
-        .fetch_one(&state.db)
-        .await?;
+    // Gate 5d: one full statement here, never a projection assembled at run time. Copy the column
+    // list verbatim from `job_from_row`'s reads if it ever changes — the row census (gate 5e) reads
+    // THIS literal to decide what `job_from_row` may take.
+    let row = sqlx::query(
+        "SELECT d.id, d.tenant_id, d.workspace_id, d.reward_id, d.campaign_id, \
+         d.contact_id, d.value_cents, d.code, d.recipient_email, d.attempts, \
+         r.name AS reward_name, r.kind, r.delivery_kind, r.delivery_integration_id, \
+         r.delivery_template_id, r.delivery_subject, r.delivery_body, r.claim_link_path \
+         FROM reward_deliveries d JOIN rewards r ON r.id = d.reward_id \
+         WHERE d.id = $1",
+    )
+    .bind(id)
+    .fetch_one(&state.db)
+    .await?;
     let job = job_from_row(&row);
 
     let outcome = send_job(state, &job).await;

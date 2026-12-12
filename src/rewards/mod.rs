@@ -92,7 +92,7 @@ async fn active_workspace(
     .fetch_optional(&state.db)
     .await?;
     match row {
-        Some(r) => Ok((r.get("id"), r.get("name"))),
+        Some(ws_row) => Ok((ws_row.get("id"), ws_row.get("name"))),
         None => Err(AppError::Conflict(
             crate::subdomains::ADDRESS_REQUIRED_SENTENCE.to_string(),
         )),
@@ -121,26 +121,23 @@ fn reward_json(r: &sqlx::postgres::PgRow) -> Value {
     })
 }
 
-// Compile-time assembled (gate 5d): spliced into each statement with `concat!`.
-macro_rules! reward_columns {
-    () => {
-        "r.id, r.workspace_id, r.name, r.kind, r.value_cents, r.delivery_kind, \
-         r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
-         r.delivery_subject, r.delivery_body, r.claim_link_path, r.inventory_cap, r.inventory_used, \
-         r.auto_deliver, r.is_active, r.created_at"
-    };
-}
+// Gate 5d/5e: each statement below lists its columns in full. Keep the column list identical to
+// `reward_json`'s reads; the row census reads the literal, not a projection constant.
 
 async fn reward_row(
     state: &AppState,
     tid: Uuid,
     id: Uuid,
 ) -> Result<sqlx::postgres::PgRow, AppError> {
-    sqlx::query(concat!(
-        "SELECT ", reward_columns!(), " FROM rewards r \
+    sqlx::query(
+        "SELECT r.id, r.workspace_id, r.name, r.kind, r.value_cents, r.delivery_kind, \
+         r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
+         r.delivery_subject, r.delivery_body, r.claim_link_path, r.inventory_cap, r.inventory_used, \
+         r.auto_deliver, r.is_active, r.created_at \
+         FROM rewards r \
          LEFT JOIN integration_targets it ON it.id = r.delivery_integration_id \
-         WHERE r.id = $1 AND r.tenant_id = $2"
-    ))
+         WHERE r.id = $1 AND r.tenant_id = $2",
+    )
     .bind(id)
     .bind(tid)
     .fetch_optional(&state.db)
@@ -166,11 +163,15 @@ pub async fn list_rewards(
             .fetch_one(&state.db)
             .await?;
 
-    let rows = sqlx::query(concat!(
-        "SELECT ", reward_columns!(), " FROM rewards r \
+    let rows = sqlx::query(
+        "SELECT r.id, r.workspace_id, r.name, r.kind, r.value_cents, r.delivery_kind, \
+         r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
+         r.delivery_subject, r.delivery_body, r.claim_link_path, r.inventory_cap, r.inventory_used, \
+         r.auto_deliver, r.is_active, r.created_at \
+         FROM rewards r \
          LEFT JOIN integration_targets it ON it.id = r.delivery_integration_id \
-         WHERE r.workspace_id = $1 ORDER BY r.is_active DESC, lower(r.name)"
-    ))
+         WHERE r.workspace_id = $1 ORDER BY r.is_active DESC, lower(r.name)",
+    )
     .bind(workspace_id)
     .fetch_all(&state.db)
     .await?;
