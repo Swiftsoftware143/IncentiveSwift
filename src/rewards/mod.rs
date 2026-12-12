@@ -121,19 +121,23 @@ fn reward_json(r: &sqlx::postgres::PgRow) -> Value {
     })
 }
 
-const REWARD_COLUMNS: &str =
-    "r.id, r.workspace_id, r.name, r.kind, r.value_cents, r.delivery_kind, \
-     r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
-     r.delivery_subject, r.delivery_body, r.claim_link_path, r.inventory_cap, r.inventory_used, \
-     r.auto_deliver, r.is_active, r.created_at";
+// Compile-time assembled (gate 5d): spliced into each statement with `concat!`.
+macro_rules! reward_columns {
+    () => {
+        "r.id, r.workspace_id, r.name, r.kind, r.value_cents, r.delivery_kind, \
+         r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
+         r.delivery_subject, r.delivery_body, r.claim_link_path, r.inventory_cap, r.inventory_used, \
+         r.auto_deliver, r.is_active, r.created_at"
+    };
+}
 
 async fn reward_row(
     state: &AppState,
     tid: Uuid,
     id: Uuid,
 ) -> Result<sqlx::postgres::PgRow, AppError> {
-    sqlx::query(&format!(
-        "SELECT {REWARD_COLUMNS} FROM rewards r \
+    sqlx::query(concat!(
+        "SELECT ", reward_columns!(), " FROM rewards r \
          LEFT JOIN integration_targets it ON it.id = r.delivery_integration_id \
          WHERE r.id = $1 AND r.tenant_id = $2"
     ))
@@ -162,8 +166,8 @@ pub async fn list_rewards(
             .fetch_one(&state.db)
             .await?;
 
-    let rows = sqlx::query(&format!(
-        "SELECT {REWARD_COLUMNS} FROM rewards r \
+    let rows = sqlx::query(concat!(
+        "SELECT ", reward_columns!(), " FROM rewards r \
          LEFT JOIN integration_targets it ON it.id = r.delivery_integration_id \
          WHERE r.workspace_id = $1 ORDER BY r.is_active DESC, lower(r.name)"
     ))
