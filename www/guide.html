@@ -547,7 +547,10 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
         <li><strong>Prizes</strong><p>Define prize tiers. Each prize has a label, type (cash, discount, free_shipping, custom), value, and probability weight. Higher weight = more likely to win.</p></li>
         <li><strong>Publish</strong><p>A spin-wheel or scratch-card campaign is created as a <strong>Draft</strong> and starts working the moment you press <strong>Publish</strong> &mdash; but only once it has at least one prize. Publishing an empty campaign is refused with a sentence telling you to add a prize first, because a player would otherwise be told the campaign is not ready.</p></li>
         <li><strong>Entry Rules</strong><p>Set how many times a user can enter (once per day, once total, unlimited). Optionally require email verification or phone number.</p></li>
-        <li><strong>Schedule</strong><p>Set a start and end date. Campaigns are only active within this window. You can manually toggle active/inactive anytime.</p></li>
+        <li><strong>Schedule</strong><p>Set a start and end date. Campaigns are only active within this window.</p></li>
+        <li><strong>Active or Paused</strong><p>Every campaign row shows a pill that says <strong>Active</strong>, <strong>Paused</strong> or <strong>Draft</strong>. <strong>Pause campaign</strong> stops entries everywhere &mdash; the phone link, the in-store tablet and the embed on your website &mdash; and anyone who opens the link sees your own page in your colours, saying the campaign is taking a break. Nothing is deleted: every entry, lead and result stays, and <strong>Resume campaign</strong> carries on exactly where you stopped. A <strong>Draft</strong> is a campaign you never published, so it is not public yet.</p></li>
+        <li><strong>Download your data</strong><p><strong>Download data</strong> on a campaign row (and on the Leads screen) saves a spreadsheet file with one row per entry: the person's name, email, phone and business, their score, what they won or answered, their tags and the date. Keep it, import it, or move it into your CRM &mdash; it is yours.</p></li>
+        <li><strong>Deleting a campaign</strong><p><strong>Delete</strong> is the only action that removes data, so it asks first: the warning states how many entries, leads and results the campaign holds and offers <strong>Download this campaign's data</strong> and <strong>Pause it instead</strong>. If your workspace is connected to CoreSwift, it tells you those leads are already safe there. You must type <strong>DELETE</strong> before the campaign is destroyed.</p></li>
         <li><strong>Theme</strong><p>Customize the colors and appearance to match your brand. The campaign player will automatically use your theme colors.</p></li>
         <li><strong>Save &amp; Launch</strong><p>Click Create Campaign, then toggle Active to publish. Your campaign now has a public play URL.</p></li>
       </ol>
@@ -616,6 +619,20 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
       <div class="alert alert-warning">
         <strong>Note:</strong> The embed widget auto-captures source tracking fields (referrer URL, page URL, UTM parameters) for your analytics.
       </div>
+
+      <!-- ==================== TABLETS / KIOSK ==================== -->
+      <h2 id="tablets">📱 Tablets — kiosk mode</h2>
+      <p>A <strong>tablet</strong> lets a customer play on <em>your</em> device instead of their own phone — a tablet on the counter, the table or the desk. It shows one campaign at a time, fills the screen, and needs no login.</p>
+      <p><strong>Connecting a tablet.</strong> Open the campaign&rsquo;s tablet address on the tablet (the <strong>Tablets</strong> screen shows it: <code>…/s/your-campaign</code>). The tablet shows a six-character code. In your admin console open <strong>Tablets</strong>, type that code, choose which campaign the tablet should show and press <strong>Connect this tablet</strong>. The tablet starts playing within a few seconds — nothing to install and no password on the tablet.</p>
+      <p><strong>Three separate switches — and none of them deletes anything.</strong></p>
+      <ul>
+        <li><strong>Active / Paused</strong> — the campaign itself. Paused stops it on every surface: phone links, embeds, full pages and tablets. Resuming carries on exactly where it left off.</li>
+        <li><strong>Tablets on / off</strong> — this one campaign, on tablets only. A campaign can stay live on phones and embeds while its tablet shows <em>&ldquo;Not available right now&rdquo;</em> in your colours. Good for a quiet afternoon or a broken screen.</li>
+        <li><strong>Disconnect</strong> — one tablet. That device stops working on its next check-in; the campaign and everything it collected stay exactly as they were.</li>
+      </ul>
+      <p><strong>Changing what a tablet shows.</strong> Pick another campaign in the tablet&rsquo;s row. The previous campaign keeps every entry, lead and result it collected — switching only changes what the screen shows next.</p>
+      <p><strong>A dropped connection never loses a play.</strong> Each play is saved on the tablet first and sent when the connection allows it. If the Wi-Fi drops mid-play, the entry is still saved and arrives when the tablet is back online — and it can never be counted twice.</p>
+      <p><strong>Locking the tablet down.</strong> Once the tablet is playing, lock it to that page at the device level: <em>Guided Access</em> on iPad (Settings &rarr; Accessibility &rarr; Guided Access) or <em>screen pinning / kiosk mode</em> on Android. That is a tablet setting, so the customer cannot wander off the page; it is the one step we cannot do for you from here.</p>
 
       <!-- ==================== IQS SECTION ==================== -->
       <h2 id="iqs-overview">📋 IQS — Intelligent Qualifying Surveys</h2>
