@@ -69,6 +69,13 @@ html[data-theme="dark"] body{background:var(--surface-0);color:var(--ink)}html[d
 <div id="console-nav-footer" hidden><a id="admin-guide-link" class="nav-item" href="/admin-guide.html" target="_blank" rel="noopener" style="text-decoration:none" title="IncentiveSwift Admin Guide - running the software: accounts, campaigns, loyalty programs, tags, leads, API keys and settings">📖 <span class="nav-text">Admin Guide</span></a></div>
 <div id="app" class="flex min-h-screen"></div>
 
+<!-- Legal-entity footer (kanban t_e3f2e943, David 2026-12-11): ONE sentence names the contracting entity
+     on every IncentiveSwift home, byte-identical to /terms.html, /privacy.html and /refunds.html. The
+     console is a full-height SPA, so this line lives in the shell bytes under it (no JS needed). -->
+<footer id="legal-entity" style="padding:0 16px 20px;text-align:center;font-size:11px;line-height:1.6;color:#94a3b8">
+  IncentiveSwift (incentiveswift.com), a Software-as-a-Service product provided by SwiftSoftware (swiftsoftware.net)
+</footer>
+
 <script>
 /* Long-form qualifier config merge.
    `config.sections` is an ORDERING-ONLY overlay: it decides the public form's presentation
