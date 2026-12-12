@@ -156,6 +156,7 @@ pub async fn list_rewards(
 ) -> ApiResult<Json<Value>> {
     let tid = tenant(&claims)?;
     let (workspace_id, workspace_name) = active_workspace(&state, &claims, tid).await?;
+    seed_standard(&state, tid, workspace_id).await?;
 
     let threshold: i32 =
         sqlx::query_scalar("SELECT reward_approval_threshold_cents FROM workspaces WHERE id = $1")
@@ -234,6 +235,45 @@ pub fn money(cents: i32) -> String {
 /// Where the owner opens the bank/approvals (one place, used by the approval email).
 pub fn console_url() -> String {
     "https://admin.incentiveswift.com/console#reward-bank".to_string()
+}
+
+/// The eight standard rewards every workspace starts with — four hotel cards, four
+/// dining vouchers. Marketing Boost's two ladders are fixed, so these are the only
+/// amounts that exist; each insert is guarded by the same name, which is what stops a
+/// workspace ending up with two $200 cards.
+pub const STANDARD_REWARDS: [(&str, i32); 8] = [
+    ("Hotel Savings Card — $100", 10_000),
+    ("Hotel Savings Card — $200", 20_000),
+    ("Hotel Savings Card — $300", 30_000),
+    ("Hotel Savings Card — $500", 50_000),
+    ("Dining Voucher — $25", 2_500),
+    ("Dining Voucher — $50", 5_000),
+    ("Dining Voucher — $100", 10_000),
+    ("Dining Voucher — $200", 20_000),
+];
+
+/// Give a workspace its eight if it has not got them. Safe to call on every read.
+pub async fn seed_standard(
+    state: &AppState,
+    tid: Uuid,
+    workspace_id: Uuid,
+) -> Result<(), AppError> {
+    for (name, cents) in STANDARD_REWARDS {
+        sqlx::query(
+            "INSERT INTO rewards (tenant_id, workspace_id, name, kind, value_cents, delivery_kind, auto_deliver) \
+             SELECT $1,$2,$3,'certificate',$4,'none',true \
+             WHERE NOT EXISTS ( \
+                 SELECT 1 FROM rewards WHERE workspace_id = $2 AND lower(name) = lower($3) \
+             )",
+        )
+        .bind(tid)
+        .bind(workspace_id)
+        .bind(name)
+        .bind(cents)
+        .execute(&state.db)
+        .await?;
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
