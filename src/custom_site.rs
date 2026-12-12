@@ -5,8 +5,10 @@
 //!
 //! * `<workspace>.incentiveswift.com/` and a verified custom domain's `/` resolve to ONE workspace
 //!   through [`crate::subdomains::resolve_host`];
-//! * that workspace's **Redirect URL** answers, or `https://incentiveswift.com/` when it has none
-//!   (David, 2026-12-11, kanban t_a3b25c31 — a workspace address is a door, never a dead end);
+//! * that workspace's **home campaign** answers the bare root — its public page while the campaign
+//!   is active, and `https://incentiveswift.com/` when it is unpicked, paused or deleted (David,
+//!   2026-12-12, kanban t_eb21abda). The **Redirect URL** no longer decides the root: it answers
+//!   dead/expired campaign links (David, 2026-12-11, kanban t_a3b25c31);
 //! * a label on our own suffix that nobody holds is a dead link and goes to the marketing site;
 //! * a host that belongs to nobody at all answers one branded 404 naming no workspace, so an
 //!   unknown domain can never borrow another tenant's page.
@@ -22,6 +24,10 @@ use crate::error::AppError;
 use crate::state::AppState;
 
 /// `GET /` — the front door of whichever workspace owns this Host.
+///
+/// The HOME CAMPAIGN decides it (kanban t_eb21abda): the campaign's public page while it is active,
+/// and the marketing page when nothing is picked, or the picked campaign is paused or gone. The
+/// Redirect URL is not consulted here — it answers dead links (see `src/main.rs::public_fallback`).
 pub async fn root_page(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -29,11 +35,10 @@ pub async fn root_page(
     let host = request_host(&headers);
     match crate::subdomains::resolve_host(&state.db, &host).await? {
         Some(served) => {
-            let target = crate::workspace_redirect::destination_for(
+            let target = crate::workspace_redirect::root_destination_for(
                 &state.db,
                 served.workspace_id,
                 &host,
-                "/",
             )
             .await?;
             Ok(crate::workspace_redirect::found(&target))

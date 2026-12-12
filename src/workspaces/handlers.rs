@@ -18,6 +18,10 @@ pub struct CreateWorkspace {
     /// site"; a bare domain is normalised to https:// by `crate::workspace_redirect`.
     #[serde(default)]
     pub redirect_url: Option<String>,
+    /// What a visitor sees at the bare workspace address (David, 2026-12-12, kanban t_eb21abda).
+    /// A campaign id (or path/slug) of THIS workspace, or blank for the marketing page.
+    #[serde(default)]
+    pub home_campaign_id: Option<String>,
     /// The workspace's address. David's rule: the workspace NAME's slug becomes its subdomain, and
     /// the customer confirms or edits it. Optional only so an older caller can create a bare
     /// workspace; onboarding always sends it.
@@ -31,6 +35,9 @@ pub struct OnboardWorkspace {
     /// Offered on the SAME create step as the name and address (David's decision).
     #[serde(default)]
     pub redirect_url: Option<String>,
+    /// The bare-address home campaign (kanban t_eb21abda). Blank means the marketing page.
+    #[serde(default)]
+    pub home_campaign_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -49,6 +56,11 @@ pub struct RenameWorkspace {
     /// is normalised and stored. The validator is the ONE in `crate::workspace_redirect`.
     #[serde(default)]
     pub redirect_url: Option<String>,
+    /// The bare-address home campaign (kanban t_eb21abda). Absent leaves it alone; an empty string
+    /// clears it (the marketing page is then used); otherwise the campaign must be in this
+    /// workspace and published. Validated by the ONE resolver in `crate::workspace_redirect`.
+    #[serde(default)]
+    pub home_campaign_id: Option<String>,
 }
 
 fn tenant(claims: &Claims) -> Result<Uuid, AppError> {
@@ -93,14 +105,49 @@ fn protected_marker(name: &str, slug: &str) -> Option<&'static str> {
 fn row_json(r: &sqlx::postgres::PgRow) -> serde_json::Value {
     let subdomain: Option<String> = r.try_get("subdomain").ok().flatten();
     let redirect_url: Option<String> = r.try_get("redirect_url").ok().flatten();
+    let home_campaign_id: Option<Uuid> = r.try_get("home_campaign_id").ok().flatten();
+    // Present only when the caller's SELECT joined the campaign (the list read does; a bare
+    // RETURNING cannot), so the console can paint "Home page: <name>" without a second round trip.
+    let home_campaign_name: Option<String> = r.try_get("home_campaign_name").ok().flatten();
     json!({
         "id": r.get::<Uuid, _>("id"),
         "name": r.get::<String, _>("name"),
         "is_default": r.get::<bool, _>("is_default"),
         "subdomain": subdomain,
         "redirect_url": redirect_url,
+        "home_campaign_id": home_campaign_id,
+        "home_campaign_name": home_campaign_name,
         "url": subdomain.as_deref().map(crate::subdomains::url_for),
     })
+}
+
+/// Apply the "Home page" picker on a just-created workspace (create / onboard).
+///
+/// The picker is validated by the ONE resolver in `crate::workspace_redirect`, which needs the
+/// workspace id — so it runs after the row exists. A refusal answers a 400 in words and leaves the
+/// workspace in place, the same precedent as an address claim: the row is still a valid workspace,
+/// the screen simply asks again. `None` (field absent) and a blank value both mean "no change".
+async fn apply_home_campaign(
+    state: &AppState,
+    tid: Uuid,
+    workspace_id: Uuid,
+    raw: Option<&str>,
+) -> Result<(), AppError> {
+    let Some(raw) = raw else { return Ok(()) };
+    if raw.trim().is_empty() {
+        return Ok(());
+    }
+    let id = crate::workspace_redirect::resolve_home_campaign(&state.db, workspace_id, tid, raw)
+        .await
+        .map_err(AppError::BadRequest)?;
+    sqlx::query("UPDATE workspaces SET home_campaign_id = $1, updated_at = now() WHERE id = $2 AND tenant_id = $3")
+        .bind(id)
+        .bind(workspace_id)
+        .bind(tid)
+        .execute(&state.db)
+        .await
+        .map_err(crate::error::db_error)?;
+    Ok(())
 }
 
 /// GET /api/workspaces
@@ -110,8 +157,11 @@ pub async fn list_workspaces(
 ) -> ApiResult<Json<serde_json::Value>> {
     let tid = tenant(&claims)?;
     let rows = sqlx::query(
-        "SELECT id, name, is_default, subdomain, redirect_url FROM workspaces WHERE tenant_id = $1 \
-         ORDER BY is_default DESC, lower(name)",
+        "SELECT w.id, w.name, w.is_default, w.subdomain, w.redirect_url, w.home_campaign_id, \
+                c.name AS home_campaign_name \
+           FROM workspaces w LEFT JOIN campaigns c ON c.id = w.home_campaign_id \
+          WHERE w.tenant_id = $1 \
+          ORDER BY w.is_default DESC, lower(w.name)",
     )
     .bind(tid)
     .fetch_all(&state.db)
@@ -120,6 +170,48 @@ pub async fn list_workspaces(
 
     let items: Vec<serde_json::Value> = rows.iter().map(row_json).collect();
     Ok(Json(json!({ "count": items.len(), "workspaces": items })))
+}
+
+/// GET /api/workspaces/:id/campaigns — the Home page picker's OWN list (kanban t_eb21abda).
+///
+/// `GET /api/v1/campaigns` answers for the workspace the caller is CURRENTLY switched into, and the
+/// Edit screen opens for ANY of the caller's workspaces — so that read would offer workspace A's
+/// campaigns while editing workspace B, and the save would then be refused by the resolver in
+/// `crate::workspace_redirect`. This read is scoped to the row being edited (tenant-checked first)
+/// and projects only what the picker paints — id, name, status, path — so no campaign delivery
+/// credentials leave the app through a settings screen.
+pub async fn list_workspace_campaigns(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let tid = tenant(&claims)?;
+    let owned: Option<String> =
+        sqlx::query_scalar("SELECT name FROM workspaces WHERE id = $1 AND tenant_id = $2")
+            .bind(id)
+            .bind(tid)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(crate::error::db_error)?;
+    let workspace_name = owned
+        .ok_or_else(|| AppError::NotFound("No workspace of yours has that id.".to_string()))?;
+    let campaigns =
+        crate::db::campaigns::list_campaigns_for_workspace(&state.db, &tid, &id).await?;
+    let items: Vec<serde_json::Value> = campaigns
+        .iter()
+        .map(|c| {
+            json!({
+                "id": c.id,
+                "name": c.name,
+                "status": c.status,
+                "path": c.path,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "workspace": { "id": id, "name": workspace_name },
+        "campaigns": items,
+    })))
 }
 
 /// POST /api/workspaces
@@ -188,10 +280,13 @@ pub async fn create_workspace(
         ));
     }
 
-    // the very first workspace is always the default
+    // the very first workspace is always the default. The home campaign is applied right after the
+    // row exists (see `apply_home_campaign`): "in THIS workspace" is a question that cannot be
+    // asked about a workspace that has not been written yet.
     let make_default = count == 0;
     let row = sqlx::query(
-        "INSERT INTO workspaces (tenant_id, name, is_default, redirect_url) VALUES ($1, $2, $3, $4) RETURNING id, name, is_default, subdomain, redirect_url",
+        "INSERT INTO workspaces (tenant_id, name, is_default, redirect_url, home_campaign_id) \
+         VALUES ($1, $2, $3, $4, NULL) RETURNING id, name, is_default, subdomain, redirect_url, home_campaign_id",
     )
     .bind(tid)
     .bind(&name)
@@ -224,8 +319,12 @@ pub async fn create_workspace(
     {
         crate::subdomains::claim_address(&state.db, tid, workspace_id, raw).await?;
     }
+    apply_home_campaign(&state, tid, workspace_id, req.home_campaign_id.as_deref()).await?;
     let row = sqlx::query(
-        "SELECT id, name, is_default, subdomain, redirect_url FROM workspaces WHERE id = $1",
+        "SELECT w.id, w.name, w.is_default, w.subdomain, w.redirect_url, w.home_campaign_id, \
+                c.name AS home_campaign_name \
+           FROM workspaces w LEFT JOIN campaigns c ON c.id = w.home_campaign_id \
+          WHERE w.id = $1",
     )
     .bind(workspace_id)
     .fetch_one(&state.db)
@@ -282,7 +381,8 @@ pub async fn onboard_workspace(
         }
         None => {
             let id: Uuid = sqlx::query_scalar(
-                "INSERT INTO workspaces (tenant_id, name, is_default, redirect_url) VALUES ($1, $2, true, $3) RETURNING id",
+                "INSERT INTO workspaces (tenant_id, name, is_default, redirect_url, home_campaign_id) \
+                 VALUES ($1, $2, true, $3, NULL) RETURNING id",
             )
             .bind(tid)
             .bind(&name)
@@ -295,6 +395,7 @@ pub async fn onboard_workspace(
     };
 
     let label = crate::subdomains::claim_address(&state.db, tid, workspace_id, &label).await?;
+    apply_home_campaign(&state, tid, workspace_id, req.home_campaign_id.as_deref()).await?;
     let info = crate::subdomains::info(&state.db, tid, workspace_id).await?;
     Ok(Json(json!({
         "ok": true,
@@ -359,6 +460,24 @@ pub async fn rename_workspace(
     }
     let name = clean_name(&req.name)?;
 
+    // The Redirect URL and the Home page ride the SAME save as the name (David, 2026-12-12,
+    // kanban t_eb21abda). `None` means the field was not in the body, so the column is LEFT ALONE
+    // (an older caller, or a screen that does not show it); an empty string clears it; a value goes
+    // through the ONE validator each field already has. This is the write the settings screen's
+    // Save button uses, and — before this — `redirect_url` was deserialised here and then ignored,
+    // so the field the customer edited never reached the database.
+    let set_redirect = req.redirect_url.is_some();
+    let redirect_url =
+        crate::workspace_redirect::normalise(req.redirect_url.as_deref().unwrap_or(""))
+            .map_err(AppError::BadRequest)?;
+    let set_home = req.home_campaign_id.is_some();
+    let home_campaign = match req.home_campaign_id.as_deref() {
+        Some(raw) => crate::workspace_redirect::resolve_home_campaign(&state.db, id, tid, raw)
+            .await
+            .map_err(AppError::BadRequest)?,
+        None => None,
+    };
+
     // The SAME per-account critical section as create: two overlapping renames onto one name both
     // read dup = none and the loser hits `ux_workspaces_tenant_name` (a 500 before this fix).
     let mut tx = state.db.begin().await.map_err(crate::error::db_error)?;
@@ -384,11 +503,19 @@ pub async fn rename_workspace(
     }
 
     let row = sqlx::query(
-        "UPDATE workspaces SET name = $1, updated_at = now() WHERE id = $2 AND tenant_id = $3 RETURNING id, name, is_default, subdomain",
+        "UPDATE workspaces SET name = $1, \
+                redirect_url = CASE WHEN $4 THEN $5 ELSE redirect_url END, \
+                home_campaign_id = CASE WHEN $6 THEN $7 ELSE home_campaign_id END, \
+                updated_at = now() \
+          WHERE id = $2 AND tenant_id = $3 RETURNING id",
     )
     .bind(&name)
     .bind(id)
     .bind(tid)
+    .bind(set_redirect)
+    .bind(&redirect_url)
+    .bind(set_home)
+    .bind(home_campaign)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|e| match &e {
@@ -415,7 +542,10 @@ pub async fn rename_workspace(
         crate::subdomains::claim_address(&state.db, tid, workspace_id, raw).await?;
     }
     let row = sqlx::query(
-        "SELECT id, name, is_default, subdomain, redirect_url FROM workspaces WHERE id = $1",
+        "SELECT w.id, w.name, w.is_default, w.subdomain, w.redirect_url, w.home_campaign_id, \
+                c.name AS home_campaign_name \
+           FROM workspaces w LEFT JOIN campaigns c ON c.id = w.home_campaign_id \
+          WHERE w.id = $1",
     )
     .bind(workspace_id)
     .fetch_one(&state.db)

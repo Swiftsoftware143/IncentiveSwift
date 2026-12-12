@@ -24,6 +24,10 @@ pub fn router(state: AppState) -> Router<AppState> {
             routing::post(handlers::set_default_workspace),
         )
         .route("/:id/switch", routing::post(handlers::switch_workspace))
+        .route(
+            "/:id/campaigns",
+            routing::get(handlers::list_workspace_campaigns),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             crate::access::claims::claims_middleware,

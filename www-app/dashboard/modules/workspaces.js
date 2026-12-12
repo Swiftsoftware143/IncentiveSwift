@@ -129,7 +129,11 @@ function wsEdit(id) {
     + '<h3 style="margin:0 0 14px;font-size:16px;color:#1e293b">Edit workspace</h3>'
     + '<label for="wsEditName" style="display:block;font-size:13px;font-weight:600;color:#334155;margin-bottom:6px">Workspace name</label>'
     + '<input type="text" id="wsEditName" maxlength="120" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px">'
-    + '<label for="wsEditRedirect" style="display:block;font-size:13px;font-weight:600;color:#334155;margin:14px 0 6px">Redirect URL</label>'
+    + '<label for="wsEditHome" style="display:block;font-size:13px;font-weight:600;color:#334155;margin:14px 0 6px">Home page</label>'
+    + '<select id="wsEditHome" onchange="wsHomePreview()" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px;background:#fff">'
+    + '<option value="">Marketing page (default)</option></select>'
+    + '<div id="wsEditHomePreview" role="status" style="font-size:13px;color:#475569;margin-top:6px;min-height:18px"></div>'
+    + '<label for="wsEditRedirect" style="display:block;font-size:13px;font-weight:600;color:#334155;margin:14px 0 6px">Redirect URL (where a dead or expired campaign link goes)</label>'
     + '<input type="url" id="wsEditRedirect" maxlength="500" placeholder="https://example.com" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px">'
     + '<div id="wsEditMsg" role="status" style="font-size:13px;min-height:18px;margin-top:8px"></div>'
     + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px">'
@@ -139,18 +143,68 @@ function wsEdit(id) {
   document.body.appendChild(overlay);
   document.getElementById('wsEditName').value = w.name || '';
   document.getElementById('wsEditRedirect').value = w.redirect_url || '';
+  wsHomeOpen = w;
+  wsHomeFill(w);
   overlay.addEventListener('click', function (e) { if (e.target === overlay) wsEditClose(); });
   document.getElementById('wsEditName').focus();
+}
+
+/* The Home page picker (kanban t_eb21abda, David 2026-12-12): the bare workspace address shows an
+   ACTIVE campaign of this workspace, or the marketing page. Separate from the Redirect URL, which
+   answers dead links only — one field, one meaning. The live sentence below the picker is what the
+   customer actually checks before saving. */
+var wsHomeOpen = null, wsHomeList = [];
+
+function wsHomeFill(w) {
+  var sel = document.getElementById('wsEditHome');
+  if (!sel) return;
+  var keep = (w && w.home_campaign_id) ? String(w.home_campaign_id) : '';
+  sel.innerHTML = '<option value="">Marketing page (default)</option>';
+  var wsId = (w && w.id) ? String(w.id) : '';
+  apiCall('/api/v1/workspaces/' + encodeURIComponent(wsId) + '/campaigns').then(function (d) {
+    var list = (d && d.campaigns) || [];
+    // Active campaigns are the only ones that can SERVE; the current pick stays listed even while
+    // paused so the field never silently shows a different campaign than the one stored.
+    wsHomeList = list.filter(function (c) {
+      return c.status === 'active' || String(c.id) === keep;
+    });
+    wsHomeList.forEach(function (c) {
+      var opt = document.createElement('option');
+      opt.value = String(c.id);
+      opt.textContent = c.name + (c.status === 'active' ? '' : ' (paused)');
+      sel.appendChild(opt);
+    });
+    sel.value = keep;
+    wsHomePreview();
+  }).catch(function () { wsHomePreview(); });
+}
+
+function wsHomePreview() {
+  var sel = document.getElementById('wsEditHome');
+  var out = document.getElementById('wsEditHomePreview');
+  if (!sel || !out) return;
+  var id = sel.value;
+  var address = (wsHomeOpen && wsHomeOpen.url) ? wsHomeOpen.url.replace(/^https?:\/\//, '').replace(/\/$/, '') : 'this address';
+  if (!id) {
+    out.textContent = 'Visitors to ' + address + ' will land on the IncentiveSwift marketing page.';
+    return;
+  }
+  var c = wsHomeList.filter(function (x) { return String(x.id) === id; })[0];
+  out.textContent = 'Visitors to ' + address + ' will land on ' + (c ? c.name : 'the selected campaign')
+    + (c && c.status !== 'active' ? ' — paused, so they see the marketing page until it is resumed.' : '.');
 }
 
 function wsEditClose() {
   var el = document.getElementById('wsEditOverlay');
   if (el && el.parentNode) el.parentNode.removeChild(el);
+  wsHomeOpen = null;
 }
 
 function wsEditSubmit(id) {
   var name = (document.getElementById('wsEditName').value || '').trim();
   var redirect = (document.getElementById('wsEditRedirect').value || '').trim();
+  var homeEl = document.getElementById('wsEditHome');
+  var home = ((homeEl || {}).value || '').trim();
   var msg = document.getElementById('wsEditMsg');
   if (!name) { msg.style.color = '#b91c1c'; msg.textContent = 'Give the workspace a name first.'; return; }
   var btn = document.getElementById('wsEditSave');
@@ -158,7 +212,7 @@ function wsEditSubmit(id) {
   apiCall('/api/v1/workspaces/' + id, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: name, redirect_url: redirect })
+    body: JSON.stringify({ name: name, redirect_url: redirect, home_campaign_id: home })
   }).then(function () {
     wsEditClose();
     wsNote('Workspace saved.', true);
@@ -315,4 +369,4 @@ async function wsDeleteIdx(idx) {
    The panel's key is the card's own anchor, so /dashboard opens the page-level entry and
    /dashboard#<card> opens that card's. Content lives here, never in the shell: deleting
    this module removes its card, its nav and its guide together. */
-Object.assign(window.appGuidePages = window.appGuidePages || {}, {"workspaces-card": {"title": "Workspaces", "desc": "The separate businesses under this account, each with its own campaigns, contacts and loyalty ledger. One is the default — the one a new sign-in opens on. The top-bar menu switches between them and adds, renames, deletes or makes one the default; the server refuses to delete the last one, or the one you are signed into. Each workspace also carries a Redirect URL: when a campaign link is no longer live, or someone opens the workspace address itself, the visitor is sent there — or to the IncentiveSwift site when it is blank.", "actions": ["Switch the workspace you are working in", "Add a workspace and name it, with a Redirect URL for dead links", "Edit a workspace's name or Redirect URL at any time", "Rename one, or make one the default", "Delete a workspace you no longer need"], "guideHref": "https://app.incentiveswift.com/guide.html#workspaces-inbox"}});
+Object.assign(window.appGuidePages = window.appGuidePages || {}, {"workspaces-card": {"title": "Workspaces", "desc": "The separate businesses under this account, each with its own campaigns, contacts and loyalty ledger. One is the default — the one a new sign-in opens on. The top-bar menu switches between them and adds, renames, deletes or makes one the default; the server refuses to delete the last one, or the one you are signed into. Each workspace also answers two different questions. Home page = what visitors see at the bare workspace address (an active campaign, or the marketing page). Redirect URL = where broken or expired campaign links go.", "actions": ["Switch the workspace you are working in", "Add a workspace and name it, with a Redirect URL for dead links", "Edit a workspace's name or Redirect URL at any time", "Rename one, or make one the default", "Delete a workspace you no longer need"], "guideHref": "https://app.incentiveswift.com/guide.html#workspaces-inbox"}});

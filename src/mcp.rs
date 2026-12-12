@@ -1189,14 +1189,16 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
     }
 
     // 17c ── the workspace's Redirect URL (kanban t_a3b25c31) ─────────────────
-    // Where a dead campaign link (or the bare workspace address) sends a visitor. The same
-    // validator the dashboard and the REST door use, so all three refuse in the same words.
+    // Where a DEAD campaign link sends a visitor. Since kanban t_eb21abda the bare workspace
+    // address is a separate question answered by the Home page picker (17d), so this tool must not
+    // claim the root any more. The same validator the dashboard and the REST door use, so all three
+    // refuse in the same words.
     {
         let pool = pool.clone();
         reg = reg.with_fn(
             ToolSpec::read(
                 "incentiveswift_get_redirect",
-                "The workspace's Redirect URL: where a dead campaign link or the bare address sends a visitor. Blank means https://incentiveswift.com/.",
+                "The workspace's Redirect URL: where a dead or expired campaign link sends a visitor. Blank means https://incentiveswift.com/. It does not decide what the bare workspace address shows — that is the Home page (incentiveswift_get_home_page).",
             ),
             move |ctx, _args| {
                 let pool = pool.clone();
@@ -1231,7 +1233,7 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         reg = reg.with_fn(
             ToolSpec::write(
                 "incentiveswift_set_redirect",
-                "Save the workspace's Redirect URL — where a dead campaign link or the bare address sends a visitor. A bare domain becomes https://; an empty value clears it (the marketing site is then used). Refuses javascript:/data:, credentials and this platform's own service hosts in words.",
+                "Save the workspace's Redirect URL — where a DEAD or expired campaign link sends a visitor (not the bare address; use incentiveswift_set_home_page for that). A bare domain becomes https://; an empty value clears it (the marketing site is then used). Refuses javascript:/data:, credentials and this platform's own service hosts in words.",
             )
             .schema(json!({
                 "type": "object",
@@ -1265,6 +1267,126 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                         "status": "saved",
                         "redirect_url": value,
                         "effective_url": value.clone().unwrap_or_else(|| crate::workspace_redirect::MARKETING_URL.to_string()),
+                    }))
+                })
+            },
+        );
+    }
+
+    // 17d ── the workspace's Home page (kanban t_eb21abda, David 2026-12-12) ──────
+    // What a visitor sees at the BARE workspace address. Separate from the Redirect URL, which
+    // answers dead links only: one field, one meaning.
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_home_page",
+                "The workspace's Home page: which campaign (if any) a visitor lands on at the bare workspace address, the address itself, and the URL the root answers with right now.",
+            ),
+            move |ctx, _args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let workspace = crate::subdomains::default_workspace(&pool, account)
+                        .await
+                        .map_err(tool_err)?
+                        .ok_or_else(|| {
+                            ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into())
+                        })?;
+                    type Row = (
+                        Option<Uuid>,
+                        Option<String>,
+                        Option<String>,
+                        Option<String>,
+                        Option<String>,
+                        Option<String>,
+                    );
+                    let row: Option<Row> = sqlx::query_as(
+                            "SELECT w.home_campaign_id, w.subdomain, c.name, c.path, c.type, c.status \
+                               FROM workspaces w LEFT JOIN campaigns c ON c.id = w.home_campaign_id \
+                              WHERE w.id = $1 AND w.tenant_id = $2",
+                        )
+                        .bind(workspace)
+                        .bind(account)
+                        .fetch_optional(&pool)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let (campaign_id, label, name, path, mechanic, status) =
+                        row.ok_or_else(|| ToolError::Invalid("Workspace not found.".into()))?;
+                    // The root answers on the workspace's own address; with none it is the
+                    // marketing page, which is what an empty host resolves to.
+                    let host = label
+                        .as_deref()
+                        .map(|l| format!("{l}.{}", crate::subdomains::base_domain()))
+                        .unwrap_or_default();
+                    let effective = crate::workspace_redirect::root_destination_for(
+                        &pool, workspace, &host,
+                    )
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    Ok(json!({
+                        "workspace_id": workspace,
+                        "address": label.as_deref().map(crate::subdomains::url_for),
+                        "home_campaign_id": campaign_id,
+                        "home_campaign_name": name,
+                        "home_campaign_path": path,
+                        "home_campaign_status": status,
+                        "home_page_path": match (mechanic.as_deref(), path.as_deref()) {
+                            (Some(m), Some(p)) => json!(crate::workspace_redirect::public_path(m, p)),
+                            _ => json!(null),
+                        },
+                        "effective_url": effective,
+                        "marketing_url": crate::workspace_redirect::MARKETING_URL,
+                    }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_set_home_page",
+                "Choose the workspace's Home page — the campaign a visitor lands on at the bare workspace address. Pass the campaign's path or slug (for example \"summer-quiz\"); an empty value returns the bare address to the marketing page. Only a campaign in this workspace can be chosen, and a draft is refused in words.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "campaign": { "type": "string" } },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let raw = ctx.str_arg(&args, "campaign")?;
+                    let workspace = crate::subdomains::default_workspace(&pool, account)
+                        .await
+                        .map_err(tool_err)?
+                        .ok_or_else(|| {
+                            ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into())
+                        })?;
+                    let id = crate::workspace_redirect::resolve_home_campaign(
+                        &pool, workspace, account, raw,
+                    )
+                    .await
+                    .map_err(ToolError::Invalid)?;
+                    sqlx::query(
+                        "UPDATE workspaces SET home_campaign_id = $1, updated_at = now() WHERE id = $2 AND tenant_id = $3",
+                    )
+                    .bind(id)
+                    .bind(workspace)
+                    .bind(account)
+                    .execute(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    Ok(json!({
+                        "status": "saved",
+                        "workspace_id": workspace,
+                        "home_campaign_id": id,
+                        "home_page": id.map(|_| raw.trim_matches('/').to_string()),
+                        "cleared": id.is_none(),
+                        "marketing_url": crate::workspace_redirect::MARKETING_URL,
                     }))
                 })
             },
