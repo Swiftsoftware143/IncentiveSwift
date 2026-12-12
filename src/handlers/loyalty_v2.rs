@@ -802,27 +802,6 @@ pub async fn set_purchase_pin(
     })))
 }
 
-#[cfg(test)]
-mod purchase_pin_tests {
-    use super::*;
-
-    #[test]
-    fn accepts_the_shapes_the_product_uses() {
-        assert_eq!(checked_purchase_pin("4821").unwrap(), "4821");
-        assert_eq!(checked_purchase_pin(" z100 ").unwrap(), "Z100");
-        assert_eq!(checked_purchase_pin("abc12").unwrap(), "ABC12");
-    }
-
-    #[test]
-    fn refuses_short_long_and_non_alphanumeric() {
-        assert!(checked_purchase_pin("123").is_err());
-        assert!(checked_purchase_pin("123456789").is_err());
-        assert!(checked_purchase_pin("12 34").is_err());
-        assert!(checked_purchase_pin("12-34").is_err());
-        assert!(checked_purchase_pin("").is_err());
-    }
-}
-
 // ── Survey Response Handler ────────────────────────────────────────────────
 
 // ── Account-Level Loyalty Routes (via auth) ──────────────────────────────
@@ -1085,3 +1064,24 @@ pub async fn list_account_rewards_earned(
 // kanban t_30dfc98c — the decision this note used to defer.
 //
 // Proof: /opt/swift/audits/t_3bde2e27/proof.py (before 11/11, after 12/12, residue 0).
+
+#[cfg(test)]
+mod purchase_pin_tests {
+    use super::*;
+
+    #[test]
+    fn accepts_the_shapes_the_product_uses() {
+        assert_eq!(checked_purchase_pin("4821").unwrap(), "4821");
+        assert_eq!(checked_purchase_pin(" z100 ").unwrap(), "Z100");
+        assert_eq!(checked_purchase_pin("abc12").unwrap(), "ABC12");
+    }
+
+    #[test]
+    fn refuses_short_long_and_non_alphanumeric() {
+        assert!(checked_purchase_pin("123").is_err());
+        assert!(checked_purchase_pin("123456789").is_err());
+        assert!(checked_purchase_pin("12 34").is_err());
+        assert!(checked_purchase_pin("12-34").is_err());
+        assert!(checked_purchase_pin("").is_err());
+    }
+}

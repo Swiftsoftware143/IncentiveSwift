@@ -142,7 +142,6 @@ fn esc(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
 
     /// The page is the owner's, in their colours, with the plain-language sentence — and our mark
     /// is nowhere on it except the badge that `inject` adds (which these bytes do not contain).

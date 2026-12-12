@@ -417,7 +417,7 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         let pool = pool.clone();
         reg = reg.with_fn(
             ToolSpec::read(
-                "incentiveswift_list_rewards",
+                "incentiveswift_list_loyalty_programs",
                 "List loyalty programs and their reward tiers (names and points required) for this workspace.",
             ),
             move |ctx, _args| {
