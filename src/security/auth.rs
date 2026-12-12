@@ -63,6 +63,14 @@ where
 
         // Try API key validation first (sha256 hex for new keys, bcrypt for legacy rows)
         if let Some(user) = validate_api_key(&app_state, token).await? {
+            // ARCHITECTURE 4.14 — a machine credential never touches money. `default_deny` refuses
+            // this at the boundary; this is the same refusal on the extractor, so a handler reached
+            // by any other path cannot be talked into a finance route by a key.
+            if crate::security::route_policy::finance_refused(parts.uri.path(), &method) {
+                return Err(AppError::Forbidden(
+                    crate::security::route_policy::FINANCE_REFUSAL.to_string(),
+                ));
+            }
             // An ISSUED API key is an integration credential, not a browser session: a password
             // change must not revoke it, so it is never measured against `sessions_valid_from`.
             guard_account_exists(&app_state.db, &method, &user.account_id, IssuedAt::Durable)

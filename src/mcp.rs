@@ -6124,57 +6124,15 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
     }
 
     // ── The growth tools (kanban t_9fb638ee, David's 2026-12-02 items 1 and 3) ────────────────
-    // The referral ladder, its abuse flags, the standings and the badge rules were reachable only
-    // from the console before these five tools: a customer's own key could not read or set any of
-    // them. Every one resolves the campaign through `account_id(&ctx)` first, so a foreign id
-    // answers `not_found` exactly like a missing one.
-
-    // incentiveswift_get_referral_ladder ─────────────────────────────────────
-    {
-        let pool = pool.clone();
-        reg = reg.with_fn(
-            ToolSpec::read(
-                "incentiveswift_get_referral_ladder",
-                "Read what a referral pays in one campaign: the sharer's points, the friend's points, the milestone count and bonus, the hourly fraud ceiling and the same-IP rule. `campaign` takes the campaign id or its slug.",
-            )
-            .schema(json!({
-                "type": "object",
-                "properties": { "campaign": { "type": "string" } },
-                "required": ["campaign"],
-                "additionalProperties": false
-            })),
-            move |ctx, args| {
-                let pool = pool.clone();
-                Box::pin(async move {
-                    let account = account_id(&ctx)?;
-                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
-                    let cid: Uuid = sqlx::query_scalar(
-                        "SELECT id FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
-                    )
-                    .bind(account)
-                    .bind(&ident)
-                    .fetch_optional(&pool)
-                    .await
-                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
-                    .ok_or(ToolError::NotFound)?;
-                    let camp = crate::referral_engine::load_campaign(&pool, cid)
-                        .await
-                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                    let l = crate::referral_engine::load_ladder(&pool, &camp).await;
-                    Ok(json!({
-                        "campaign_id": cid,
-                        "linked_to_loyalty_program": camp.loyalty_program_id.is_some(),
-                        "referrer_points": l.referrer_points,
-                        "referee_points": l.referee_points,
-                        "milestone_count": l.milestone_count,
-                        "milestone_bonus": l.milestone_bonus,
-                        "velocity_per_hour": l.velocity_per_hour,
-                        "block_same_ip": l.block_same_ip,
-                    }))
-                })
-            },
-        );
-    }
+    // The abuse flags, the standings and the badge rules were reachable only from the console
+    // before these tools. Every one resolves the campaign through `account_id(&ctx)` first, so a
+    // foreign id answers `not_found` exactly like a missing one.
+    //
+    // The LADDER tools are gone (ARCHITECTURE 4.14, kanban t_0399df92): the referral ladder is the
+    // commission schedule and the credit ledger is money, so `incentiveswift_get_referral_ladder`
+    // and `incentiveswift_set_referral_ladder` were removed rather than left as a key door onto a
+    // route the HTTP API now refuses (403). Clearing an abuse FLAG unlocks a payout, so
+    // `incentiveswift_clear_referral_fraud` went with them; an operator clears it signed in.
 
     // incentiveswift_list_referral_fraud ─────────────────────────────────────
     {
@@ -6344,95 +6302,6 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                         "count": items.len(),
                         "items": items,
                         "rule_kinds": crate::referral_engine::RULE_KINDS,
-                    }))
-                })
-            },
-        );
-    }
-
-    // incentiveswift_set_referral_ladder ─────────────────────────────────────
-    {
-        let pool = pool.clone();
-        reg = reg.with_fn(
-            ToolSpec::write(
-                "incentiveswift_set_referral_ladder",
-                "Change what a referral pays in one campaign. Writes the double-sided reward, the milestone (every N joined friends), the hourly fraud ceiling and the same-IP rule. Refuses a campaign that is not linked to a loyalty programme, because the ladder lives on that programme.",
-            )
-            .schema(json!({
-                "type": "object",
-                "properties": {
-                    "campaign": { "type": "string" },
-                    "referrer_points": { "type": "number" },
-                    "referee_points": { "type": "number" },
-                    "milestone_count": { "type": "number" },
-                    "milestone_bonus": { "type": "number" },
-                    "velocity_per_hour": { "type": "number" },
-                    "block_same_ip": { "type": "boolean" }
-                },
-                "required": ["campaign", "referrer_points", "referee_points"],
-                "additionalProperties": false
-            })),
-            move |ctx, args| {
-                let pool = pool.clone();
-                Box::pin(async move {
-                    let account = account_id(&ctx)?;
-                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
-                    let n = |key: &str| -> Result<i32, ToolError> {
-                        args.get(key)
-                            .and_then(Value::as_i64)
-                            .ok_or_else(|| ToolError::Invalid(format!("{key} is required")))
-                            .map(|v| v.clamp(0, 1_000_000) as i32)
-                    };
-                    let referrer = n("referrer_points")?;
-                    let referee = n("referee_points")?;
-                    let milestone_count = n("milestone_count").unwrap_or(0);
-                    let milestone_bonus = n("milestone_bonus").unwrap_or(0);
-                    let velocity = n("velocity_per_hour").unwrap_or(30);
-                    let block_same_ip = args
-                        .get("block_same_ip")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(true);
-                    let row: Option<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
-                        "SELECT id, account_id, loyalty_program_id FROM campaigns \
-                         WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
-                    )
-                    .bind(account)
-                    .bind(&ident)
-                    .fetch_optional(&pool)
-                    .await
-                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                    let (cid, _owner, program) =
-                        row.ok_or(ToolError::NotFound)?;
-                    let program_id = program.ok_or_else(|| {
-                        ToolError::Invalid(
-                            "this campaign has no loyalty programme, so it has no referral ladder to set — link a programme on the campaign first".into(),
-                        )
-                    })?;
-                    sqlx::query(
-                        "UPDATE loyalty_programs SET referral_points = $2, referral_referee_points = $3, \
-                                referral_milestone_count = $4, referral_milestone_bonus = $5, \
-                                referral_velocity_per_hour = $6, referral_block_same_ip = $7 \
-                         WHERE id = $1 AND account_id = $8",
-                    )
-                    .bind(program_id)
-                    .bind(referrer)
-                    .bind(referee)
-                    .bind(milestone_count)
-                    .bind(milestone_bonus)
-                    .bind(velocity)
-                    .bind(block_same_ip)
-                    .bind(account)
-                    .execute(&pool)
-                    .await
-                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                    Ok(json!({
-                        "campaign_id": cid,
-                        "referrer_points": referrer,
-                        "referee_points": referee,
-                        "milestone_count": milestone_count,
-                        "milestone_bonus": milestone_bonus,
-                        "velocity_per_hour": velocity,
-                        "block_same_ip": block_same_ip,
                     }))
                 })
             },
@@ -6826,82 +6695,6 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                         "campaign_id": cid,
                         "key": retired,
                         "message": "Badge retired. Members who already earned it keep it."
-                    }))
-                })
-            },
-        );
-    }
-
-    // incentiveswift_clear_referral_fraud ────────────────────────────────────
-    {
-        let pool = pool.clone();
-        reg = reg.with_fn(
-            ToolSpec::write(
-                "incentiveswift_clear_referral_fraud",
-                "Clear an OPEN refused-referral flag after review. Clearing records that an operator looked at it; it never pays the points the abuse rule refused.",
-            )
-            .schema(json!({
-                "type": "object",
-                "properties": {
-                    "campaign": { "type": "string" },
-                    "flag_id": { "type": "string" },
-                    "note": { "type": "string", "description": "Why this flag is being cleared — saved on the row with the credential that cleared it." }
-                },
-                "required": ["campaign", "flag_id", "note"],
-                "additionalProperties": false
-            })),
-            move |ctx, args| {
-                let pool = pool.clone();
-                Box::pin(async move {
-                    let account = account_id(&ctx)?;
-                    let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
-                    let flag_id = ctx.str_arg(&args, "flag_id")?.trim().to_string();
-                    let flag_id = Uuid::parse_str(&flag_id).map_err(|_| ToolError::NotFound)?;
-                    let note = ctx.str_arg(&args, "note")?.trim().to_string();
-                    if note.chars().count() < 3 {
-                        return Err(ToolError::Invalid(
-                            "say why you are clearing this flag — the note is the audit trail".into(),
-                        ));
-                    }
-                    if note.chars().count() > 500 {
-                        return Err(ToolError::Invalid(
-                            "keep the audit note under 500 characters".into(),
-                        ));
-                    }
-                    // The credential IS the identity on this door. `subject` is what the key was
-                    // minted for, so the row names the caller instead of an anonymous "MCP".
-                    let cleared_by = format!("{} (mcp)", ctx.caller.subject);
-                    let cid: Uuid = sqlx::query_scalar(
-                        "SELECT id FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
-                    )
-                    .bind(account)
-                    .bind(&ident)
-                    .fetch_optional(&pool)
-                    .await
-                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
-                    .ok_or(ToolError::NotFound)?;
-                    let res = sqlx::query(
-                        "UPDATE referral_fraud_flags SET status = 'cleared', cleared_at = now(), \
-                                cleared_by = $3, cleared_via = 'mcp', clear_note = $4 \
-                         WHERE id = $1 AND campaign_id = $2 AND status = 'open'",
-                    )
-                    .bind(flag_id)
-                    .bind(cid)
-                    .bind(&cleared_by)
-                    .bind(&note)
-                    .execute(&pool)
-                    .await
-                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                    if res.rows_affected() == 0 {
-                        return Err(ToolError::NotFound);
-                    }
-                    Ok(json!({
-                        "id": flag_id,
-                        "status": "cleared",
-                        "cleared_by": cleared_by,
-                        "cleared_via": "mcp",
-                        "clear_note": note,
-                        "message": "Flag cleared. Who cleared it and why is on the row; the refused reward was not paid and stays unpaid."
                     }))
                 })
             },

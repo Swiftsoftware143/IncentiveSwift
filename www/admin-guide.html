@@ -1261,7 +1261,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li>Each row names the rule that fired (self-referral, same address, velocity) and the detail behind it — the IP, the friend's address, or the count against the ladder's hourly ceiling.</li>
       <li><strong>Clear flag</strong> asks for a short audit note and saves your name, the note and the time on the row. Clearing records your review only: the refused points stay unpaid and are never retro-paid.</li>
       <li>Cleared rows move to the reviewed table with who cleared them and why, so an audit reads the decision instead of a bare timestamp.</li>
-      <li>The rules themselves are the <strong>Referral ladder</strong>'s abuse settings; this screen shows what they refused. The same list and the same clear are available over MCP (<code>incentiveswift_list_referral_fraud</code>, <code>incentiveswift_clear_referral_fraud</code>).</li>
+      <li>The rules themselves are the <strong>Referral ladder</strong>'s abuse settings; this screen shows what they refused. The same list is available over MCP (<code>incentiveswift_list_referral_fraud</code>). Clearing a flag is a signed-in action only — it decides whether a reward can pay, so no machine credential can do it.</li>
     </ul>
   </div>
 </section>

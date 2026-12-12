@@ -360,6 +360,92 @@ fn matches_template(template: &str, path: &str) -> bool {
     })
 }
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// MONEY IS NOT A KEY DOOR (David, ARCHITECTURE.md 4.14, 2026-12-11)
+//
+// A machine credential may not touch money — not a workspace key, not an admin key. Every route
+// that reads or moves a money ledger (affiliate, commission, payout, referral CREDIT, billing,
+// checkout, subscription, invoice, payment processor) answers an issued API key with a 403 whose
+// sentence names the only way in: sign in to the console and use the screen.
+//
+// What stays OPEN is the product: campaigns, quizzes, participants, referrals themselves
+// (`GET|POST /api/v1/loyalty/referrals[/create]`) and their counts, plans and the points ledger
+// the MultiDirectory proxy reads. David's line: "a key may read a referral, never credit one."
+// Plans stay open because creating a plan moves no money.
+//
+// Provider callbacks (Stripe/NMI/EPI) never reach this check: they are public routes and their
+// credential is a signature, not a key.
+//
+// The shared internal sync key keeps its bypass. It is a service credential for provisioning, and
+// measured on this app nothing credits a referral through it: the credit writers are the
+// signature-authenticated payment webhooks and the signed-in operator screen.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/// The sentence a key holder reads on a finance route. One string, so the boundary, both
+/// extractors and the audit that greps for it can never disagree.
+pub const FINANCE_REFUSAL: &str =
+    "This route moves money, so it cannot be called with an API key. Sign in to the console and use the screen instead.";
+
+/// Whole surfaces that exist only to read or move money. Any method, any caller shape.
+const FINANCE_PREFIXES: &[&str] = &[
+    "/api/v1/affiliate",
+    "/api/v1/admin/affiliate",
+    "/api/v1/commissions",
+    "/api/v1/admin/commissions",
+    "/api/v1/payouts",
+    "/api/v1/admin/payouts",
+    "/api/v1/payout-settings",
+    "/api/v1/affiliate-payouts",
+    "/api/v1/affiliate-conversions",
+    "/api/v1/billing",
+    "/api/v1/checkout",
+    "/api/v1/subscriptions",
+    "/api/v1/invoices",
+    "/api/v1/admin/invoices",
+    "/api/v1/payment-providers",
+    "/api/v1/payment-processors",
+    "/api/v1/payment-webhooks",
+    "/api/v1/admin/billing",
+    "/api/v1/admin/checkout-requests",
+    "/api/v1/admin/payments",
+    "/api/v1/admin/credits",
+];
+
+/// Money surfaces NESTED under a product prefix (`/api/v1/campaigns/:slug/referral-credits/…`),
+/// where a prefix list cannot name them because the slug sits in front. Matched on the segment,
+/// any method: the credit ledger, its rates and the commission ladder are money whether read or
+/// written.
+const FINANCE_SEGMENTS: &[&str] = &["referral-credits", "referral-ladder"];
+
+/// Is this path a money surface a key may not touch? Method-independent.
+pub fn is_finance_path(path: &str) -> bool {
+    if FINANCE_PREFIXES.iter().any(|p| path.starts_with(p)) {
+        return true;
+    }
+    // The credits→money conversion rate an operator sets per tenant.
+    if path.ends_with("/credits-rate") {
+        return true;
+    }
+    path.split('/')
+        .filter(|s| !s.is_empty())
+        .any(|seg| FINANCE_SEGMENTS.contains(&seg))
+}
+
+/// Does THIS request belong to the closed money surface for an API key? The one method-aware arm
+/// is clearing a referral abuse flag: reading the flags is product support, clearing one lets a
+/// payout proceed.
+pub fn finance_refused(path: &str, method: &Method) -> bool {
+    if is_finance_path(path) {
+        return true;
+    }
+    let clearing_fraud = path.contains("/referral-fraud/") && path.ends_with("/clear");
+    clearing_fraud
+        && matches!(
+            *method,
+            Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+        )
+}
+
 /// Default-deny at the request boundary.
 ///
 /// Mounted with `Router::route_layer` (kanban t_a0c272ec), so it only ever sees requests that
@@ -404,9 +490,22 @@ pub async fn default_deny(
         return next.run(req).await;
     }
     if let Some(token) = bearer {
-        match credential_is_valid(&state, &token).await {
-            Ok(true) => return next.run(req).await,
-            Ok(false) => {}
+        match credential_kind(&state, &token).await {
+            Ok(Some(Credential::ApiKey)) => {
+                // ARCHITECTURE 4.14 — no machine credential touches money. Admin keys included:
+                // this arm sits OUTSIDE `admin_guard`, so it is the first thing an admin key meets.
+                if finance_refused(req.uri().path(), req.method()) {
+                    tracing::warn!(
+                        path = %req.uri().path(),
+                        method = %req.method(),
+                        "refused a finance route for an API key — money routes need a signed-in person"
+                    );
+                    return AppError::Forbidden(FINANCE_REFUSAL.to_string()).into_response();
+                }
+                return next.run(req).await;
+            }
+            Ok(Some(Credential::Session)) => return next.run(req).await,
+            Ok(None) => {}
             Err(e) => return e.into_response(),
         }
     }
@@ -439,19 +538,31 @@ pub(crate) fn bearer_token(req: &Request) -> Option<&str> {
         .and_then(|v| v.strip_prefix("Bearer "))
 }
 
+/// Which kind of credential a valid token is. The finance door (ARCHITECTURE 4.14) needs the
+/// distinction: a session may reach money, an issued key may not.
+#[derive(Debug, PartialEq, Eq)]
+enum Credential {
+    ApiKey,
+    Session,
+}
+
 /// Arms 1 and 2: an issued API key (bcrypt against `api_keys` / the legacy store) or an app JWT.
 ///
 /// Takes only `&AppState` and `&str` — no reference to the request — so it is `Send` and can be
 /// awaited from [`default_deny`]. `Err` means the credential store itself failed (a database
 /// error), which is passed through as the store's own 5xx rather than read as "no credential".
-async fn credential_is_valid(
+async fn credential_kind(
     state: &crate::state::AppState,
     token: &str,
-) -> Result<bool, AppError> {
+) -> Result<Option<Credential>, AppError> {
     match crate::security::auth::validate_api_key(state, token).await {
-        Ok(Some(_)) => Ok(true),
-        Ok(None) => Ok(crate::security::jwt::verify_jwt(token, &state.config.jwt_secret).is_ok()),
-        Err(AppError::Unauthorized(_)) => Ok(false),
+        Ok(Some(_)) => Ok(Some(Credential::ApiKey)),
+        Ok(None) => {
+            let session_ok =
+                crate::security::jwt::verify_jwt(token, &state.config.jwt_secret).is_ok();
+            Ok(session_ok.then_some(Credential::Session))
+        }
+        Err(AppError::Unauthorized(_)) => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -459,7 +570,8 @@ async fn credential_is_valid(
 #[cfg(test)]
 mod tests {
     use super::{
-        is_public_request, is_public_route, matches_template, PUBLIC_METHOD_ROUTES, PUBLIC_ROUTES,
+        finance_refused, is_finance_path, is_public_request, is_public_route, matches_template,
+        FINANCE_REFUSAL, PUBLIC_METHOD_ROUTES, PUBLIC_ROUTES,
     };
     use axum::http::Method;
 
@@ -1031,5 +1143,81 @@ mod tests {
                 "{path} is an account surface and must stay private"
             );
         }
+    }
+
+    /// David's rule (ARCHITECTURE 4.14): a machine credential never touches money. Both halves
+    /// matter — the first loop is the rule, the second is what stops it swallowing the product.
+    #[test]
+    fn money_routes_are_closed_to_keys_and_the_product_stays_open() {
+        let closed = |p: &str| {
+            assert!(
+                is_finance_path(p),
+                "{p} moves money and must be refused to a key"
+            );
+        };
+        for p in [
+            "/api/v1/billing/status",
+            "/api/v1/checkout/create",
+            "/api/v1/checkout/status",
+            "/api/v1/payment-providers",
+            "/api/v1/payment-processors/stripe/test",
+            "/api/v1/payment-webhooks/stripe",
+            "/api/v1/subscriptions",
+            "/api/v1/invoices",
+            "/api/v1/affiliate/payouts",
+            "/api/v1/commissions",
+            "/api/v1/admin/commissions",
+            "/api/v1/admin/payouts",
+            "/api/v1/admin/credits",
+            "/api/v1/admin/credits/adjust",
+            "/api/v1/admin/billing-settings",
+            "/api/v1/admin/checkout-requests",
+            "/api/v1/admin/tenants/abc/credits-rate",
+            // The app's own money: the referral credit ledger and the commission ladder are
+            // nested under a product prefix, so a prefix list alone would publish them.
+            "/api/v1/campaigns/summer/referral-credits",
+            "/api/v1/campaigns/summer/referral-credits/manual-sale",
+            "/api/v1/campaigns/summer/referral-credits/reverse",
+            "/api/v1/campaigns/summer/referral-credits/settings",
+            "/api/v1/campaigns/summer/referral-ladder",
+        ] {
+            closed(p);
+        }
+
+        // The referral itself and the product around it are NOT money: a key may read a referral
+        // and never credit one, and plans stay open because a plan moves no money.
+        for p in [
+            "/api/v1/campaigns",
+            "/api/v1/campaigns/summer",
+            "/api/v1/campaigns/summer/quizzes",
+            "/api/v1/campaigns/summer/participants",
+            "/api/v1/campaigns/summer/referral-stats",
+            "/api/v1/loyalty/referrals",
+            "/api/v1/loyalty/referrals/create",
+            "/api/v1/loyalty/plans",
+            "/api/v1/credits/balance",
+            "/api/v1/credits/history",
+            "/api/v1/plans",
+            "/api/v1/public/plans",
+        ] {
+            assert!(
+                !is_finance_path(p),
+                "{p} is a product route and a key must keep its normal answer"
+            );
+        }
+
+        // Reading the abuse flags is product support; clearing one lets a payout proceed.
+        assert!(!finance_refused(
+            "/api/v1/campaigns/summer/referral-fraud",
+            &Method::GET
+        ));
+        assert!(finance_refused(
+            "/api/v1/campaigns/summer/referral-fraud/7f0c/clear",
+            &Method::POST
+        ));
+
+        // The sentence is the deliverable: it must tell the caller what to do instead.
+        assert!(FINANCE_REFUSAL.contains("cannot be called with an API key"));
+        assert!(FINANCE_REFUSAL.contains("Sign in to the console"));
     }
 }

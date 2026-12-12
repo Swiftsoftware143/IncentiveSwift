@@ -48,6 +48,18 @@ where
                 AppError::Unauthorized("Missing or invalid Authorization header".to_string())
             })?;
 
+        // ARCHITECTURE 4.14 — a machine credential may not touch money, an ADMIN key included.
+        // `default_deny` refuses this first; the extractor repeats it so this door cannot drift.
+        if crate::security::route_policy::finance_refused(parts.uri.path(), &parts.method)
+            && crate::security::auth::validate_api_key(&app_state, token)
+                .await?
+                .is_some()
+        {
+            return Err(AppError::Forbidden(
+                crate::security::route_policy::FINANCE_REFUSAL.to_string(),
+            ));
+        }
+
         let (is_admin, account_id) = resolve_identity(&app_state, token).await?;
         Ok(AuthUser {
             is_admin,
@@ -55,7 +67,6 @@ where
         })
     }
 }
-
 /// Who is this, and which account do they act for? One credential read, two answers, so a handler
 /// cannot be told one thing by `is_admin` and another by `account_id`.
 async fn resolve_identity(

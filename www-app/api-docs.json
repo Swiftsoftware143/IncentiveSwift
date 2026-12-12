@@ -2602,90 +2602,6 @@
         ]
       }
     },
-    "/api/v1/campaigns/{slug}/referral-credits": {
-      "get": {
-        "summary": "GET /api/v1/campaigns/{slug}/referral-credits",
-        "tags": [
-          "Affiliates"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/campaigns/{slug}/referral-credits/manual-sale": {
-      "post": {
-        "summary": "POST /api/v1/campaigns/{slug}/referral-credits/manual-sale",
-        "tags": [
-          "Affiliates"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/campaigns/{slug}/referral-credits/reverse": {
-      "post": {
-        "summary": "POST /api/v1/campaigns/{slug}/referral-credits/reverse",
-        "tags": [
-          "Affiliates"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/campaigns/{slug}/referral-credits/settings": {
-      "put": {
-        "summary": "PUT /api/v1/campaigns/{slug}/referral-credits/settings",
-        "tags": [
-          "Affiliates"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
     "/api/v1/campaigns/{slug}/referral-fraud": {
       "get": {
         "summary": "GET /api/v1/campaigns/{slug}/referral-fraud",
@@ -2710,46 +2626,6 @@
     "/api/v1/campaigns/{slug}/referral-fraud/{id}/clear": {
       "post": {
         "summary": "POST /api/v1/campaigns/{slug}/referral-fraud/{id}/clear",
-        "tags": [
-          "Affiliates"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      }
-    },
-    "/api/v1/campaigns/{slug}/referral-ladder": {
-      "get": {
-        "summary": "GET /api/v1/campaigns/{slug}/referral-ladder",
-        "tags": [
-          "Affiliates"
-        ],
-        "responses": {
-          "200": {
-            "description": "Success"
-          },
-          "401": {
-            "description": "Missing or invalid API key"
-          }
-        },
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ]
-      },
-      "put": {
-        "summary": "PUT /api/v1/campaigns/{slug}/referral-ladder",
         "tags": [
           "Affiliates"
         ],
