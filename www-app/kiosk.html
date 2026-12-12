@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kiosk</title>
+<link rel="canonical" href="">
+<!-- The kiosk shell (kanban t_3afd8d6a). A tablet in a shop plays ONE campaign on the BUSINESS'S
+     device. This page owns only what is kiosk-specific: the pairing ceremony, the attract screen,
+     the branded "not available right now" screen, and handing the play itself to the ordinary
+     player in `?kiosk=1` mode (one player, two modes — never a second copy of the mechanics).
+
+     PAIRING: this tablet mints its own random token, sends only SHA-256(token) to the server, and
+     shows the 6-character code the server answers. The owner types that code in their console
+     against a campaign; this page polls until it is claimed, then runs. The server can verify the
+     token but can never read it back out of the database.
+
+     OFFLINE: `kiosk-sw.js` keeps this shell and the campaign's player on the device, and the
+     player's own submit path queues a play in IndexedDB with a client reference. A play is written
+     locally before any network call; it is retried when the connection returns and the server
+     replays it by reference instead of writing twice. -->
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="alternate icon" href="/favicon.ico">
+<style>
+  :root { --iw-accent: #4f46e5; --iw-bg: #0b1020; --iw-fg: #f8fafc; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font: 17px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--iw-bg); color: var(--iw-fg); overflow: hidden; }
+  .screen { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; padding: 6vh 6vw; text-align: center; }
+  .screen.on { display: flex; }
+  .brandlogo { max-height: 84px; max-width: 62vw; margin-bottom: 22px; }
+  .brandname { font-weight: 800; letter-spacing: .4px; font-size: 22px; opacity: .92; margin-bottom: 26px; }
+  h1 { font-size: clamp(28px, 5.2vw, 54px); margin: 0 0 14px; line-height: 1.1; }
+  p { margin: 0 0 12px; opacity: .85; font-size: clamp(16px, 2.1vw, 22px); max-width: 30ch; }
+  .code { font: 800 clamp(52px, 12vw, 132px)/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .16em; margin: 18px 0 10px; color: var(--iw-accent); }
+  .hint { font-size: clamp(14px, 1.8vw, 19px); opacity: .7; }
+  .tap { margin-top: 30px; padding: 22px 46px; border-radius: 999px; border: 0; background: var(--iw-accent); color: #fff; font-size: clamp(20px, 2.6vw, 28px); font-weight: 800; cursor: pointer; }
+  .tap:active { transform: scale(.985); }
+  .pill { display: inline-block; padding: 8px 18px; border-radius: 999px; background: rgba(255,255,255,.12); font-weight: 700; margin-bottom: 18px; font-size: 15px; letter-spacing: .4px; text-transform: uppercase; }
+  .dots { margin-top: 26px; font-size: 15px; opacity: .55; }
+  #frames { position: fixed; inset: 0; display: none; }
+  #frames.on { display: block; }
+  #player { width: 100%; height: 100%; border: 0; background: #fff; }
+  #banner { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 18px; background: #b45309; color: #fff; font-weight: 700; text-align: center; display: none; z-index: 9; font-size: 15px; }
+  #banner.on { display: block; }
+  .askstaff { margin-top: 24px; font-size: clamp(15px, 2vw, 20px); opacity: .75; }
+</style>
+</head>
+<body>
+
+<div class="screen on" id="boot">
+  <div class="brandname" id="bootBrand">IncentiveSwift</div>
+  <p>Starting this tablet…</p>
+</div>
+
+<div class="screen" id="pair">
+  <div class="pill">Connect this tablet</div>
+  <h1>Ask staff to connect this tablet</h1>
+  <p class="hint">They type this code in their IncentiveSwift console, under Tablets.</p>
+  <div class="code" id="pairCode">——————</div>
+  <p class="hint" id="pairExpiry"></p>
+  <div class="dots">Waiting for staff…</div>
+</div>
+
+<div class="screen" id="attract">
+  <div id="attractBrandWrap"></div>
+  <h1 id="attractName">Welcome</h1>
+  <p id="attractTag">Tap below to play. It takes less than a minute.</p>
+  <button class="tap" id="tapPlay" type="button">Tap to play</button>
+</div>
+
+<div class="screen" id="paused">
+  <div id="pausedBrandWrap"></div>
+  <div class="pill" id="pausedPill">Paused</div>
+  <h1>Not available right now</h1>
+  <p id="pausedMsg">Please ask staff for help.</p>
+  <p class="askstaff">This screen returns to the game automatically.</p>
+</div>
+
+<div class="screen" id="unassigned">
+  <h1>No game selected</h1>
+  <p>Ask staff to choose which campaign this tablet shows.</p>
+</div>
+
+<div class="screen" id="revoked">
+  <h1>This tablet was disconnected</h1>
+  <p>Ask the business to connect it again from their console.</p>
+</div>
+
+<div class="screen" id="offline">
+  <div class="pill">Offline</div>
+  <h1>Plays are saved on this tablet</h1>
+  <p>They are sent automatically when the connection returns, and nobody is charged twice.</p>
+  <p class="hint" id="offlineQueued"></p>
+</div>
+
+<div id="frames"><iframe id="player" title="Campaign player" allow="fullscreen"></iframe></div>
+<div id="banner" role="status"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var TOKEN_KEY = 'iw_kiosk_token';
+  var LAST_CFG = 'iw_kiosk_last_config';
+  var $ = function (id) { return document.getElementById(id); };
+  var api = window.location.origin + '/api/v1';
+  var pollTimer = null;
+  var campaignPath = (function () {
+    var m = window.location.pathname.match(/^\/s\/(.+)$/);
+    return m ? decodeURIComponent(m[1]) : '';
+  })();
+
+  // ── device token ────────────────────────────────────────────────────────────────────────────
+  function randomToken() {
+    var bytes = new Uint8Array(32);
+    (window.crypto || window.msCrypto).getRandomValues(bytes);
+    var out = '';
+    for (var i = 0; i < bytes.length; i++) { out += ('0' + bytes[i].toString(16)).slice(-2); }
+    return out;
+  }
+  function sha256hex(text) {
+    var enc = new TextEncoder().encode(text);
+    return window.crypto.subtle.digest('SHA-256', enc).then(function (buf) {
+      var b = new Uint8Array(buf), out = '';
+      for (var i = 0; i < b.length; i++) { out += ('0' + b[i].toString(16)).slice(-2); }
+      return out;
+    });
+  }
+  function token() { try { return localStorage.getItem(TOKEN_KEY); } catch (e) { return null; } }
+  function setToken(t) { try { localStorage.setItem(TOKEN_KEY, t); } catch (e) {} }
+
+  function show(id) {
+    var screens = document.querySelectorAll('.screen');
+    for (var i = 0; i < screens.length; i++) { screens[i].classList.remove('on'); }
+    $('frames').classList.remove('on');
+    if (id) { $(id).classList.add('on'); }
+  }
+
+  // ── attract branding ────────────────────────────────────────────────────────────────────────
+  function paintBrand(cfg) {
+    var brand = cfg && cfg.brand;
+    var name = (cfg && cfg.workspace && (cfg.workspace.name || cfg.workspace.label)) || '';
+    var accent = (brand && /^#[0-9a-fA-F]{3,8}$/.test(brand.color || '')) ? brand.color : '#4f46e5';
+    document.documentElement.style.setProperty('--iw-accent', accent);
+    var wrap = $('attractBrandWrap');
+    wrap.innerHTML = '';
+    if (brand && brand.logo_url) {
+      var img = document.createElement('img');
+      img.className = 'brandlogo';
+      img.alt = brand.name || 'Business logo';
+      img.src = brand.logo_url;
+      wrap.appendChild(img);
+    } else if ((brand && brand.name) || name) {
+      var div = document.createElement('div');
+      div.className = 'brandname';
+      div.textContent = (brand && brand.name) || name;
+      wrap.appendChild(div);
+    }
+    if (cfg && cfg.campaign && cfg.campaign.name) { $('attractName').textContent = cfg.campaign.name; }
+  }
+
+  // ── config poll ────────────────────────────────────────────────────────────────────────────
+  function loadConfig() {
+    var t = token();
+    if (!t) { return startPairing(); }
+    return fetch(api + '/kiosk/config', { headers: { 'X-Kiosk-Token': t }, cache: 'no-store' })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+      .then(function (res) {
+        if (!res.ok) {
+          // A device the server cannot place (revoked, or its row is gone) goes back to pairing.
+          forgetAndPair();
+          return;
+        }
+        apply(res.data || {});
+      })
+      .catch(function () {
+        // No network: the shell must still be usable, because the player is cached on the device.
+        var cached = null;
+        try { cached = JSON.parse(localStorage.getItem(LAST_CFG) || 'null'); } catch (e) {}
+        if (cached && cached.status === 'paired') { apply(cached, true); }
+        else { show('offline'); }
+      });
+  }
+
+  function apply(cfg, offline) {
+    if (cfg.status === 'paired') {
+      try { localStorage.setItem(LAST_CFG, JSON.stringify(cfg)); } catch (e) {}
+      paintBrand(cfg);
+      if (cfg.playable === false) {
+        $('pausedPill').textContent = (cfg.paused_reason === 'tablet_off') ? 'Paused on tablets' : 'Paused';
+        $('pausedMsg').textContent = (cfg.paused_reason === 'tablet_off')
+          ? 'This game is paused on tablets right now. Please ask staff for help.'
+          : 'Please ask staff for help.';
+        show('paused');
+        scheduleReturn(15000);
+      } else {
+        show('attract');
+        if (offline) { banner('Offline — plays are saved and sent when the connection returns.'); }
+        else { banner(''); }
+      }
+    } else if (cfg.status === 'pending') {
+      showPairCode(cfg.code, cfg.expires_at);
+    } else if (cfg.status === 'revoked') {
+      show('revoked');
+    } else if (cfg.status === 'unassigned') {
+      show('unassigned');
+    } else {
+      startPairing();
+    }
+  }
+
+  function forgetAndPair() {
+    try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(LAST_CFG); } catch (e) {}
+    startPairing();
+  }
+
+  // ── pairing ────────────────────────────────────────────────────────────────────────────────
+  function startPairing() {
+    var t = token();
+    var ensure = t ? Promise.resolve(t) : (function () {
+      var fresh = randomToken();
+      return sha256hex(fresh).then(function (hash) {
+        return fetch(api + '/kiosk/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token_hash: hash, name: 'Tablet' })
+        }).then(function (r) {
+          if (!r.ok) { throw new Error('register ' + r.status); }
+          setToken(fresh);
+          return fresh;
+        });
+      });
+    })();
+
+    show('pair');
+    ensure.then(function () {
+      loadConfig();
+      if (pollTimer) { clearInterval(pollTimer); }
+      pollTimer = setInterval(function () {
+        if (!document.hidden) { loadConfig(); }
+      }, 4000);
+    }).catch(function () {
+      show('offline');
+      if (pollTimer) { clearInterval(pollTimer); }
+      pollTimer = setInterval(function () { startPairing(); }, 10000);
+    });
+  }
+
+  function showPairCode(code, expiresAt) {
+    show('pair');
+    $('pairCode').textContent = code || '——————';
+    if (expiresAt) {
+      var mins = Math.max(0, Math.round((new Date(expiresAt).getTime() - Date.now()) / 60000));
+      $('pairExpiry').textContent = mins + ' minutes left on this code';
+    }
+  }
+
+  // ── play ──────────────────────────────────────────────────────────────────────────────────
+  var returnTimer = null;
+  function scheduleReturn(ms) {
+    if (returnTimer) { clearTimeout(returnTimer); }
+    returnTimer = setTimeout(function () { returnTimer = null; loadConfig(); }, ms);
+  }
+
+  $('tapPlay').addEventListener('click', function () {
+    var cfg = null;
+    try { cfg = JSON.parse(localStorage.getItem(LAST_CFG) || 'null'); } catch (e) {}
+    var url = (cfg && cfg.play_url) || ('/play/' + encodeURIComponent(campaignPath) + '?kiosk=1');
+    $('player').src = url;
+    $('frames').classList.add('on');
+    var screens = document.querySelectorAll('.screen');
+    for (var i = 0; i < screens.length; i++) { screens[i].classList.remove('on'); }
+  });
+
+  // The player tells the shell when a play is finished (or refused), so the tablet returns to the
+  // attract screen for the next customer — that is the whole point of a kiosk.
+  window.addEventListener('message', function (ev) {
+    if (ev.origin !== window.location.origin) { return; }
+    var d = ev.data || {};
+    if (d.type === 'iw-kiosk-done' || d.type === 'iw-kiosk-paused') {
+      $('player').src = 'about:blank';
+      scheduleReturn(d.type === 'iw-kiosk-paused' ? 6000 : 9000);
+    }
+  });
+
+  function banner(msg) {
+    var b = $('banner');
+    if (!msg) { b.classList.remove('on'); b.textContent = ''; return; }
+    b.textContent = msg;
+    b.classList.add('on');
+  }
+  window.addEventListener('online', function () { banner(''); loadConfig(); });
+  window.addEventListener('offline', function () { banner('Offline — plays are saved on this tablet.'); });
+
+  // Keep the tablet awake where the browser allows it (a kiosk screen that sleeps is a dead kiosk).
+  if ('wakeLock' in navigator) {
+    var relock = function () {
+      navigator.wakeLock.request('screen').then(function (lock) {
+        lock.addEventListener('release', function () { setTimeout(relock, 2000); });
+      }).catch(function () {});
+    };
+    relock();
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) { relock(); } });
+  }
+
+  // A slow heartbeat keeps "last seen" honest on the owner's Tablets screen.
+  setInterval(function () { if (!document.hidden) { loadConfig(); } }, 60000);
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/kiosk-sw.js', { scope: '/' }).catch(function () {});
+  }
+
+  loadConfig();
+})();
+</script>
+</body>
+</html>

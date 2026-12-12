@@ -282,6 +282,14 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // the path IS the credential — it names one account and one address, and it can only ever write a
     // suppression for that pair. Filed HERE rather than on a credential list, because a route on the
     // wrong list answers 401 while reading as open (the lesson CoreSwift paid for on 2026-11-19).
+    // The kiosk surface (kanban t_3afd8d6a). PUBLIC by necessity, not by accident: a tablet in a
+    // shop holds a DEVICE token, never an account session. `register` mints a pairing code for a
+    // device that belongs to nobody yet (a pending row with no account); `config` answers only for
+    // the device whose token hash matches, and answers "unpaired" for anything else. Both are
+    // wrapped by `kiosk::guard`'s own credential check, which is why they are listed here rather
+    // than in the key lists.
+    "/api/v1/kiosk/register",
+    "/api/v1/kiosk/config",
     "/api/public/unsubscribe/:token",
 ];
 

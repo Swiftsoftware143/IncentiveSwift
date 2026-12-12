@@ -93,6 +93,9 @@ pub mod payment_processors;
 /// two canaries carried `plan_tier_id = NULL`, so their console showed no plan at all).
 mod plan_seating;
 mod play_page;
+/// The kiosk surface (kanban t_3afd8d6a): a tablet in a shop plays one campaign, pairs with a
+/// 6-character code, and carries a device token instead of an account credential.
+pub mod kiosk;
 /// The private inbox (multi-address mail on the customer's own domain) and the workspace model,
 /// ported from CoreSwift/ADASwift (kanban t_101cd6ca).
 pub mod private_email;
@@ -508,15 +511,18 @@ fn build_router(state: state::AppState) -> Router {
             "/api/v1/campaigns/test-webhook",
             post(handlers::entries::test_entry_webhook),
         )
-        .route("/api/v1/entries", post(handlers::entries::create_entry))
+        .route(
+            "/api/v1/entries",
+            crate::kiosk::submission(state.clone(), handlers::entries::create_entry),
+        )
         .route(
             "/api/v1/raffles/:slug/enter",
-            post(handlers::raffles::enter_raffle),
+            crate::kiosk::submission(state.clone(), handlers::raffles::enter_raffle),
         )
         // Spin wheel / prize draw routes
         .route(
             "/api/v1/campaigns/:slug/spin",
-            post(handlers::spin_handler::spin),
+            crate::kiosk::submission(state.clone(), handlers::spin_handler::spin),
         )
         .route(
             "/api/v1/campaigns/:slug/spin-status",
@@ -525,28 +531,31 @@ fn build_router(state: state::AppState) -> Router {
         // Score reveal
         .route(
             "/api/v1/campaigns/:slug/score-reveal",
-            post(handlers::score_reveal_handler::score_reveal),
+            crate::kiosk::submission(state.clone(), handlers::score_reveal_handler::score_reveal),
         )
         // Scratch card
         .route(
             "/api/v1/campaigns/:slug/scratch-card",
-            post(handlers::scratch_handler::scratch),
+            crate::kiosk::submission(state.clone(), handlers::scratch_handler::scratch),
         )
         // Mystery reveal
         .route(
             "/api/v1/campaigns/:slug/mystery",
-            post(handlers::mystery_handler::mystery),
+            crate::kiosk::submission(state.clone(), handlers::mystery_handler::mystery),
         )
         // Countdown (urgency gate)
         .route(
             "/api/v1/campaigns/:slug/countdown",
-            get(handlers::countdown_handler::countdown_get)
-                .post(handlers::countdown_handler::countdown_post),
+            crate::kiosk::guarded(
+                state.clone(),
+                get(handlers::countdown_handler::countdown_get)
+                    .post(handlers::countdown_handler::countdown_post),
+            ),
         )
         // Poll (single-question vote + results)
         .route(
             "/api/v1/campaigns/:slug/poll",
-            post(handlers::poll_handler::poll_vote),
+            crate::kiosk::submission(state.clone(), handlers::poll_handler::poll_vote),
         )
         .route(
             "/api/v1/campaigns/:slug/poll/results",
@@ -560,7 +569,10 @@ fn build_router(state: state::AppState) -> Router {
         // Long-form qualifier (logic-based scoring)
         .route(
             "/api/v1/campaigns/:slug/long-form-qualifier",
-            post(handlers::long_form_qualifier_handler::long_form_qualifier),
+            crate::kiosk::submission(
+                state.clone(),
+                handlers::long_form_qualifier_handler::long_form_qualifier,
+            ),
         )
         .route("/api/v1/loyalty/checkin", post(handlers::loyalty::checkin))
         .route(
@@ -1188,6 +1200,28 @@ fn build_router(state: state::AppState) -> Router {
         // keeps nginx's static /play/ shell, while a tenant host (which proxies every path here)
         // gets the same shell ONLY for a campaign its own account owns.
         .route("/play/:slug", get(crate::play_page::play_page))
+        // The KIOSK shell on a workspace host (kanban t_3afd8d6a). Same campaign, different mode:
+        // attract screen + pairing, and the play itself is the ordinary player in `?kiosk=1` mode.
+        .route("/s/:slug", get(crate::kiosk::kiosk_page))
+        // The tablet's own two calls, anonymous by necessity (a paired tablet holds a device token,
+        // never an account session): register mints a pairing code, config answers "what am I
+        // showing, and is it playable". Both are in `route_policy::PUBLIC_ROUTES`.
+        .route(
+            "/api/v1/kiosk/register",
+            post(crate::kiosk::register),
+        )
+        .route("/api/v1/kiosk/config", get(crate::kiosk::config))
+        // The console's side of the kiosk: claim the code the tablet shows, list, re-point,
+        // disconnect. Session-scoped, account-scoped (never a machine key).
+        .route(
+            "/api/v1/kiosk/devices",
+            get(crate::kiosk::list_devices),
+        )
+        .route("/api/v1/kiosk/claim", post(crate::kiosk::claim_device))
+        .route(
+            "/api/v1/kiosk/devices/:id",
+            put(crate::kiosk::update_device).delete(crate::kiosk::revoke_device),
+        )
         .route(
             "/api/v1/quizzes/:slug/version",
             get(crate::quiz_defs::get_published),
@@ -1806,7 +1840,7 @@ fn build_router(state: state::AppState) -> Router {
         )
         .route(
             "/api/v1/quiz/:campaign_id/submit",
-            post(handlers::quiz_handler::submit_quiz),
+            crate::kiosk::submission(state.clone(), handlers::quiz_handler::submit_quiz),
         )
         .route(
             "/api/v1/admin/campaigns/:id/surface",
