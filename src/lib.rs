@@ -63,6 +63,7 @@ pub mod campaign_path;
 pub mod campaign_rules;
 pub mod module_registry;
 pub mod private_email;
+pub mod public_badge;
 pub mod quiz_defs;
 pub mod quiz_delivery;
 pub mod quiz_fields;

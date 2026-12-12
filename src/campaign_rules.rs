@@ -157,7 +157,12 @@ pub async fn rules_page(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, AppError> {
     let tenant = tenant_scope(&state, &headers).await?;
-    let (_, name, body) = load(&state, &slug, tenant).await?;
+    let (cid, name, body) = load(&state, &slug, tenant).await?;
+    // The badge's plan gate is the OWNING ACCOUNT's entitlement (fleet rule ARCHITECTURE 4.18).
+    let account_id: Uuid = sqlx::query_scalar("SELECT account_id FROM campaigns WHERE id = $1")
+        .bind(cid)
+        .fetch_one(&state.db)
+        .await?;
     let text = render_rules(&name, &body);
     let escaped = text
         .replace('&', "&amp;")
@@ -171,6 +176,15 @@ pub async fn rules_page(
          pre{{white-space:pre-wrap;font:inherit}}</style></head>\
          <body><pre>{escaped}</pre></body></html>"
     );
+    // The customer's page carries their own (blank when they have none) icon — never ours — and the
+    // powered-by badge, whose plan gate is derived per request.
+    let html = html.replacen(
+        "</head>",
+        &format!("{}</head>", crate::public_badge::icon_tag(None)),
+        1,
+    );
+    let show = crate::public_badge::shows_for(&state, account_id).await;
+    let html = crate::public_badge::inject(&html, crate::public_badge::Surface::Rules, show);
     Ok(Html(html))
 }
 

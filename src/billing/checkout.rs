@@ -1753,6 +1753,7 @@ mod plan_session_form_tests {
             49.0,
             "month",
             "https://app.incentiveswift.com",
+            None,
         );
         // The raw body is percent-encoded...
         assert!(body.contains("line_items%5B0%5D%5Bprice_data%5D%5Bunit_amount%5D=4900"));
@@ -1807,6 +1808,7 @@ mod plan_session_form_tests {
             199.0,
             "month",
             "https://o",
+            None,
         );
         assert_eq!(
             value(&decoded(&body), "line_items[0][price_data][unit_amount]"),
@@ -1821,10 +1823,58 @@ mod plan_session_form_tests {
             9.005,
             "month",
             "https://o",
+            None,
         );
         assert_eq!(
             value(&decoded(&body), "line_items[0][price_data][unit_amount]"),
             "901"
+        );
+    }
+
+    #[test]
+    fn affiliate_fields_ride_only_when_the_account_is_attributed() {
+        // ARCHITECTURE 4.18: an UNATTRIBUTED account sends NEITHER merchant_defined_field — never an
+        // empty string — and an attributed one sends the affiliate id and this app's slug. The 9th
+        // argument is what carries them, so both arms are checked here.
+        let body = plan_session_form(
+            Uuid::nil(),
+            "x@example.invalid",
+            Uuid::nil(),
+            "pro",
+            "Pro",
+            49.0,
+            "month",
+            "https://o",
+            None,
+        );
+        let pairs = decoded(&body);
+        assert!(
+            !pairs
+                .iter()
+                .any(|(k, _)| k.starts_with("metadata[merchant_defined_field_")),
+            "an unattributed checkout must carry no affiliate field"
+        );
+
+        let fields = ("aff_123".to_string(), "incentiveswift".to_string());
+        let body = plan_session_form(
+            Uuid::nil(),
+            "x@example.invalid",
+            Uuid::nil(),
+            "pro",
+            "Pro",
+            49.0,
+            "month",
+            "https://o",
+            Some(&fields),
+        );
+        let pairs = decoded(&body);
+        assert_eq!(
+            value(&pairs, "metadata[merchant_defined_field_1]"),
+            "aff_123"
+        );
+        assert_eq!(
+            value(&pairs, "metadata[merchant_defined_field_2]"),
+            "incentiveswift"
         );
     }
 
@@ -1842,6 +1892,7 @@ mod plan_session_form_tests {
             399.0,
             "year",
             "https://o",
+            None,
         );
         let pairs = decoded(&body);
         assert_eq!(

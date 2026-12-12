@@ -237,6 +237,11 @@ pub async fn gallery_page(
 ) -> Result<impl IntoResponse, AppError> {
     let tenant = tenant_scope(&state, &headers).await?;
     let (cid, name) = campaign_id(&state, &slug, tenant).await?;
+    // The badge's plan gate is the OWNING ACCOUNT's entitlement (fleet rule ARCHITECTURE 4.18).
+    let account_id: Uuid = sqlx::query_scalar("SELECT account_id FROM campaigns WHERE id = $1")
+        .bind(cid)
+        .fetch_one(&state.db)
+        .await?;
     let (enabled, per_voter) = settings(&state, cid).await?;
     let rows = if enabled {
         standings(&state, cid).await?
@@ -280,6 +285,15 @@ pub async fn gallery_page(
          .then(function(r){{return r.json()}}).then(function(d){{ if(d.votes!==undefined){{b.previousElementSibling.textContent=d.votes+' vote(s)';}} else {{alert(d.error||'Vote failed');}} }});}});}});</script>\
          </body></html>"
     );
+    // The customer's page carries their own (blank when they have none) icon — never ours — and the
+    // powered-by badge, whose plan gate is derived per request.
+    let html = html.replacen(
+        "</head>",
+        &format!("{}</head>", crate::public_badge::icon_tag(None)),
+        1,
+    );
+    let show = crate::public_badge::shows_for(&state, account_id).await;
+    let html = crate::public_badge::inject(&html, crate::public_badge::Surface::Gallery, show);
     Ok(Html(html))
 }
 

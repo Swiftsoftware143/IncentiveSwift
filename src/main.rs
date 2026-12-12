@@ -100,6 +100,10 @@ pub mod private_email;
 /// (`X-Swift-Harness`, kanban t_4a744754) — see `probe_harness`.
 pub mod probe_harness;
 mod probe_sweep;
+/// The powered-by badge every customer page carries (fleet rule ARCHITECTURE 4.18, David
+/// 2026-12-11): one shared component, derived labels, removal gated on the `white_label`
+/// entitlement, refused server-side with a sentence. See `public_badge`.
+mod public_badge;
 mod quiz_defs;
 mod quiz_delivery;
 mod quiz_fields;
@@ -2046,6 +2050,14 @@ fn build_router(state: state::AppState) -> Router {
             get(handlers::subdomain_handler::available),
         )
         // Settings routes
+        // ── THE POWERED-BY BADGE (fleet rule ARCHITECTURE 4.18, David 2026-12-11) ──────────────
+        // Every public page carries "Powered by IncentiveSwift / Claim your free <surface>".
+        // Removal is a PLAN ENTITLEMENT, not a setting: this write refuses with a 402 sentence when
+        // the caller's plan lacks `white_label`, and the renderers re-derive the answer per request.
+        .route(
+            "/api/v1/settings/public-page/badge",
+            get(crate::public_badge::get_badge_setting).put(crate::public_badge::put_badge_setting),
+        )
         .route(
             "/api/v1/settings",
             get(handlers::settings_handler::get_settings)

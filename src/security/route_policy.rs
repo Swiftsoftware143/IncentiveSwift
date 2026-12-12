@@ -86,6 +86,13 @@ use axum::response::Response;
 pub const PUBLIC_ROUTES: &[&str] = &[
     // --- liveness ---------------------------------------------------------------
     "/api/v1/health",
+    // The FunnelSwift AFFILIATE provisioning receiver (kanban t_0349df76). PUBLIC by design, and
+    // its own credential — an HMAC-SHA256 over the raw request bytes, judged before anything is
+    // parsed (`affiliate_provision::handle_provision`) — is the ONLY thing that lets it mint. It is
+    // deliberately outside `/api/v1`: a session and the shared `x-internal-key` both stay out of
+    // this door, exactly like the payment receivers below, and `default_deny` must not answer 401
+    // before the handler can make its own verdict.
+    "/api/internal/provision",
     // The customer's own hostname, served (fleet rule 2026-12-08). PUBLIC by design: a visitor on a
     // customer's domain has no account here. The handler is a READ whose only authority is the Host
     // it was asked for, and an unknown Host answers 404 (`src/custom_site.rs`).
@@ -1015,6 +1022,10 @@ mod tests {
             // answered 401 to an anonymous POST before this entry — measured live 2026-10-14.
             "/api/v1/webhooks/stripe",
             "/api/v1/webhooks/paypal",
+            // The FunnelSwift affiliate provisioning door (kanban t_0349df76): the caller is another
+            // server holding a shared secret, so its HMAC over the raw body is the credential and
+            // there is no session to present. A private verdict here would 401 every real call.
+            "/api/internal/provision",
             "/api/v1/channels/inbound",
             "/api/v1/treasury/rules",
             "/api/v1/business/0a1b2c3d/stats",

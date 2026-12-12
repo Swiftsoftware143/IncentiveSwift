@@ -22,6 +22,7 @@ feature, card and all, and nothing else — `dashBoot()` looks each loader up be
 | `mcp.js` | MCP card: endpoint, token, tool list, client config |
 | `compliance.js` | Do-not-mail list, CSV export, delivery-events webhook address |
 | `branding.js` | Email branding: logo, colours, live preview |
+| `page-badge.js` | Your public pages: the powered-by badge preview and its plan-gated switch |
 | `api-keys.js` | API keys: list, create, reveal, regenerate, revoke, credential ledger |
 | `plan-billing.js` | Plan & billing: limits, billing term, plan-request state, payment history, checkout return |
 | `support.js` | Feedback button + modal, and the fleet feedback widget |

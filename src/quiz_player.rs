@@ -53,7 +53,7 @@ pub async fn quiz_page(
 
     // Same resolution the API uses: a campaign that exists and is active, with a published version.
     let row = sqlx::query(
-        "SELECT c.name, c.path, v.version_number FROM campaigns c
+        "SELECT c.name, c.path, c.account_id, v.version_number FROM campaigns c
          JOIN quizzes q ON q.campaign_id = c.id
          JOIN quiz_versions v ON v.id = q.active_version_id
          WHERE c.slug = $1 AND c.status = 'active' AND q.tenant_id = c.account_id
@@ -74,10 +74,11 @@ pub async fn quiz_page(
                 .await?;
         return Ok(crate::workspace_redirect::found(&target));
     };
-    let (name, path, version_no) = (
+    let (name, path, version_no, account_id) = (
         r.get::<String, _>("name"),
         r.get::<String, _>("path"),
         r.get::<i32, _>("version_number"),
+        r.get::<uuid::Uuid, _>("account_id"),
     );
 
     // The canonical address a customer shares is THEIR WORKSPACE's address, never the shared app
@@ -96,6 +97,17 @@ pub async fn quiz_page(
         .replace("__QUIZ_NAME__", &esc(&name))
         .replace("__QUIZ_VERSION__", &version_no.to_string())
         .replace("__QUIZ_CANONICAL__", &esc(&canonical));
+
+    // The customer's page carries their own (blank when they have none) icon — never ours — and the
+    // powered-by badge, whose plan gate is derived per request (fleet rule ARCHITECTURE 4.18).
+    let html = crate::public_badge::strip_internal(&html);
+    let html = html.replacen(
+        "</head>",
+        &format!("{}</head>", crate::public_badge::icon_tag(None)),
+        1,
+    );
+    let show = crate::public_badge::shows_for(&state, account_id).await;
+    let html = crate::public_badge::inject(&html, crate::public_badge::Surface::Quiz, show);
 
     Ok(Html(html).into_response())
 }

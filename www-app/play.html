@@ -1200,6 +1200,9 @@ label.opt:hover{border-color:var(--brand)}
   });
 })();
 </script>
+<!-- is-internal-only:start — the operator's own help bubble. `src/play_page.rs` strips this
+     whole region before serving a CUSTOMER's page (fleet rule ARCHITECTURE 4.18: our mark appears
+     nowhere on their page except the powered-by badge). -->
 <script>/* Inline guide for this page (kanban t_d45a9d46): the entry lives with the page it
    describes, and guideHref opens the matching section of the product guide. */
 window.appGuidePages = window.appGuidePages || {};
@@ -1208,5 +1211,6 @@ Object.assign(window.appGuidePages, {"/play.html": {"title": "Play a campaign", 
 <script>/* the same file is served at /play/<slug>, so the path the widget keys on is pinned to this
    page's own entry instead of varying with the slug. */
 if (window.inlineGuidePage) window.inlineGuidePage('/play.html');</script>
+<!-- is-internal-only:end -->
 </body>
 </html>

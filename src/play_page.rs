@@ -47,8 +47,8 @@ pub async fn play_page(
         return Ok(not_found());
     };
 
-    let owned: Option<String> = sqlx::query_scalar(
-        "SELECT path FROM campaigns
+    let owned: Option<(String, uuid::Uuid, String, String)> = sqlx::query_as(
+        "SELECT path, account_id, type, name FROM campaigns
           WHERE (lower(path) = lower($1) OR slug = $1) AND status = 'active'
             AND workspace_id = $2
           LIMIT 1",
@@ -58,7 +58,7 @@ pub async fn play_page(
     .fetch_optional(&state.db)
     .await?;
     // A dead path on a live workspace is a dead LINK, not a dead site: same destination rule as `/`.
-    let Some(path) = owned else {
+    let Some((path, account_id, mechanic, campaign_name)) = owned else {
         let target = crate::workspace_redirect::destination_for(
             &state.db,
             served.workspace_id,
@@ -78,9 +78,68 @@ pub async fn play_page(
     let html = include_str!("../www-app/play.html").replace(
         "<title>Play</title>",
         &format!(
-            "<title>Play</title>\n<link rel=\"canonical\" href=\"{}\">",
+            "<title>{}</title>\n<link rel=\"canonical\" href=\"{}\">",
+            esc(&campaign_name),
             esc(&canonical)
         ),
+    );
+
+    // ── OUR MARK APPEARS NOWHERE BUT THE BADGE (fleet rule ARCHITECTURE 4.18) ─────────────────
+    // This is a CUSTOMER's page. Three things in the shipped shell are ours and are removed or
+    // replaced here, at render time, so the static shell keeps them for the platform's own pages:
+    //   * the operator's inline guide widget (an "how to use IncentiveSwift" bubble),
+    //   * our favicon pair — a customer with no icon of their own gets a BLANK icon, never ours,
+    //   * our open-graph/twitter card, which painted our name and our logo in every share preview.
+    let mut html = crate::public_badge::strip_internal(&html);
+    html = html
+        .replace(
+            r#"<link rel="icon" type="image/svg+xml" href="/favicon.svg">"#,
+            "",
+        )
+        .replace(r#"<link rel="alternate icon" href="/favicon.ico">"#, "")
+        .replace(
+            r#"<meta property="og:site_name" content="IncentiveSwift">"#,
+            &format!(
+                "<meta property=\"og:site_name\" content=\"{}\">",
+                esc(&campaign_name)
+            ),
+        )
+        .replace(
+            r#"<meta property="og:title" content="IncentiveSwift">"#,
+            &format!(
+                "<meta property=\"og:title\" content=\"{}\">",
+                esc(&campaign_name)
+            ),
+        )
+        .replace(
+            r#"<meta name="twitter:title" content="IncentiveSwift">"#,
+            &format!(
+                "<meta name=\"twitter:title\" content=\"{}\">",
+                esc(&campaign_name)
+            ),
+        )
+        .replace(
+            r#"<meta property="og:image" content="https://incentiveswift.com/assets/og-incentiveswift.png">"#,
+            "",
+        )
+        .replace(
+            r#"<meta name="twitter:image" content="https://incentiveswift.com/assets/og-incentiveswift.png">"#,
+            "",
+        );
+    html = html.replacen(
+        "</head>",
+        &format!("{}</head>", crate::public_badge::icon_tag(None)),
+        1,
+    );
+
+    // The badge itself: derived labels, server-side plan gate (no CSS, no setting can remove it).
+    let show = crate::public_badge::shows_for(&state, account_id).await;
+    let html = crate::public_badge::inject(
+        &html,
+        crate::public_badge::Surface::Campaign {
+            mechanic: &mechanic,
+        },
+        show,
     );
     Ok(Html(html).into_response())
 }
