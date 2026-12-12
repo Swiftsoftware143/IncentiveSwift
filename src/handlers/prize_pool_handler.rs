@@ -60,6 +60,11 @@ pub struct PrizeIn {
     pub inventory: Option<i64>,
     #[serde(default)]
     pub marketing_boost: Option<Value>,
+    /// A reward from the workspace bank this segment pays (kanban t_bdb1eb18). The reward owns the
+    /// delivery — value, destination and message — so the segment carries only the reference. Blank
+    /// keeps this segment's old per-campaign delivery, exactly as before the bank existed.
+    #[serde(default)]
+    pub reward_id: Option<String>,
 }
 
 fn slugify_id(label: &str, taken: &[String], index: usize) -> String {
@@ -194,6 +199,29 @@ pub async fn set_prize_pool(
         }
         if let Some(mb) = &p.marketing_boost {
             prize["marketing_boost"] = mb.clone();
+        }
+        // A bank reward reference: validated against THIS caller's own bank, so a prize can never
+        // point at another tenant's reward (or at a reward that was deleted). The delivery itself is
+        // read from the reward at win time — nothing about it is copied into the campaign.
+        if let Some(raw) = p.reward_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let reward_id: uuid::Uuid = raw.parse().map_err(|_| {
+                AppError::BadRequest(format!("\"{}\" names a reward id that is not a uuid.", label))
+            })?;
+            let owned: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM rewards WHERE id = $1 AND tenant_id = $2 AND is_active = true",
+            )
+            .bind(reward_id)
+            .bind(account_id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed to check the reward: {e}")))?;
+            if owned == 0 {
+                return Err(AppError::BadRequest(format!(
+                    "\"{}\" points at a reward that is not in your active reward bank — pick one from the bank or leave it blank.",
+                    label
+                )));
+            }
+            prize["reward_id"] = json!(reward_id);
         }
         prizes.push(prize);
     }

@@ -17,13 +17,17 @@ import { Campaigns } from './campaigns.js';
    The odds column is the SERVER's number (it sums the weights it actually stored), so what the
    operator reads is what the draw will use, not a guess this page made. */
 const PrizePools = () => {
-  const st = viewState('prizes', { campaigns: [], slug: '', pool: null, saving: false, msg: '', err: '', loaded: false });
+  const st = viewState('prizes', { campaigns: [], slug: '', pool: null, saving: false, msg: '', err: '', loaded: false, rewards: [] });
   const fresh = () => ({ id: '', label: '', weight: 10, prize_type: 'prize', inventory: '', color: '#6b7280', odds_percent: null });
 
   const loadCampaigns = async () => {
     try {
       const d = await API.get('/campaigns');
       st.campaigns = Array.isArray(d) ? d : (d.campaigns || []);
+      // The reward bank (kanban t_bdb1eb18): a segment may name a bank reward instead of carrying
+      // its own delivery. A failed read must not block the prize pool screen — the picker is simply
+      // empty and the campaign keeps whatever it already has.
+      try { const rb = await API.get('/rewards'); st.rewards = (rb && rb.rewards) || []; } catch (e) {}
       if (!st.slug && st.campaigns.length) await pick(st.campaigns[0].slug);
     } catch (e) { st.err = e.message; }
     renderApp();
@@ -38,6 +42,7 @@ const PrizePools = () => {
         prizes: (pp.prizes || []).map(x => ({
           id: x.id || '', label: x.label || '', weight: x.weight != null ? x.weight : 1,
           prize_type: x.prize_type || 'prize',
+          reward_id: x.reward_id || '',
           inventory: (x.inventory === null || x.inventory === undefined) ? '' : x.inventory,
           color: x.color || '#6b7280', odds_percent: x.odds_percent
         })),
@@ -63,6 +68,8 @@ const PrizePools = () => {
           if (p.id) q.id = p.id;
           if (p.inventory !== '' && p.inventory !== null && p.inventory !== undefined) q.inventory = Number(p.inventory);
           if (p.color) q.color = p.color;
+          // Blank means this segment keeps its own per-campaign delivery, exactly as before the bank.
+          if (p.reward_id) q.reward_id = p.reward_id;
           return q;
         }),
         inventory_tracking: !!st.pool.inventory_tracking,
@@ -103,7 +110,7 @@ const PrizePools = () => {
         it stored — what you read here is what the draw uses. A prize with a weight of 0 can never be won, so it is refused.</div>
       </div>
       <table class="table"><thead><tr>
-        <th>Prize</th><th>Weight</th><th>Chance</th><th>Type</th><th>Stock</th><th>Colour</th><th></th>
+        <th>Prize</th><th>Weight</th><th>Chance</th><th>Type</th><th>Reward bank</th><th>Stock</th><th>Colour</th><th></th>
       </tr></thead><tbody>
         ${st.pool.prizes.map((p, i) => html`<tr>
           <td><input class="input" style="min-width:180px" placeholder="e.g. Free coffee" value=${p.label} onInput=${e => { p.label = e.target.value; }} /></td>
@@ -116,6 +123,10 @@ const PrizePools = () => {
             <option value="points" selected=${p.prize_type === 'points'}>points</option>
             <option value="physical" selected=${p.prize_type === 'physical'}>physical</option>
             <option value="discount" selected=${p.prize_type === 'discount'}>discount</option>
+          </select></td>
+          <td><select class="input" style="min-width:190px" value=${p.reward_id || ''} onChange=${e => { p.reward_id = e.target.value; renderApp(); }}>
+            <option value="" selected=${!p.reward_id}>— this prize's own delivery —</option>
+            ${(st.rewards || []).map(r => html`<option value=${r.id} selected=${String(p.reward_id) === String(r.id)}>${r.name} (${rbMoney(r.value_cents)})</option>`)}
           </select></td>
           <td><input class="input" style="width:100px" type="number" min="0" placeholder="unlimited" value=${p.inventory} onInput=${e => { p.inventory = e.target.value; }} /></td>
           <td><input type="color" value=${p.color} onInput=${e => { p.color = e.target.value; }} style="width:44px;height:32px;border:1px solid #e2e8f0;border-radius:6px" /></td>
@@ -1018,6 +1029,366 @@ const LoyaltySecretCodes = () => {
 };
 
 
+/* ── REWARD BANK (kanban t_bdb1eb18) ─────────────────────────────────────────────────────────────
+   David's model: a reward is defined ONCE for this workspace — name, value, stock and HOW it is
+   delivered (email / integration claim link / webhook / on-screen) — and every campaign or points
+   tier refers to it by id. Delivery is wired and TESTED once per reward, so editing a campaign can
+   never break delivery. The approval threshold decides which wins go out instantly and which wait
+   for the owner: value above the threshold waits, everything else is hands-off.
+   Server owns every rule and every sentence; this screen only shows what the server said. */
+const rbMoney = (c) => '$' + ((Number(c) || 0) / 100).toFixed(2);
+const RB_KINDS = [['certificate', 'Certificate'], ['coupon', 'Coupon'], ['points', 'Points'], ['custom', 'Custom']];
+const RB_DELIVERY = [
+  ['none', 'Show the code on screen only'],
+  ['email', 'Email the message and the code'],
+  ['claim_link', 'Call an integration and hand back its claim link'],
+  ['webhook', 'POST the win to an integration']
+];
+const RB_STATUS = {
+  awaiting_approval: 'Waiting for your approval',
+  queued: 'Queued to send',
+  sent: 'Sent',
+  failed: 'Failed',
+  suppressed: 'Not sent (suppressed)',
+  denied: 'Declined',
+  out_of_stock: 'Out of stock'
+};
+
+const RewardBank = () => {
+  const st = viewState('reward-bank', {
+    bank: null, integrations: [], tiers: [], deliveries: [], loaded: false,
+    busy: '', msg: '', err: '', draft: null, threshold: ''
+  });
+
+  const load = async () => {
+    try {
+      const [bank, ints, dels, tiers] = await Promise.all([
+        API.get('/rewards'), API.get('/rewards/integrations'),
+        API.get('/rewards/deliveries'), API.get('/rewards/tiers')
+      ]);
+      st.bank = bank || null;
+      st.integrations = (ints && ints.integrations) || [];
+      st.deliveries = (dels && dels.deliveries) || [];
+      st.tiers = (tiers && tiers.tiers) || [];
+      if (st.bank && !st.draft) st.threshold = ((st.bank.threshold_cents || 0) / 100).toFixed(2);
+    } catch (e) { st.err = e.message; }
+    renderApp();
+  };
+  if (!st.loaded) { st.loaded = true; load(); }
+
+  const blank = () => ({
+    id: '', name: '', kind: 'certificate', value: '', delivery_kind: 'none',
+    delivery_integration_id: '', delivery_subject: '', delivery_body: '',
+    inventory_cap: '', auto_deliver: true
+  });
+
+  const edit = (r) => {
+    st.draft = r ? {
+      id: r.id, name: r.name, kind: r.kind, value: ((r.value_cents || 0) / 100).toFixed(2),
+      delivery_kind: r.delivery_kind, delivery_integration_id: r.delivery_integration_id || '',
+      delivery_subject: r.delivery_subject || '', delivery_body: r.delivery_body || '',
+      inventory_cap: r.inventory_cap == null ? '' : String(r.inventory_cap),
+      auto_deliver: !!r.auto_deliver
+    } : blank();
+    st.msg = ''; st.err = ''; renderApp();
+  };
+
+  const saveDraft = async () => {
+    const d = st.draft; if (!d) return;
+    st.busy = 'save'; st.err = ''; st.msg = ''; renderApp();
+    const needsIntegration = d.delivery_kind === 'claim_link' || d.delivery_kind === 'webhook';
+    const body = {
+      name: (d.name || '').trim(),
+      kind: d.kind,
+      value_cents: Math.round((Number(d.value) || 0) * 100),
+      delivery_kind: d.delivery_kind,
+      delivery_integration_id: needsIntegration ? (d.delivery_integration_id || '') : '',
+      delivery_subject: d.delivery_subject || '',
+      delivery_body: d.delivery_body || '',
+      auto_deliver: !!d.auto_deliver,
+      inventory_cap: d.inventory_cap === '' ? null : Number(d.inventory_cap)
+    };
+    try {
+      if (d.id) await API.patch('/rewards/' + d.id, body);
+      else await API.post('/rewards', body);
+      st.msg = d.id
+        ? 'Reward saved — every campaign and points tier that uses it follows, with no campaign edit.'
+        : 'Reward added to the bank. Point a campaign prize or a points tier at it next.';
+      st.draft = null;
+      await load();
+    } catch (e) { st.err = e.message; }
+    st.busy = ''; renderApp();
+  };
+
+  const test = async (r) => {
+    let to = '';
+    if (r.delivery_kind === 'email') {
+      to = window.prompt('Send the test email to which address?', '') || '';
+      if (!to.trim()) return;
+    }
+    st.busy = 'test-' + r.id; st.err = ''; st.msg = ''; renderApp();
+    try {
+      const out = await API.post('/rewards/' + r.id + '/test', to ? { to: to.trim() } : {});
+      if (out && out.ok) {
+        st.msg = 'Test delivery succeeded' + (out.delivery_kind ? ' (' + out.delivery_kind + ')' : '')
+          + (out.claim_url ? ' — claim link: ' + out.claim_url : '') + '.';
+      } else {
+        st.err = (out && out.message) || 'The test did not succeed.';
+      }
+    } catch (e) { st.err = e.message; }
+    st.busy = ''; renderApp();
+  };
+
+  const toggle = async (r) => {
+    st.busy = 'toggle-' + r.id; st.err = ''; st.msg = ''; renderApp();
+    try {
+      await API.patch('/rewards/' + r.id, { is_active: !r.is_active });
+      st.msg = r.is_active
+        ? 'Reward turned off — a campaign pointing at it will not deliver until it is on again.'
+        : 'Reward turned on.';
+      await load();
+    } catch (e) { st.err = e.message; }
+    st.busy = ''; renderApp();
+  };
+
+  const remove = async (r) => {
+    if (!window.confirm('Delete "' + r.name + '"? A reward that was ever won is kept and only turned off, so its history stays readable.')) return;
+    st.busy = 'del-' + r.id; st.err = ''; st.msg = ''; renderApp();
+    try {
+      const out = await API.del('/rewards/' + r.id);
+      st.msg = out && out.deactivated
+        ? 'That reward has history, so it was turned off instead of deleted — nothing a winner was promised disappears.'
+        : 'Reward deleted.';
+      await load();
+    } catch (e) { st.err = e.message; }
+    st.busy = ''; renderApp();
+  };
+
+  const saveThreshold = async () => {
+    const cents = Math.round((Number(st.threshold) || 0) * 100);
+    st.busy = 'threshold'; st.err = ''; st.msg = ''; renderApp();
+    try {
+      const out = await API.put('/rewards/settings', { threshold_cents: cents });
+      st.msg = out.sentence || 'Saved.';
+      await load();
+    } catch (e) { st.err = e.message; }
+    st.busy = ''; renderApp();
+  };
+
+  const decide = async (d, approve) => {
+    st.busy = 'dec-' + d.id; st.err = ''; st.msg = ''; renderApp();
+    try {
+      const out = await API.post('/rewards/deliveries/' + d.id + (approve ? '/approve' : '/deny'));
+      st.msg = approve
+        ? 'Approved — the same job is now ' + ((out && out.status) || 'queued') + '; it can only send once.'
+        : 'Declined — nothing is sent and the winner sees that their prize is under review.';
+      await load();
+    } catch (e) { st.err = e.message; }
+    st.busy = ''; renderApp();
+  };
+
+  const attach = async (tierId, rewardId) => {
+    st.busy = 'tier-' + tierId; st.err = ''; st.msg = ''; renderApp();
+    try {
+      await API.post('/rewards/tiers', { tier_id: tierId, reward_id: rewardId || '' });
+      st.msg = rewardId
+        ? 'Points tier now pays that reward — delivery comes from the reward, not the campaign.'
+        : 'Reward detached; this tier is back to its own coupon/static code delivery.';
+      await load();
+    } catch (e) { st.err = e.message; }
+    st.busy = ''; renderApp();
+  };
+
+  const rewards = (st.bank && st.bank.rewards) || [];
+  const pending = st.deliveries.filter(d => d.status === 'awaiting_approval');
+  const recent = st.deliveries.slice(0, 25);
+
+  return html`<div>
+    <div class="flex items-center justify-between mb-4">
+      <div>
+        <h2 class="text-xl font-bold">Reward Bank</h2>
+        <div class="text-xs text-gray-500 mt-1">
+          ${st.bank && st.bank.workspace ? 'Workspace: ' + st.bank.workspace.name : 'Your workspace'}
+          — a reward is defined once here and every campaign refers to it.
+        </div>
+      </div>
+      <button class="btn btn-sm btn-blue" onClick=${() => edit(null)}>+ New reward</button>
+    </div>
+
+    ${st.err && html`<div class="card mb-4" style="border-left:4px solid #dc2626"><div class="text-sm text-red-600">${st.err}</div></div>`}
+    ${st.msg && html`<div class="card mb-4" style="border-left:4px solid #16a34a"><div class="text-sm text-green-700">${st.msg}</div></div>`}
+
+    <div class="card mb-4">
+      <div class="text-sm font-semibold mb-1">Approval before sending</div>
+      <div class="text-xs text-gray-500 mb-3">
+        ${st.bank ? st.bank.threshold_sentence : 'Loading…'}
+        A reward worth more than this waits here until you press Approve. 0 means every reward is sent instantly.
+      </div>
+      <div class="flex items-end gap-3 flex-wrap">
+        <div>
+          <label class="text-xs font-medium block mb-1 text-gray-500">Approve rewards over ($)</label>
+          <input class="input" style="width:140px" type="number" min="0" step="0.01"
+                 value=${st.threshold} onInput=${e => { st.threshold = e.target.value; }} />
+        </div>
+        <button class="btn btn-sm btn-blue" disabled=${st.busy === 'threshold'} onClick=${saveThreshold}>${st.busy === 'threshold' ? 'Saving…' : 'Save threshold'}</button>
+        <div class="text-xs text-gray-500">${st.bank && st.bank.pending_approvals ? st.bank.pending_approvals + ' reward(s) waiting for you below.' : 'Nothing is waiting for approval.'}</div>
+      </div>
+    </div>
+
+    ${st.draft && html`<div class="card mb-4" style="border-left:4px solid #2563eb">
+      <div class="text-sm font-semibold mb-3">${st.draft.id ? 'Edit reward' : 'New reward'}</div>
+      <div class="grid gap-3" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr))">
+        <div>
+          <label class="text-xs font-medium block mb-1 text-gray-500">Name</label>
+          <input class="input" placeholder="e.g. $50 hotel savings certificate" value=${st.draft.name}
+                 onInput=${e => { st.draft.name = e.target.value; }} />
+        </div>
+        <div>
+          <label class="text-xs font-medium block mb-1 text-gray-500">Kind</label>
+          <select class="input" value=${st.draft.kind} onChange=${e => { st.draft.kind = e.target.value; renderApp(); }}>
+            ${RB_KINDS.map(k => html`<option value=${k[0]} selected=${st.draft.kind === k[0]}>${k[1]}</option>`)}
+          </select>
+        </div>
+        <div>
+          <label class="text-xs font-medium block mb-1 text-gray-500">Value ($)</label>
+          <input class="input" type="number" min="0" step="0.01" value=${st.draft.value}
+                 onInput=${e => { st.draft.value = e.target.value; }} />
+        </div>
+        <div>
+          <label class="text-xs font-medium block mb-1 text-gray-500">Stock across every campaign (blank = unlimited)</label>
+          <input class="input" type="number" min="0" value=${st.draft.inventory_cap}
+                 onInput=${e => { st.draft.inventory_cap = e.target.value; }} />
+        </div>
+        <div>
+          <label class="text-xs font-medium block mb-1 text-gray-500">How it is delivered</label>
+          <select class="input" value=${st.draft.delivery_kind} onChange=${e => { st.draft.delivery_kind = e.target.value; renderApp(); }}>
+            ${RB_DELIVERY.map(k => html`<option value=${k[0]} selected=${st.draft.delivery_kind === k[0]}>${k[1]}</option>`)}
+          </select>
+        </div>
+        ${(st.draft.delivery_kind === 'claim_link' || st.draft.delivery_kind === 'webhook') && html`<div>
+          <label class="text-xs font-medium block mb-1 text-gray-500">Integration</label>
+          <select class="input" value=${st.draft.delivery_integration_id} onChange=${e => { st.draft.delivery_integration_id = e.target.value; }}>
+            <option value="">— pick one —</option>
+            ${st.integrations.map(i => html`<option value=${i.id} selected=${st.draft.delivery_integration_id === i.id}>${i.name} (${i.provider})</option>`)}
+          </select>
+          ${st.integrations.length === 0 && html`<div class="text-xs text-gray-500 mt-1">No integrations yet — add one on the Integrations screen first.</div>`}
+        </div>`}
+      </div>
+      <label class="flex items-center gap-2 text-sm mt-3">
+        <input type="checkbox" checked=${st.draft.auto_deliver}
+               onChange=${e => { st.draft.auto_deliver = e.target.checked; renderApp(); }} />
+        Send automatically when it is under the approval threshold (untick to ALWAYS ask you first)
+      </label>
+      <div class="grid gap-3 mt-3" style="grid-template-columns:repeat(auto-fit,minmax(280px,1fr))">
+        <div>
+          <label class="text-xs font-medium block mb-1 text-gray-500">Email subject (optional — the account template is used when blank)</label>
+          <input class="input" value=${st.draft.delivery_subject} onInput=${e => { st.draft.delivery_subject = e.target.value; }} />
+        </div>
+        <div>
+          <label class="text-xs font-medium block mb-1 text-gray-500">Message (optional)</label>
+          <textarea class="input" rows="3" value=${st.draft.delivery_body} onInput=${e => { st.draft.delivery_body = e.target.value; }}></textarea>
+        </div>
+      </div>
+      <div class="flex gap-2 mt-3">
+        <button class="btn btn-sm btn-blue" disabled=${st.busy === 'save'} onClick=${saveDraft}>${st.busy === 'save' ? 'Saving…' : 'Save reward'}</button>
+        <button class="btn btn-sm btn-outline" onClick=${() => { st.draft = null; renderApp(); }}>Cancel</button>
+      </div>
+    </div>`}
+
+    ${pending.length > 0 && html`<div class="card mb-4" style="border-left:4px solid #d97706">
+      <div class="text-sm font-semibold mb-2">Waiting for your approval (${pending.length})</div>
+      ${pending.map(d => html`<div class="flex items-center justify-between" style="padding:8px 0;border-bottom:1px solid #f1f5f9">
+        <div class="text-sm">
+          <strong>${d.reward_name}</strong> ${d.value_label}
+          ${d.campaign_name ? ' — ' + d.campaign_name : ''}
+          <span class="text-xs text-gray-500">code ${d.code}${d.recipient_email ? ' · ' + d.recipient_email : ''}</span>
+        </div>
+        <div class="flex gap-2">
+          <button class="btn btn-sm btn-blue" disabled=${st.busy === 'dec-' + d.id} onClick=${() => decide(d, true)}>Approve &amp; send</button>
+          <button class="btn btn-sm btn-outline" disabled=${st.busy === 'dec-' + d.id} onClick=${() => decide(d, false)}>Decline</button>
+        </div>
+      </div>`)}
+    </div>`}
+
+    <div class="card p-0 overflow-hidden mb-4">
+      <div class="px-4 pt-4 pb-2">
+        <div class="text-sm font-semibold">Rewards in this workspace</div>
+        <div class="text-xs text-gray-500 mt-1">
+          Each row is wired once. Campaigns and points tiers point at a row, so changing a reward's
+          destination or message changes it everywhere, with no campaign edited.
+        </div>
+      </div>
+      <table class="table"><thead><tr>
+        <th>Reward</th><th>Value</th><th>Delivery</th><th>Stock</th><th>Auto</th><th>State</th><th></th>
+      </tr></thead><tbody>
+        ${rewards.length === 0 && html`<tr><td colspan="7" class="text-sm text-gray-400">No rewards yet — press “+ New reward”.</td></tr>`}
+        ${rewards.map(r => html`<tr>
+          <td><strong>${r.name}</strong><div class="text-xs text-gray-500">${r.kind}</div></td>
+          <td class="text-sm">${rbMoney(r.value_cents)}</td>
+          <td class="text-sm">${r.delivery_kind}${r.integration_name ? ' → ' + r.integration_name : ''}</td>
+          <td class="text-sm">${r.inventory_cap == null ? 'unlimited' : r.inventory_used + ' / ' + r.inventory_cap}</td>
+          <td class="text-sm">${r.auto_deliver ? 'yes' : 'asks first'}</td>
+          <td class="text-sm">${r.is_active ? 'on' : 'off'}</td>
+          <td>
+            <div class="flex gap-2 justify-end">
+              <button class="btn btn-sm btn-outline" disabled=${st.busy === 'test-' + r.id} onClick=${() => test(r)}>${st.busy === 'test-' + r.id ? 'Testing…' : 'Test delivery'}</button>
+              <button class="btn btn-sm btn-outline" onClick=${() => edit(r)}>Edit</button>
+              <button class="btn btn-sm btn-outline" disabled=${st.busy === 'toggle-' + r.id} onClick=${() => toggle(r)}>${r.is_active ? 'Turn off' : 'Turn on'}</button>
+              <button class="btn btn-sm btn-red" disabled=${st.busy === 'del-' + r.id} onClick=${() => remove(r)}>Delete</button>
+            </div>
+          </td>
+        </tr>`)}
+      </tbody></table>
+    </div>
+
+    <div class="card p-0 overflow-hidden mb-4">
+      <div class="px-4 pt-4 pb-2">
+        <div class="text-sm font-semibold">Points tiers</div>
+        <div class="text-xs text-gray-500 mt-1">
+          A tier that names a reward is paid by that reward's own delivery. A tier with no reward keeps
+          its old coupon or static-code behaviour — nothing already running changes.
+        </div>
+      </div>
+      <table class="table"><thead><tr>
+        <th>Campaign</th><th>Tier</th><th>Points</th><th>Reward paid</th>
+      </tr></thead><tbody>
+        ${st.tiers.length === 0 && html`<tr><td colspan="4" class="text-sm text-gray-400">No points tiers in this workspace yet.</td></tr>`}
+        ${st.tiers.map(t => html`<tr>
+          <td class="text-sm">${t.campaign_name}</td>
+          <td class="text-sm">${t.name}</td>
+          <td class="text-sm">${t.threshold_points}</td>
+          <td><select class="input" value=${t.reward_id || ''} disabled=${st.busy === 'tier-' + t.id}
+                      onChange=${e => attach(t.id, e.target.value)}>
+            <option value="" selected=${!t.reward_id}>— tier's own delivery —</option>
+            ${rewards.map(r => html`<option value=${r.id} selected=${String(t.reward_id) === String(r.id)}>${r.name} (${rbMoney(r.value_cents)})</option>`)}
+          </select></td>
+        </tr>`)}
+      </tbody></table>
+    </div>
+
+    <div class="card p-0 overflow-hidden">
+      <div class="px-4 pt-4 pb-2">
+        <div class="text-sm font-semibold">Recent deliveries</div>
+        <div class="text-xs text-gray-500 mt-1">One row per reward win. Approving flips that same row — it can never send twice.</div>
+      </div>
+      <table class="table"><thead><tr>
+        <th>When</th><th>Reward</th><th>Campaign</th><th>Winner</th><th>Status</th><th>Code</th><th>Claim link</th>
+      </tr></thead><tbody>
+        ${recent.length === 0 && html`<tr><td colspan="7" class="text-sm text-gray-400">No reward has been won yet.</td></tr>`}
+        ${recent.map(d => html`<tr>
+          <td class="text-xs text-gray-500">${(d.created_at || '').replace('T', ' ').slice(0, 16)}</td>
+          <td class="text-sm">${d.reward_name} ${d.value_label}</td>
+          <td class="text-sm">${d.campaign_name || '—'}</td>
+          <td class="text-sm">${d.recipient_email || '—'}</td>
+          <td class="text-sm">${RB_STATUS[d.status] || d.status}${d.last_error ? html`<div class="text-xs text-red-600">${d.last_error}</div>` : ''}</td>
+          <td class="text-xs">${d.code}</td>
+          <td class="text-xs">${d.claim_url ? html`<a href=${d.claim_url} target="_blank" rel="noopener">open</a>` : '—'}</td>
+        </tr>`)}
+      </tbody></table>
+    </div>
+  </div>`;
+};
+
 register({
   nav: [
   {
@@ -1038,6 +1409,12 @@ register({
     "label": "Loyalty Secret Codes",
     "icon": "\ud83d\udc8e",
     "adminOnly": true
+  },
+  {
+    "order": 10.5,
+    "id": "reward-bank",
+    "label": "Reward Bank",
+    "icon": "\ud83c\udfe6"
   },
   {
     "order": 11,
@@ -1064,7 +1441,7 @@ register({
     "icon": "\ud83c\udf9f"
   }
 ],
-  views: { 'viral': ViralActions, 'promo-codes': PromoCodes, 'loyalty-secret-codes': LoyaltySecretCodes, 'prizes': PrizePools, 'wins': WinsRedemptions, 'entries': EntriesAnswers, 'offers': Offers },
+  views: { 'reward-bank': RewardBank, 'viral': ViralActions, 'promo-codes': PromoCodes, 'loyalty-secret-codes': LoyaltySecretCodes, 'prizes': PrizePools, 'wins': WinsRedemptions, 'entries': EntriesAnswers, 'offers': Offers },
 });
 
 
@@ -1072,6 +1449,7 @@ register({
    David's rule: the guide lives where the user does the thing. Keeping it here means the
    screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
+  "reward-bank": { title: "Reward Bank", desc: "Each reward is defined once for this workspace \u2014 its name, value, how much stock exists and HOW it is delivered. Campaigns and points tiers point at a reward, so you wire and test the delivery once and every campaign follows; editing a campaign can never break a reward.", actions: ["Add a reward and choose how it is delivered", "Press Test delivery to send one for real", "Set the amount over which a reward needs your approval", "Approve or decline a reward that is waiting"] , guideHref: '/admin-guide.html#reward-bank' },
   "prizes": { title: "Prize Pools", desc: "The prizes your campaigns can award, and how many of each are left.", actions: ["Add a prize", "Set how many are available"] , guideHref: '/admin-guide.html#prizes' },
   "wins": { title: "Wins & Redemptions", desc: "Everyone who has won a prize in a campaign, with the redemption code they were shown and whether you have honoured it yet.", actions: ["Pick a campaign", "Read the code the winner was shown", "Mark a win redeemed when you hand the prize over"] , guideHref: '/admin-guide.html#wins' },
   "entries": { title: "Entries & Answers", desc: "The raw record of play, one row per entry: when it was made, who made it, what the result was and its delivery state. This is the row to check when an entry is disputed, rather than the summary counts.", actions: ["Find an entry", "Check its result and delivery state"] , guideHref: '/admin-guide.html#entries' },

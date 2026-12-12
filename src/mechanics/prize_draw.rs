@@ -30,6 +30,10 @@ pub struct PrizeConfig {
     pub prize_type: String,
     pub inventory: Option<i64>,
     pub marketing_boost: Option<serde_json::Value>,
+    /// A bank reward this segment pays (kanban t_bdb1eb18). Absent/null = the segment keeps its
+    /// old per-campaign delivery (marketing_boost override, redemption code only).
+    #[serde(default)]
+    pub reward_id: Option<uuid::Uuid>,
 }
 
 /// The prize pool section of campaign config.
@@ -229,8 +233,8 @@ pub async fn ensure_inventory(
     let inv_i32: Option<i32> = prize.inventory.map(|v| v as i32);
 
     sqlx::query(
-        r#"INSERT INTO campaign_prize_inventory (campaign_id, prize_id, label, prize_type, total, remaining, color, marketing_boost)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"#
+        r#"INSERT INTO campaign_prize_inventory (campaign_id, prize_id, label, prize_type, total, remaining, color, marketing_boost, reward_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"#
     )
     .bind(campaign_id)
     .bind(&prize.id)
@@ -240,6 +244,7 @@ pub async fn ensure_inventory(
     .bind(inv_i32)
     .bind(&color)
     .bind(&prize.marketing_boost)
+    .bind(prize.reward_id)
     .execute(pool)
     .await?;
 

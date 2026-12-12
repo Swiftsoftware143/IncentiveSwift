@@ -617,7 +617,7 @@ pub async fn spin(
         crate::db::spawn_service(async move {
             if let Some(entry_id) = win_entry_id {
                 campaign_integrations::fire_campaign_integrations(
-                    &state,
+                    &state_for_mb,
                     &campaign.slug,
                     &campaign.name,
                     &campaign.r#type,
@@ -700,6 +700,48 @@ pub async fn spin(
                 filled
             );
             redirect_url = Some(filled);
+        }
+    }
+
+    // ── Reward bank (kanban t_bdb1eb18) ─────────────────────────────────────────────────────────
+    // When the winning segment carries a bank `reward_id`, the ONE reward config delivers it — the
+    // campaign itself carries no delivery code. A segment with no reward_id is untouched.
+    if result.won {
+        let bank_reward: Option<Uuid> = campaign
+            .config
+            .get("prize_pool")
+            .and_then(|p| p.get("prizes"))
+            .and_then(|p| p.as_array())
+            .and_then(|prizes| {
+                prizes
+                    .iter()
+                    .find(|p| p.get("id").and_then(|id| id.as_str()) == Some(result.prize_id.as_str()))
+            })
+            .and_then(|p| p.get("reward_id"))
+            .and_then(|v| v.as_str())
+            .and_then(|s| Uuid::parse_str(s.trim()).ok());
+        if let (Some(reward_id), Some(workspace_id)) = (bank_reward, campaign.workspace_id) {
+            match crate::rewards::delivery::issue(
+                &state,
+                campaign.account_id,
+                workspace_id,
+                reward_id,
+                Some(campaign.id),
+                Some(contact_id),
+                None,
+            )
+            .await
+            {
+                Ok(v) => {
+                    if let Some(c) = v.get("code").and_then(|c| c.as_str()) {
+                        redemption_code = Some(c.to_string());
+                    }
+                    let mut info = delivery_info.take().unwrap_or_else(|| json!({}));
+                    info["reward_bank"] = v.clone();
+                    delivery_info = Some(info);
+                }
+                Err(e) => tracing::warn!(error = %e, "reward bank: issue failed"),
+            }
         }
     }
 

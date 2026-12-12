@@ -260,12 +260,13 @@ pub async fn list_tiers(
     let campaign = campaign_for_caller(&state, &slug, &user).await?;
     let rows = sqlx::query(
         "SELECT t.id, t.name, t.reward_label, t.threshold_points, t.delivery, t.fallback_code,
-                t.is_active,
+                t.is_active, t.reward_id, r.name AS reward_name,
                 (SELECT COUNT(*) FROM reward_coupon_pool p WHERE p.tier_id = t.id) AS pool_total,
                 (SELECT COUNT(*) FROM reward_coupon_pool p WHERE p.tier_id = t.id AND p.claimed_by IS NULL) AS pool_free,
                 (SELECT COUNT(*) FROM reward_claims c WHERE c.tier_id = t.id) AS claims,
                 (SELECT COUNT(*) FROM reward_claims c WHERE c.tier_id = t.id AND c.status = 'pending_manual') AS pending_manual
            FROM campaign_reward_tiers t
+           LEFT JOIN rewards r ON r.id = t.reward_id
           WHERE t.campaign_id = $1
           ORDER BY t.threshold_points ASC",
     )
@@ -283,6 +284,8 @@ pub async fn list_tiers(
                 "delivery": r.get::<String, _>("delivery"),
                 "fallback_code": r.get::<Option<String>, _>("fallback_code"),
                 "is_active": r.get::<bool, _>("is_active"),
+                "reward_id": r.get::<Option<Uuid>, _>("reward_id"),
+                "reward_name": r.get::<Option<String>, _>("reward_name"),
                 "pool_total": r.get::<i64, _>("pool_total"),
                 "pool_free": r.get::<i64, _>("pool_free"),
                 "claims": r.get::<i64, _>("claims"),
@@ -305,6 +308,9 @@ pub struct TierBody {
     pub fallback_code: Option<String>,
     #[serde(default = "yes")]
     pub is_active: bool,
+    /// A bank reward this tier pays (kanban t_bdb1eb18). Absent = old behaviour.
+    #[serde(default)]
+    pub reward_id: Option<String>,
 }
 
 fn coupon_pool() -> String {
@@ -343,10 +349,36 @@ pub async fn create_tier(
             "a static_code tier needs the code in fallback_code".to_string(),
         ));
     }
+    let reward_id = body
+        .reward_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            Uuid::parse_str(s)
+                .map_err(|_| AppError::BadRequest("reward_id must be a uuid or blank".to_string()))
+        })
+        .transpose()?;
+    if let Some(rid) = reward_id {
+        // The reward must be ACTIVE in the SAME workspace as this campaign — a reward never crosses.
+        let ok: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM rewards r JOIN campaigns c ON c.id = $1 \
+             WHERE r.id = $2 AND r.workspace_id = c.workspace_id AND r.is_active = true",
+        )
+        .bind(campaign.id)
+        .bind(rid)
+        .fetch_one(&state.db)
+        .await?;
+        if ok == 0 {
+            return Err(AppError::BadRequest(
+                "That reward is not active in this campaign's workspace.".to_string(),
+            ));
+        }
+    }
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO campaign_reward_tiers
-             (campaign_id, name, reward_label, threshold_points, delivery, fallback_code, is_active)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+             (campaign_id, name, reward_label, threshold_points, delivery, fallback_code, is_active, reward_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING id",
     )
     .bind(campaign.id)
@@ -361,6 +393,7 @@ pub async fn create_tier(
             .filter(|v| !v.is_empty()),
     )
     .bind(body.is_active)
+    .bind(reward_id)
     .fetch_one(&state.db)
     .await
     .map_err(|e| match &e {

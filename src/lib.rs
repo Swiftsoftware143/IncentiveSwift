@@ -120,3 +120,6 @@ mod template_render;
 pub mod template_types;
 pub mod theme;
 pub mod workspace_redirect;
+/// The workspace reward bank: define a reward and its delivery ONCE, reference it from campaigns
+/// (kanban t_bdb1eb18).
+pub mod rewards;

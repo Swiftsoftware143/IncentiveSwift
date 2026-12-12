@@ -7250,6 +7250,425 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
             },
         );
     }
+
+    // ── Reward bank (kanban t_bdb1eb18): define a reward ONCE, deliver it everywhere ──────────
+    // David's model: a reward is defined once per workspace in a bank — name, value, stock and HOW
+    // it is delivered — and every campaign refers to it by `reward_id`. Delivery is implemented and
+    // tested ONCE per reward, never per campaign, so editing a campaign cannot break delivery.
+    // These tools read and edit that bank; the ONE outbox worker (src/rewards/delivery.rs) sends.
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_list_rewards",
+                "The workspace REWARD BANK: every reward defined once for this workspace, with its value, how it is delivered (email / claim_link / webhook / none), stock and whether it needs approval. Campaigns and points tiers refer to these by id, so a reward is wired once and reused everywhere.",
+            ),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let workspace = crate::subdomains::default_workspace(&pool, account)
+                        .await
+                        .map_err(tool_err)?
+                        .ok_or_else(|| ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into()))?;
+                    let limit = ctx.limit(args.get("limit"), 50, 200);
+                    let rows = sqlx::query(
+                        "SELECT r.id, r.name, r.kind, r.value_cents, r.delivery_kind,
+                                r.delivery_integration_id, it.name AS integration_name,
+                                r.inventory_cap, r.inventory_used, r.auto_deliver, r.is_active,
+                                r.created_at
+                           FROM rewards r
+                           LEFT JOIN integration_targets it ON it.id = r.delivery_integration_id
+                          WHERE r.workspace_id = $1 AND r.tenant_id = $2
+                          ORDER BY r.is_active DESC, lower(r.name)
+                          LIMIT $3",
+                    )
+                    .bind(workspace)
+                    .bind(account)
+                    .bind(limit as i64)
+                    .fetch_all(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let items: Vec<Value> = rows
+                        .iter()
+                        .map(|r| {
+                            let cents: i32 = r.get("value_cents");
+                            json!({
+                                "id": r.get::<Uuid, _>("id"),
+                                "name": r.get::<String, _>("name"),
+                                "kind": r.get::<String, _>("kind"),
+                                "value_cents": cents,
+                                "value_label": crate::rewards::money(cents),
+                                "delivery_kind": r.get::<String, _>("delivery_kind"),
+                                "delivery_integration_id": r.get::<Option<Uuid>, _>("delivery_integration_id"),
+                                "integration_name": r.get::<Option<String>, _>("integration_name"),
+                                "inventory_cap": r.get::<Option<i32>, _>("inventory_cap"),
+                                "inventory_used": r.get::<i32, _>("inventory_used"),
+                                "auto_deliver": r.get::<bool, _>("auto_deliver"),
+                                "is_active": r.get::<bool, _>("is_active"),
+                                "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+                            })
+                        })
+                        .collect();
+                    let threshold: i32 = sqlx::query_scalar(
+                        "SELECT reward_approval_threshold_cents FROM workspaces WHERE id = $1",
+                    )
+                    .bind(workspace)
+                    .fetch_one(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    Ok(json!({
+                        "workspace_id": workspace,
+                        "count": items.len(),
+                        "approval_threshold_cents": threshold,
+                        "approval_sentence": crate::rewards::threshold_sentence(threshold),
+                        "items": items,
+                        "guide": "A reward is wired once here; campaigns and points tiers point at it by id. Changing a campaign never changes how a reward is delivered.",
+                    }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_create_reward",
+                "Define a reward ONCE in this workspace's reward bank. kind is certificate, coupon, points or custom. delivery_kind is email, claim_link, webhook or none; claim_link and webhook need delivery_integration_id (see incentiveswift_list_rewards destinations via the console Integrations page). inventory_cap limits stock across every campaign that uses it (omit for unlimited). auto_deliver=false always asks the owner before sending.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "kind": { "type": "string" },
+                    "value_cents": { "type": "integer" },
+                    "delivery_kind": { "type": "string" },
+                    "delivery_integration_id": { "type": "string" },
+                    "inventory_cap": { "type": "integer" },
+                    "auto_deliver": { "type": "boolean" }
+                },
+                "required": ["name"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let workspace = crate::subdomains::default_workspace(&pool, account)
+                        .await
+                        .map_err(tool_err)?
+                        .ok_or_else(|| ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into()))?;
+                    let name = ctx.str_arg(&args, "name")?.trim().to_string();
+                    if name.is_empty() {
+                        return Err(ToolError::Invalid("Give the reward a name.".into()));
+                    }
+                    let kind = args.get("kind").and_then(|v| v.as_str()).unwrap_or("certificate");
+                    if !["certificate", "coupon", "points", "custom"].contains(&kind) {
+                        return Err(ToolError::Invalid(
+                            "kind must be certificate, coupon, points or custom".into(),
+                        ));
+                    }
+                    let delivery_kind = args.get("delivery_kind").and_then(|v| v.as_str()).unwrap_or("none");
+                    if !["email", "claim_link", "webhook", "none"].contains(&delivery_kind) {
+                        return Err(ToolError::Invalid(
+                            "delivery_kind must be email, claim_link, webhook or none".into(),
+                        ));
+                    }
+                    let integration: Option<Uuid> = match args.get("delivery_integration_id").and_then(|v| v.as_str()) {
+                        Some(s) if !s.trim().is_empty() => Some(
+                            Uuid::parse_str(s.trim())
+                                .map_err(|_| ToolError::Invalid("delivery_integration_id must be a uuid".into()))?,
+                        ),
+                        _ => None,
+                    };
+                    if matches!(delivery_kind, "claim_link" | "webhook") && integration.is_none() {
+                        return Err(ToolError::Invalid(
+                            "Pick the integration this reward is delivered through — the bank calls it once per win.".into(),
+                        ));
+                    }
+                    let cents = args.get("value_cents").and_then(|v| v.as_i64()).unwrap_or(0).max(0) as i32;
+                    let cap = args.get("inventory_cap").and_then(|v| v.as_i64()).map(|v| v.max(0) as i32);
+                    let auto = args.get("auto_deliver").and_then(|v| v.as_bool()).unwrap_or(true);
+                    let id: Uuid = sqlx::query_scalar(
+                        "INSERT INTO rewards (tenant_id, workspace_id, name, kind, value_cents,
+                             delivery_kind, delivery_integration_id, inventory_cap, auto_deliver)
+                         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
+                    )
+                    .bind(account)
+                    .bind(workspace)
+                    .bind(&name)
+                    .bind(kind)
+                    .bind(cents)
+                    .bind(delivery_kind)
+                    .bind(integration)
+                    .bind(cap)
+                    .bind(auto)
+                    .fetch_one(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    Ok(json!({
+                        "status": "created",
+                        "id": id,
+                        "name": name,
+                        "delivery_kind": delivery_kind,
+                        "value_label": crate::rewards::money(cents),
+                        "next": "Point a campaign segment or points tier at this id, then press Test delivery on the Rewards screen.",
+                    }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_update_reward",
+                "Edit a reward in the bank. Only the fields you send change; every campaign that refers to this reward follows automatically, because the campaign does not own the delivery.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "name": { "type": "string" },
+                    "value_cents": { "type": "integer" },
+                    "delivery_kind": { "type": "string" },
+                    "delivery_integration_id": { "type": "string" },
+                    "inventory_cap": { "type": "integer" },
+                    "auto_deliver": { "type": "boolean" },
+                    "is_active": { "type": "boolean" }
+                },
+                "required": ["id"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let id = ctx.uuid_arg(&args, "id")?;
+                    let workspace = crate::subdomains::default_workspace(&pool, account)
+                        .await
+                        .map_err(tool_err)?
+                        .ok_or_else(|| ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into()))?;
+                    let name = args.get("name").and_then(|v| v.as_str()).map(|s| s.trim().to_string());
+                    let cents = args.get("value_cents").and_then(|v| v.as_i64()).map(|v| v.max(0) as i32);
+                    let kind = args.get("delivery_kind").and_then(|v| v.as_str());
+                    if let Some(k) = kind {
+                        if !["email", "claim_link", "webhook", "none"].contains(&k) {
+                            return Err(ToolError::Invalid(
+                                "delivery_kind must be email, claim_link, webhook or none".into(),
+                            ));
+                        }
+                    }
+                    let integration: Option<Option<Uuid>> = match args.get("delivery_integration_id") {
+                        Some(v) => match v.as_str() {
+                            Some(s) if !s.trim().is_empty() => Some(Some(
+                                Uuid::parse_str(s.trim())
+                                    .map_err(|_| ToolError::Invalid("delivery_integration_id must be a uuid".into()))?,
+                            )),
+                            _ => Some(None),
+                        },
+                        None => None,
+                    };
+                    let cap: Option<Option<i32>> = match args.get("inventory_cap") {
+                        Some(v) => match v.as_i64() {
+                            Some(n) => Some(Some(n.max(0) as i32)),
+                            None => Some(None),
+                        },
+                        None => None,
+                    };
+                    let auto = args.get("auto_deliver").and_then(|v| v.as_bool());
+                    let active = args.get("is_active").and_then(|v| v.as_bool());
+                    let updated: Option<Uuid> = sqlx::query_scalar(
+                        "UPDATE rewards SET
+                             name = COALESCE($3, name),
+                             value_cents = COALESCE($4, value_cents),
+                             delivery_kind = COALESCE($5, delivery_kind),
+                             delivery_integration_id = CASE WHEN $6 THEN $7 ELSE delivery_integration_id END,
+                             inventory_cap = CASE WHEN $8 THEN $9 ELSE inventory_cap END,
+                             auto_deliver = COALESCE($10, auto_deliver),
+                             is_active = COALESCE($11, is_active),
+                             updated_at = now()
+                         WHERE id = $1 AND workspace_id = $2 AND tenant_id = $12
+                         RETURNING id",
+                    )
+                    .bind(id)
+                    .bind(workspace)
+                    .bind(&name)
+                    .bind(cents)
+                    .bind(kind)
+                    .bind(integration.is_some())
+                    .bind(integration.flatten())
+                    .bind(cap.is_some())
+                    .bind(cap.flatten())
+                    .bind(auto)
+                    .bind(active)
+                    .bind(account)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let Some(updated) = updated else {
+                        return Err(ToolError::NotFound);
+                    };
+                    Ok(json!({ "status": "saved", "id": updated }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_list_reward_deliveries",
+                "The reward outbox: every reward win with its status — awaiting_approval, queued, sent, failed, suppressed, denied or out_of_stock — the code, the claim link the provider returned and the last error. This is also the Pending approvals list.",
+            ),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let workspace = crate::subdomains::default_workspace(&pool, account)
+                        .await
+                        .map_err(tool_err)?
+                        .ok_or_else(|| ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into()))?;
+                    let limit = ctx.limit(args.get("limit"), 25, 200);
+                    let status = args.get("status").and_then(|v| v.as_str()).map(|s| s.to_string());
+                    let rows = sqlx::query(
+                        "SELECT d.id, r.name AS reward_name, d.status, d.value_cents, d.code,
+                                d.recipient_email, d.claim_url, d.attempts, d.last_error, d.sent_at,
+                                d.created_at, d.requires_approval, c.name AS campaign_name
+                           FROM reward_deliveries d
+                           JOIN rewards r ON r.id = d.reward_id
+                           LEFT JOIN campaigns c ON c.id = d.campaign_id
+                          WHERE d.workspace_id = $1 AND d.tenant_id = $2
+                            AND ($3::text IS NULL OR d.status = $3)
+                          ORDER BY d.created_at DESC
+                          LIMIT $4",
+                    )
+                    .bind(workspace)
+                    .bind(account)
+                    .bind(&status)
+                    .bind(limit as i64)
+                    .fetch_all(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let items: Vec<Value> = rows
+                        .iter()
+                        .map(|r| {
+                            let cents: i32 = r.get("value_cents");
+                            json!({
+                                "id": r.get::<Uuid, _>("id"),
+                                "reward_name": r.get::<String, _>("reward_name"),
+                                "campaign_name": r.get::<Option<String>, _>("campaign_name"),
+                                "status": r.get::<String, _>("status"),
+                                "value_label": crate::rewards::money(cents),
+                                "code": r.get::<String, _>("code"),
+                                "recipient_email": r.get::<Option<String>, _>("recipient_email"),
+                                "claim_url": r.get::<Option<String>, _>("claim_url"),
+                                "requires_approval": r.get::<bool, _>("requires_approval"),
+                                "attempts": r.get::<i32, _>("attempts"),
+                                "last_error": r.get::<Option<String>, _>("last_error"),
+                                "sent_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("sent_at"),
+                                "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+                            })
+                        })
+                        .collect();
+                    Ok(json!({ "count": items.len(), "items": items }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_approve_reward_delivery",
+                "Approve a reward that is waiting for the owner (status awaiting_approval). This flips the SAME outbox job to queued; the one worker then sends it exactly once — approval never creates a second send.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "id": { "type": "string" } },
+                "required": ["id"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let workspace = crate::subdomains::default_workspace(&pool, account)
+                        .await
+                        .map_err(tool_err)?
+                        .ok_or_else(|| ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into()))?;
+                    let id = ctx.uuid_arg(&args, "id")?;
+                    let flipped: Option<Uuid> = sqlx::query_scalar(
+                        "UPDATE reward_deliveries SET status = 'queued', approved_at = now(),
+                             approved_by = $3, updated_at = now()
+                         WHERE id = $1 AND workspace_id = $2 AND tenant_id = $4
+                           AND status = 'awaiting_approval' RETURNING id",
+                    )
+                    .bind(id)
+                    .bind(workspace)
+                    .bind(&ctx.caller.subject)
+                    .bind(account)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let Some(id) = flipped else {
+                        return Err(ToolError::Invalid(
+                            "That reward is not waiting for approval anymore.".into(),
+                        ));
+                    };
+                    Ok(json!({ "status": "queued", "id": id }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_set_reward_threshold",
+                "Set this workspace's reward approval threshold in cents. 0 sends every reward instantly; above 0, a reward worth MORE than the threshold waits for the owner's approval. A single reward can still force approval with auto_deliver=false.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "threshold_cents": { "type": "integer" } },
+                "required": ["threshold_cents"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let workspace = crate::subdomains::default_workspace(&pool, account)
+                        .await
+                        .map_err(tool_err)?
+                        .ok_or_else(|| ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into()))?;
+                    let threshold = args
+                        .get("threshold_cents")
+                        .and_then(|v| v.as_i64())
+                        .ok_or_else(|| ToolError::Invalid("threshold_cents is required".into()))?;
+                    if threshold < 0 {
+                        return Err(ToolError::Invalid(
+                            "A threshold cannot be negative — use 0 to send every reward instantly.".into(),
+                        ));
+                    }
+                    sqlx::query(
+                        "UPDATE workspaces SET reward_approval_threshold_cents = $2, updated_at = now()
+                         WHERE id = $1 AND tenant_id = $3",
+                    )
+                    .bind(workspace)
+                    .bind(threshold as i32)
+                    .bind(account)
+                    .execute(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    Ok(json!({
+                        "threshold_cents": threshold,
+                        "sentence": crate::rewards::threshold_sentence(threshold as i32),
+                    }))
+                })
+            },
+        );
+    }
     reg
 }
 

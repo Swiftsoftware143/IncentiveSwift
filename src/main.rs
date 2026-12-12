@@ -135,6 +135,7 @@ pub mod template_types;
 mod theme;
 pub mod workspace_redirect;
 pub mod workspaces;
+pub mod rewards;
 
 use axum::{
     http::HeaderValue,
@@ -299,6 +300,7 @@ async fn run() -> anyhow::Result<()> {
     // is corrected on the person's row once it lands.
     crate::delivery::coreswift_external::spawn_push_retry_worker(state.clone());
     crate::quiz_delivery::spawn_worker(state.clone());
+    crate::rewards::delivery::spawn_worker(state.clone());
 
     // Request-body read deadline (kanban t_af70c0ca). Printed here so the number an operator sees
     // at boot is the number the middleware enforces — both come from this one config field.
@@ -433,6 +435,10 @@ fn build_router(state: state::AppState) -> Router {
             "/api/v1/workspaces",
             crate::workspaces::router(state.clone()),
         )
+        // ── The workspace reward bank (kanban t_bdb1eb18) ────────────────────────────────────
+        // Rewards defined ONCE per workspace (value, stock, destination, message) and referenced by
+        // campaigns; the ONE outbox worker in `rewards::delivery` sends every win from that config.
+        .nest("/api/v1/rewards", crate::rewards::router(state.clone()))
         .nest("/api/v1/feedback", crate::feedback::router(state.clone()))
         .nest(
             "/api/v1/private-email",
