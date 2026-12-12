@@ -169,13 +169,11 @@ pub async fn complete(
     input: CompleteInput<'_>,
 ) -> Result<CompleteOutcome, AppError> {
     // The campaign owns the abuse policy and (for the duplicate check) the tenant.
-    let campaign = sqlx::query(
-        "SELECT account_id, config FROM campaigns WHERE id = $1",
-    )
-    .bind(input.campaign_id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Campaign not found".to_string()))?;
+    let campaign = sqlx::query("SELECT account_id, config FROM campaigns WHERE id = $1")
+        .bind(input.campaign_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Campaign not found".to_string()))?;
     let account_id: Option<Uuid> = campaign.try_get("account_id").ok();
     let config: Value = campaign.get("config");
 
@@ -197,7 +195,16 @@ pub async fn complete(
         .await
         .unwrap_or(0);
         if count >= per_hour {
-            record_abuse(state, input.campaign_id, Some(input.contact_id), "ip_velocity", ip_h.as_deref(), domain.as_deref(), json!({"count": count, "limit": per_hour})).await;
+            record_abuse(
+                state,
+                input.campaign_id,
+                Some(input.contact_id),
+                "ip_velocity",
+                ip_h.as_deref(),
+                domain.as_deref(),
+                json!({"count": count, "limit": per_hour}),
+            )
+            .await;
             return Err(AppError::TooManyRequests(
                 "Too many actions from this connection in the last hour. Please try again later."
                     .to_string(),
@@ -217,7 +224,16 @@ pub async fn complete(
         .await
         .unwrap_or(0);
         if count >= per_hour {
-            record_abuse(state, input.campaign_id, Some(input.contact_id), "domain_velocity", ip_h.as_deref(), domain.as_deref(), json!({"count": count, "limit": per_hour})).await;
+            record_abuse(
+                state,
+                input.campaign_id,
+                Some(input.contact_id),
+                "domain_velocity",
+                ip_h.as_deref(),
+                domain.as_deref(),
+                json!({"count": count, "limit": per_hour}),
+            )
+            .await;
             return Err(AppError::TooManyRequests(
                 "Too many actions from this email domain in the last hour. Please try again later."
                     .to_string(),
@@ -270,7 +286,11 @@ pub async fn complete(
     }
 
     // ── the completion + ledger, ONE transaction ────────────────────────────────────────────
-    let key = match input.idempotency_key.map(str::trim).filter(|k| !k.is_empty()) {
+    let key = match input
+        .idempotency_key
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
         Some(k) => k.to_string(),
         None => format!("once:{}:{}", input.action_id, input.contact_id),
     };
@@ -360,7 +380,11 @@ pub async fn complete(
     .bind(input.campaign_id)
     .bind(input.contact_id)
     .bind(&key)
-    .bind(if review_reason.is_some() { "pending_review" } else { "awarded" })
+    .bind(if review_reason.is_some() {
+        "pending_review"
+    } else {
+        "awarded"
+    })
     .bind(action.points)
     .bind(&input.evidence)
     .bind(ip_h.as_deref())

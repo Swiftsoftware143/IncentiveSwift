@@ -50,6 +50,8 @@ pub const SCHEMA: &integration_schema::AppSchema = &integration_schema::AppSchem
 };
 /// The ONE mint of a self-serve signup unit (kanban t_3724204f) — see `account_mint`.
 pub mod account_mint;
+/// Generic action -> reward engine (kanban t_570d3193).
+mod actions;
 pub mod affiliate_provision;
 mod anti_fraud;
 pub mod billing;
@@ -57,15 +59,11 @@ mod body_deadline;
 pub mod branding;
 mod campaign_clock;
 mod campaign_emails;
-/// Generic action -> reward engine (kanban t_570d3193).
-mod actions;
 mod campaign_gallery;
 mod campaign_path;
 mod campaign_rules;
 /// Cloudflare Turnstile on the public play door (kanban t_570d3193).
 mod captcha;
-/// Signed tokens: the embed page and the signed page-visit redirect (kanban t_570d3193).
-mod embed;
 pub mod compliance;
 mod compliance_events;
 mod config;
@@ -76,6 +74,8 @@ mod credential_watch;
 mod custom_site;
 mod db;
 pub mod delivery;
+/// Signed tokens: the embed page and the signed page-visit redirect (kanban t_570d3193).
+mod embed;
 mod error;
 mod features;
 /// The "Submit Feedback" queue (kanban B209, t_2b4e36f9) — a signed-in user files an

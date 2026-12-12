@@ -58,7 +58,10 @@ fn exp_in(ttl_secs: i64) -> i64 {
 }
 
 pub fn sign(slug: &str, ttl_secs: i64) -> Result<String, AppError> {
-    Ok(sign_payload(&format!("campaign:{slug}:{}", exp_in(ttl_secs))))
+    Ok(sign_payload(&format!(
+        "campaign:{slug}:{}",
+        exp_in(ttl_secs)
+    )))
 }
 
 /// The campaign slug a token is good for, when the token verifies and has not expired.
@@ -177,10 +180,9 @@ pub async fn embed_page(
     html = html.replacen("</head>", &format!("{injected}</head>"), 1);
 
     let mut response = Html(html).into_response();
-    response.headers_mut().insert(
-        "x-embed-csp",
-        embed_csp_marker(allow.as_deref()),
-    );
+    response
+        .headers_mut()
+        .insert("x-embed-csp", embed_csp_marker(allow.as_deref()));
     response
 }
 
@@ -196,14 +198,12 @@ pub async fn visit_redirect(
     };
 
     // The action carries its campaign and its destination.
-    let row = sqlx::query(
-        "SELECT campaign_id, config FROM campaign_actions WHERE id = $1",
-    )
-    .bind(action_id)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
+    let row = sqlx::query("SELECT campaign_id, config FROM campaign_actions WHERE id = $1")
+        .bind(action_id)
+        .fetch_optional(&state.db)
+        .await
+        .ok()
+        .flatten();
     let Some(row) = row else {
         return forbidden("This action no longer exists.");
     };

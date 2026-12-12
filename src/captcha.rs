@@ -66,9 +66,14 @@ pub async fn verify(
                 .to_string(),
         ));
     };
-    let token = token.map(str::trim).filter(|t| !t.is_empty()).ok_or_else(|| {
-        AppError::BadRequest("Complete the human check, then press the action again.".to_string())
-    })?;
+    let token = token
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| {
+            AppError::BadRequest(
+                "Complete the human check, then press the action again.".to_string(),
+            )
+        })?;
 
     let mut form = vec![("secret", secret), ("response", token.to_string())];
     if let Some(ip) = remote_ip.map(str::trim).filter(|v| !v.is_empty()) {
@@ -92,14 +97,16 @@ pub async fn verify(
     if !answer.status().is_success() {
         tracing::warn!(status = %answer.status(), "turnstile siteverify answered non-2xx - refusing");
         return Err(AppError::ServiceUnavailable(
-            "We could not confirm the human check just now. Please try again in a moment.".to_string(),
+            "We could not confirm the human check just now. Please try again in a moment."
+                .to_string(),
         ));
     }
 
     let body: SiteVerify = answer.json().await.map_err(|e| {
         tracing::warn!(error = %e, "turnstile siteverify body was not JSON - refusing");
         AppError::ServiceUnavailable(
-            "We could not confirm the human check just now. Please try again in a moment.".to_string(),
+            "We could not confirm the human check just now. Please try again in a moment."
+                .to_string(),
         )
     })?;
 

@@ -31,8 +31,8 @@ use axum::{
     Json,
 };
 use serde::Deserialize;
-use sqlx::Row;
 use serde_json::{json, Value};
+use sqlx::Row;
 use uuid::Uuid;
 
 const DEFAULT_COUPON_BATCH: usize = 5000;
@@ -134,7 +134,11 @@ pub async fn create_action(
     .bind(body.points)
     .bind(body.cooldown_seconds)
     .bind(body.max_completions)
-    .bind(if body.config.is_null() { json!({}) } else { body.config.clone() })
+    .bind(if body.config.is_null() {
+        json!({})
+    } else {
+        body.config.clone()
+    })
     .bind(body.is_active)
     .fetch_one(&state.db)
     .await
@@ -165,14 +169,20 @@ pub async fn update_action(
     .bind(body.points)
     .bind(body.cooldown_seconds)
     .bind(body.max_completions)
-    .bind(if body.config.is_null() { json!({}) } else { body.config.clone() })
+    .bind(if body.config.is_null() {
+        json!({})
+    } else {
+        body.config.clone()
+    })
     .bind(body.is_active)
     .execute(&state.db)
     .await
     .map_err(duplicate_label)?
     .rows_affected();
     if changed == 0 {
-        return Err(AppError::NotFound("Action not found on this campaign".to_string()));
+        return Err(AppError::NotFound(
+            "Action not found on this campaign".to_string(),
+        ));
     }
     Ok(Json(json!({ "id": action_id, "updated": true })))
 }
@@ -190,7 +200,9 @@ pub async fn delete_action(
         .await?
         .rows_affected();
     if changed == 0 {
-        return Err(AppError::NotFound("Action not found on this campaign".to_string()));
+        return Err(AppError::NotFound(
+            "Action not found on this campaign".to_string(),
+        ));
     }
     Ok(Json(json!({ "deleted": true })))
 }
@@ -206,13 +218,19 @@ fn validate_action(body: &ActionBody) -> Result<(), AppError> {
         return Err(AppError::BadRequest("label is required".to_string()));
     }
     if body.points < 0 {
-        return Err(AppError::BadRequest("points cannot be negative".to_string()));
+        return Err(AppError::BadRequest(
+            "points cannot be negative".to_string(),
+        ));
     }
     if body.cooldown_seconds < 0 {
-        return Err(AppError::BadRequest("cooldown_seconds cannot be negative".to_string()));
+        return Err(AppError::BadRequest(
+            "cooldown_seconds cannot be negative".to_string(),
+        ));
     }
     if body.max_completions < 1 {
-        return Err(AppError::BadRequest("max_completions must be at least 1".to_string()));
+        return Err(AppError::BadRequest(
+            "max_completions must be at least 1".to_string(),
+        ));
     }
     Ok(())
 }
@@ -314,7 +332,12 @@ pub async fn create_tier(
         ));
     }
     if body.delivery == "static_code"
-        && body.fallback_code.as_deref().map(str::trim).unwrap_or("").is_empty()
+        && body
+            .fallback_code
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
     {
         return Err(AppError::BadRequest(
             "a static_code tier needs the code in fallback_code".to_string(),
@@ -331,7 +354,12 @@ pub async fn create_tier(
     .bind(body.reward_label.trim())
     .bind(body.threshold_points)
     .bind(&body.delivery)
-    .bind(body.fallback_code.as_deref().map(str::trim).filter(|v| !v.is_empty()))
+    .bind(
+        body.fallback_code
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty()),
+    )
     .bind(body.is_active)
     .fetch_one(&state.db)
     .await
@@ -361,14 +389,17 @@ pub async fn add_coupons(
 ) -> Result<Json<Value>, AppError> {
     let campaign = campaign_for_caller(&state, &slug, &user).await?;
     // The tier must belong to this campaign — the campaign is part of the write, not just a gate.
-    let exists: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM campaign_reward_tiers WHERE id = $1 AND campaign_id = $2")
-            .bind(tier_id)
-            .bind(campaign.id)
-            .fetch_optional(&state.db)
-            .await?;
+    let exists: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM campaign_reward_tiers WHERE id = $1 AND campaign_id = $2",
+    )
+    .bind(tier_id)
+    .bind(campaign.id)
+    .fetch_optional(&state.db)
+    .await?;
     if exists.is_none() {
-        return Err(AppError::NotFound("Reward tier not found on this campaign".to_string()));
+        return Err(AppError::NotFound(
+            "Reward tier not found on this campaign".to_string(),
+        ));
     }
 
     let mut codes: Vec<String> = body
@@ -555,7 +586,9 @@ pub async fn resolve_abuse_event(
     .await?
     .ok_or_else(|| AppError::NotFound("Held completion not found".to_string()))?;
     let action_id: Uuid = completion.get("action_id");
-    let holder: Uuid = completion.try_get("contact_id").unwrap_or_else(|_| contact_id.unwrap_or_default());
+    let holder: Uuid = completion
+        .try_get("contact_id")
+        .unwrap_or_else(|_| contact_id.unwrap_or_default());
     let points: i32 = completion.get("points");
     let key: String = completion.get("idempotency_key");
 
@@ -583,7 +616,9 @@ pub async fn resolve_abuse_event(
     .await?;
     if approved.is_none() {
         tx.rollback().await.ok();
-        return Err(AppError::Duplicate("This item was already decided.".to_string()));
+        return Err(AppError::Duplicate(
+            "This item was already decided.".to_string(),
+        ));
     }
     let ledger_key = format!("approved:{key}");
     let appended: Option<Uuid> = sqlx::query_scalar(
@@ -601,7 +636,9 @@ pub async fn resolve_abuse_event(
     .await?;
     if appended.is_none() {
         tx.rollback().await.ok();
-        return Err(AppError::Duplicate("These points were already paid.".to_string()));
+        return Err(AppError::Duplicate(
+            "These points were already paid.".to_string(),
+        ));
     }
     let derived: i32 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(delta), 0)::int FROM campaign_points_ledger
@@ -627,7 +664,9 @@ pub async fn resolve_abuse_event(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Json(json!({ "status": "approved", "points_awarded": points, "new_balance": derived })))
+    Ok(Json(
+        json!({ "status": "approved", "points_awarded": points, "new_balance": derived }),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -742,7 +781,9 @@ pub async fn embed_snippet(
 ) -> Result<Json<Value>, AppError> {
     let campaign = campaign_for_caller(&state, &slug, &user).await?;
     let workspace_id = campaign.workspace_id.ok_or_else(|| {
-        AppError::BadRequest("This campaign has no workspace, so it cannot be embedded.".to_string())
+        AppError::BadRequest(
+            "This campaign has no workspace, so it cannot be embedded.".to_string(),
+        )
     })?;
     let address = crate::subdomains::address_for_workspace(&state.db, workspace_id).await?;
     let label = address
