@@ -47,18 +47,28 @@ pub async fn play_page(
         return Ok(not_found());
     };
 
-    let owned: Option<(String, uuid::Uuid, String, String)> = sqlx::query_as(
-        "SELECT path, account_id, type, name FROM campaigns
-          WHERE (lower(path) = lower($1) OR slug = $1) AND status = 'active'
-            AND workspace_id = $2
-          LIMIT 1",
+    // A PAUSED campaign is resolved too: its link stays alive and answers the owner's branded
+    // "paused" page instead of a dead end (David, 2026-12-11 — kanban t_3afd8d6a). A DRAFT was
+    // never public, so it is still a dead link and keeps the destination rule below.
+    let owned: Option<(
+        String,
+        uuid::Uuid,
+        String,
+        String,
+        String,
+        serde_json::Value,
+    )> = sqlx::query_as(
+        "SELECT path, account_id, type, name, status, config FROM campaigns
+              WHERE (lower(path) = lower($1) OR slug = $1) AND status IN ('active', 'paused')
+                AND workspace_id = $2
+              LIMIT 1",
     )
     .bind(&slug)
     .bind(served.workspace_id)
     .fetch_optional(&state.db)
     .await?;
     // A dead path on a live workspace is a dead LINK, not a dead site: same destination rule as `/`.
-    let Some((path, account_id, mechanic, campaign_name)) = owned else {
+    let Some((path, account_id, mechanic, campaign_name, status, config)) = owned else {
         let target = crate::workspace_redirect::destination_for(
             &state.db,
             served.workspace_id,
@@ -68,6 +78,21 @@ pub async fn play_page(
         .await?;
         return Ok(crate::workspace_redirect::found(&target));
     };
+
+    if status != "active" {
+        return Ok(crate::paused_page::render(
+            &state,
+            crate::paused_page::Paused {
+                name: &campaign_name,
+                surface: crate::public_badge::Surface::Campaign {
+                    mechanic: &mechanic,
+                },
+                config: &config,
+                account_id,
+            },
+        )
+        .await);
+    }
 
     // Canonical: the workspace's own address when it has one, otherwise the host that served it
     // (a verified custom domain is a legitimate public address too).
@@ -155,7 +180,7 @@ async fn canonical_path_for(
            FROM campaigns c
            JOIN workspaces w ON w.id = c.workspace_id
           WHERE (c.slug = $1 OR lower(c.path) = lower($1))
-            AND c.status = 'active'
+            AND c.status IN ('active', 'paused')
             AND w.subdomain IS NOT NULL
           ORDER BY c.created_at DESC
           LIMIT 1",

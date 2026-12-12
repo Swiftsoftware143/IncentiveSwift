@@ -1933,7 +1933,20 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     let account = account_id(&ctx)?;
                     let id = ctx.uuid_arg(&args, "id")?;
                     let name = opt_str(&args, "name").map(|s| s.trim().to_string());
-                    let status = opt_str(&args, "status").map(|s| s.trim().to_string());
+                    // The three states the product speaks in (David, 2026-12-11): Active accepts
+                    // entries everywhere, Paused accepts nothing anywhere and keeps every row,
+                    // Draft was never public. Nothing else is writable here — and "pause" is
+                    // offered instead of any word that sounds like deletion.
+                    let status = opt_str(&args, "status").map(|s| s.trim().to_ascii_lowercase());
+                    if let Some(ref s) = status {
+                        if !matches!(s.as_str(), "active" | "paused" | "draft") {
+                            return Err(ToolError::Invalid(format!(
+                                "Unknown campaign status '{s}'. Send 'active' to accept entries again, \
+                                 'paused' to stop accepting them while keeping every entry and lead, \
+                                 or 'draft' for a campaign that was never published."
+                            )));
+                        }
+                    }
                     let config = args.get("config").cloned();
                     let delivery_method = opt_str(&args, "delivery_method").map(|s| s.to_string());
                     let res = sqlx::query(
@@ -1954,6 +1967,104 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                         return Err(ToolError::NotFound);
                     }
                     Ok(json!({ "id": id, "updated": true }))
+                })
+            },
+        );
+    }
+    {
+        // ── export_campaign_data ─────────────────────────────────────────────
+        // David, 2026-12-11: "tell them to download that data or download their leads... that is a
+        // retention feature, not a feature of deleting." The MCP door gets the same export the
+        // console button downloads, as CSV TEXT, so an agent can hand a customer their data without
+        // a browser. Same columns, same escaping (one implementation: the handler's `csv_cell`).
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_export_campaign_data",
+                "Export one campaign's entries as CSV text: one row per entry with the lead's name, email, phone and business, plus score, outcome, tags and date. Scoped to this account.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "limit": {"type": "integer"}
+                },
+                "required": ["id"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let id = ctx.uuid_arg(&args, "id")?;
+                    let limit = ctx.limit(args.get("limit"), 2000, 20000);
+                    let campaign_name: Option<String> = sqlx::query_scalar(
+                        "SELECT name FROM campaigns WHERE id = $1 AND account_id = $2",
+                    )
+                    .bind(id)
+                    .bind(account)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let Some(campaign_name) = campaign_name else {
+                        return Err(ToolError::NotFound);
+                    };
+                    let rows: Vec<(
+                        chrono::DateTime<chrono::Utc>,
+                        Option<i32>,
+                        Option<String>,
+                        Option<Vec<String>>,
+                        Option<String>,
+                        Option<String>,
+                        Option<String>,
+                        Option<String>,
+                        Option<String>,
+                    )> = sqlx::query_as(
+                        "SELECT e.created_at, e.score, e.outcome, e.tags_applied,
+                                c.first_name, c.last_name, c.email, c.phone, c.business_name
+                           FROM entries e
+                           JOIN contacts c ON c.id = e.contact_id
+                           JOIN campaigns k ON k.id = e.campaign_id
+                          WHERE e.campaign_id = $1 AND k.account_id = $2
+                          ORDER BY e.created_at
+                          LIMIT $3",
+                    )
+                    .bind(id)
+                    .bind(account)
+                    .bind(limit)
+                    .fetch_all(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let mut csv = String::from("campaign,entered_at,name,email,phone,business,score,outcome,tags\n");
+                    for (at, score, outcome, tags, first, last, email, phone, business) in &rows {
+                        let name = format!(
+                            "{} {}",
+                            first.clone().unwrap_or_default().trim(),
+                            last.clone().unwrap_or_default().trim()
+                        )
+                        .trim()
+                        .to_string();
+                        let cells = [
+                            campaign_name.clone(),
+                            at.to_rfc3339(),
+                            name,
+                            email.clone().unwrap_or_default(),
+                            phone.clone().unwrap_or_default(),
+                            business.clone().unwrap_or_default(),
+                            score.map(|s| s.to_string()).unwrap_or_default(),
+                            outcome.clone().unwrap_or_default(),
+                            tags.clone().unwrap_or_default().join("; "),
+                        ];
+                        csv.push_str(
+                            &cells
+                                .iter()
+                                .map(|c| crate::handlers::campaigns::csv_cell(c))
+                                .collect::<Vec<_>>()
+                                .join(","),
+                        );
+                        csv.push('\n');
+                    }
+                    Ok(json!({ "campaign_id": id, "rows": rows.len(), "csv": csv }))
                 })
             },
         );

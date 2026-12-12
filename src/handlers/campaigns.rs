@@ -9,6 +9,7 @@ use crate::security::auth::AuthenticatedUser;
 use crate::state::AppState;
 use axum::{
     extract::{Path, State},
+    response::IntoResponse,
     Json,
 };
 use serde::Deserialize;
@@ -663,6 +664,161 @@ pub async fn update_campaign(
     }
 
     Ok(Json(json!({ "campaign": campaign })))
+}
+
+/// GET /api/v1/campaigns/:slug/impact — the REAL numbers a delete dialog must state before it
+/// destroys anything: how many entries, how many distinct leads, how many recorded results, how
+/// many kiosk plays, and whether this workspace's leads are already safe in CoreSwift.
+///
+/// David, 2026-12-11 (kanban t_3afd8d6a, comment 4): "There should be a warning when deleting a
+/// campaign — tell them to download that data... Plus that will be a good sell, because all that
+/// information gets pushed to CoreSwift if they have an account and are connected." The CoreSwift
+/// sentence is therefore CONDITIONAL on a real connection, never a reassuring lie.
+pub async fn campaign_impact(
+    State(state): State<AppState>,
+    user: AuthenticatedUser,
+    Path(slug): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    let campaign = campaign_for_caller(&state, &slug, &user).await?;
+    let (entries, leads, results): (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*)::bigint,
+                count(DISTINCT contact_id)::bigint,
+                count(*) FILTER (WHERE outcome IS NOT NULL OR score IS NOT NULL)::bigint
+           FROM entries WHERE campaign_id = $1",
+    )
+    .bind(campaign.id)
+    .fetch_one(&state.db)
+    .await?;
+    // A database that predates the kiosk surface answers 0 rather than failing the dialog: the
+    // warning must still be able to open.
+    let kiosk_plays: i64 =
+        sqlx::query_scalar("SELECT count(*)::bigint FROM kiosk_submissions WHERE campaign_id = $1")
+            .bind(campaign.id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(0);
+    let coreswift_connected =
+        crate::delivery::coreswift_external::get_coreswift_connection(&state, &campaign.account_id)
+            .await
+            .is_some();
+
+    Ok(Json(json!({
+        "campaign": {
+            "id": campaign.id,
+            "name": campaign.name,
+            "slug": campaign.slug,
+            "status": campaign.status,
+        },
+        "entries": entries,
+        "leads": leads,
+        "results": results,
+        "kiosk_plays": kiosk_plays,
+        "coreswift_connected": coreswift_connected,
+    })))
+}
+
+/// GET /api/v1/campaigns/:slug/export.csv — this campaign's data as a CSV the owner can keep.
+///
+/// One row per entry, carrying the lead a human would want (name, email, phone, business), what
+/// happened (score, outcome, tags) and when, plus the campaign it came from. This is a RETENTION
+/// feature, not a feature of deleting: the same action sits on every campaign row and on the Leads
+/// screen, so a customer can take their data any time (David, 2026-12-11).
+pub async fn export_campaign_csv(
+    State(state): State<AppState>,
+    user: AuthenticatedUser,
+    Path(slug): Path<String>,
+) -> Result<axum::response::Response, AppError> {
+    let campaign = campaign_for_caller(&state, &slug, &user).await?;
+    let rows: Vec<(
+        chrono::DateTime<chrono::Utc>,
+        Option<i32>,
+        Option<String>,
+        Option<Vec<String>>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT e.created_at, e.score, e.outcome, e.tags_applied,
+                c.first_name, c.last_name, c.email, c.phone, c.business_name
+           FROM entries e
+           JOIN contacts c ON c.id = e.contact_id
+          WHERE e.campaign_id = $1
+          ORDER BY e.created_at",
+    )
+    .bind(campaign.id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let mut out =
+        String::from("campaign,entered_at,name,email,phone,business,score,outcome,tags\n");
+    for (at, score, outcome, tags, first, last, email, phone, business) in rows {
+        let name = format!(
+            "{} {}",
+            first.unwrap_or_default().trim(),
+            last.unwrap_or_default().trim()
+        )
+        .trim()
+        .to_string();
+        let cells = [
+            campaign.name.clone(),
+            at.to_rfc3339(),
+            name,
+            email.unwrap_or_default(),
+            phone.unwrap_or_default(),
+            business.unwrap_or_default(),
+            score.map(|s| s.to_string()).unwrap_or_default(),
+            outcome.unwrap_or_default(),
+            tags.unwrap_or_default().join("; "),
+        ];
+        out.push_str(
+            &cells
+                .iter()
+                .map(|c| csv_cell(c))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        out.push('\n');
+    }
+
+    let filename = format!(
+        "{}-data.csv",
+        campaign
+            .slug
+            .replace(|c: char| !c.is_ascii_alphanumeric() && c != '-', "-")
+    );
+    Ok((
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "text/csv; charset=utf-8".to_string(),
+            ),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{}\"", filename),
+            ),
+        ],
+        out,
+    )
+        .into_response())
+}
+
+/// One CSV cell: quote when the value carries a comma, quote or newline; double the quotes. A
+/// leading =, +, - or @ is prefixed with a single quote so a spreadsheet cannot execute a lead's
+/// own text as a formula (the file is opened by a human in Excel/Sheets).
+pub(crate) fn csv_cell(value: &str) -> String {
+    let mut v = value.to_string();
+    if v.starts_with(['=', '+', '-', '@']) {
+        v.insert(0, '\'');
+    }
+    if v.contains(',') || v.contains('"') || v.contains('\n') || v.contains('\r') {
+        format!("\"{}\"", v.replace('"', "\"\""))
+    } else {
+        v
+    }
 }
 
 /// DELETE /api/v1/campaigns/:slug — delete campaign by slug (authenticated).

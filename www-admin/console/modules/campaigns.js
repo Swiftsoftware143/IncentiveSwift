@@ -170,7 +170,58 @@ const Campaigns = () => {
   const save = async (data) => {
     try { if(st.editItem && st.editItem.id) await API.put('/campaigns/' + (st.editItem.slug || st.editItem.id), data); else await API.post('/campaigns', data); st.showModal = false; load(); } catch(e){ const cf2 = viewState('campaign_form', {}); cf2.formErr = 'The campaign could not be saved — ' + e.message; renderApp(); }
   };
-  const remove = async (id) => { if(!confirm('Delete this campaign? Its play link stops working for customers; wins already recorded are kept.')) return; await API.del('/campaigns/' + id); load(); };
+  // ── DELETE IS THE ONLY THING THAT REMOVES DATA (David, 2026-12-11) ───────────────────
+  // The old one-press confirm said "wins already recorded are kept", which was not true of the
+  // campaign's entries. A delete now opens a dialog that states the REAL numbers (asked from the
+  // server), offers the two non-destructive exits — "Download this campaign's data" and "Pause it
+  // instead" — and only destroys the campaign after the operator TYPES DELETE.
+  const openDelete = async (item) => {
+    st.deleteItem = item; st.deleteImpact = null; st.deleteErr = ''; st.deleteTyped = '';
+    st.deleteMsg = ''; renderApp();
+    try { st.deleteImpact = await API.get('/campaigns/' + (item.slug || item.id) + '/impact'); }
+    catch (e) { st.deleteErr = 'The server could not count this campaign\'s data — ' + e.message; }
+    renderApp();
+  };
+  const closeDelete = () => { st.deleteItem = null; st.deleteImpact = null; st.deleteErr = ''; st.deleteTyped = ''; renderApp(); };
+  const downloadCampaignData = async (item) => {
+    try {
+      const token = sessionStorage.getItem('is_token');
+      const r = await fetch(window.location.origin + '/api/v1/campaigns/' + (item.slug || item.id) + '/export.csv',
+                            { headers: token ? { Authorization: 'Bearer ' + token } : {} });
+      if (!r.ok) {
+        let msg = 'the server refused the download';
+        try { const d = await r.json(); msg = d.error || d.message || msg; } catch (e) {}
+        throw new Error(msg);
+      }
+      const blob = await r.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = (item.slug || 'campaign') + '-data.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      st.deleteMsg = 'Downloaded this campaign\'s data.';
+      renderApp();
+    } catch (e) {
+      st.deleteErr = 'The download failed — ' + e.message;
+      renderApp();
+    }
+  };
+  const confirmDelete = async () => {
+    if (!st.deleteItem || st.deleteTyped !== 'DELETE') return;
+    st.deleteErr = ''; st.deleteMsg = '';
+    try {
+      await API.del('/campaigns/' + (st.deleteItem.slug || st.deleteItem.id));
+      const name = st.deleteItem.name;
+      st.deleteItem = null; st.deleteImpact = null; st.deleteTyped = '';
+      st.statusMsg = 'Deleted "' + name + '". Its data went with it — that is why the other buttons exist.';
+      await load();
+    } catch (e) { st.deleteErr = e.message; renderApp(); }
+  };
+  const pauseInsteadOfDelete = async () => {
+    const item = st.deleteItem; if (!item) return;
+    st.deleteItem = null; st.deleteImpact = null; st.deleteTyped = '';
+    await setCampaignStatus(item, 'paused');
+  };
 
   // ── Embed producer (kanban t_bf1978d6) ─────────────────────────────────────────────────
   // The served public guide §Embedding Campaigns promises this on the campaign detail view:
@@ -291,12 +342,12 @@ const Campaigns = () => {
   // "This campaign is not accepting entries right now", so only the write was missing. The row's
   // new state is re-read from the server (load()), never assumed from the click.
   const setCampaignStatus = async (item, next) => {
-    if (next === 'paused' && !confirm('Pause "' + item.name + '"?\n\nThe shared link keeps working, but a visitor is told the campaign is not accepting entries. Nothing is deleted, and Publish brings it straight back.')) return;
+    if (next === 'paused' && !confirm('Pause "' + item.name + '"?\n\nNothing is accepted on any surface — phone link, tablet or embed — and the public link shows your own branded page saying the campaign is taking a break. Every entry, lead and result stays, and Resume campaign brings it straight back.')) return;
     st.statusMsg = ''; st.statusErr = '';
     try {
       await API.put('/campaigns/' + (item.slug || item.id), { status: next });
-      st.statusMsg = (next === 'active' ? 'Published — "' : 'Paused — "') + (item.name || 'this campaign')
-        + (next === 'active' ? '" is accepting entries again.' : '" is not accepting entries; Publish it again when you are ready.');
+      st.statusMsg = (next === 'active' ? 'Resumed — "' : 'Paused — "') + (item.name || 'this campaign')
+        + (next === 'active' ? '" is accepting entries again, exactly where it left off.' : '" is not accepting entries anywhere. Nothing was deleted — press Resume campaign when you are ready.');
       await load();
     } catch (e) {
       st.statusErr = e.message;
@@ -650,8 +701,8 @@ const Campaigns = () => {
         <tbody>${filtered.map(c => html`<tr>
           <td class="font-medium">${c.name}</td>
           <td><span class="badge badge-blue">${(MECHANICS.find(m => m.id === c.type) || {}).label || c.type || '—'}</span>${needsPrizePool(c) && html` <span class="badge badge-yellow" data-needs-prize-pool=${c.slug} title="Nobody can play this campaign yet: the spin refuses because no prize pool is set. Open Prize Pools, add at least one prize, then share the link.">Needs a prize pool</span>`}${needsPersonalityQuestions(c) && html` <span class="badge badge-yellow" data-needs-personality-questions=${c.slug} title="Nobody can play this quiz yet: it has no questions. Edit the campaign, add questions to Config (each with two options), then share the link.">Needs questions</span>`}${needsQuizQuestions(c) && html` <span class="badge badge-yellow" data-needs-quiz-questions=${c.slug} title="Nobody can answer anything yet: this quiz has no questions, so a visitor presses the button and is told they did not win. Add questions on the campaign's Questions screen, then share the link.">Needs questions</span>`}</td>
-          <td><span class="badge ${c.status === 'active' ? 'badge-green' : 'badge-yellow'}" data-campaign-status=${c.slug} title=${c.status === 'active' ? 'Accepting entries — the shared link plays this campaign.' : 'Not accepting entries — a visitor is told to check back. Nothing is deleted.'}>${c.status === 'active' ? 'Live' : (c.status === 'paused' ? 'Paused' : 'Draft')}</span></td>
-          <td>${c.status === 'active' ? html`<button class="btn btn-sm btn-outline" data-pause-slug=${c.slug} title="Stop accepting entries. The shared link keeps working and tells visitors to check back; nothing is deleted." onClick=${() => setCampaignStatus(c, 'paused')}>Pause</button>` : html`<button class="btn btn-sm btn-blue" data-publish-slug=${c.slug} title="Start accepting entries again. The shared link plays this campaign." onClick=${() => setCampaignStatus(c, 'active')}>Publish</button>`}<button class="btn btn-sm btn-outline" onClick=${() => { show(c); }}>Edit</button><button class="btn btn-sm btn-outline" data-clone-slug=${c.slug} onClick=${() => cloneCampaign(c)}>Clone</button><button class="btn btn-sm btn-outline" data-embed-slug=${c.slug} onClick=${() => openEmbed(c)}>Embed</button><button class="btn btn-sm btn-outline" data-fields-slug=${c.slug} onClick=${() => openFields(c)}>Fields</button><button class="btn btn-sm btn-outline" data-deliver-slug=${c.slug} onClick=${() => openDelivery(c)}>Delivery</button><button class="btn btn-sm btn-outline" data-links-slug=${c.slug} onClick=${() => openLinks(c)}>Connections</button><button class="btn btn-sm btn-outline" data-boost-slug=${c.slug} onClick=${() => openBoost(c)}>Marketing Boost</button>${c.type === 'raffle' && html`<button class="btn btn-sm btn-outline" data-draw-slug=${c.slug} onClick=${() => openDraw(c)}>Draw winner</button>`}<button class="btn btn-sm btn-red" onClick=${() => remove(c.id)}>Delete</button></td>
+          <td><span class="badge ${c.status === 'active' ? 'badge-green' : (c.status === 'paused' ? 'badge-yellow' : 'badge-blue')}" data-campaign-status=${c.slug} title=${c.status === 'active' ? 'Active — accepting entries on phones, tablets and embeds.' : (c.status === 'paused' ? 'Paused — nothing is accepted anywhere, the public link says so in your branding, and every entry, lead and result is kept.' : 'Draft — never published, so it is not public and accepts nothing.')}>${c.status === 'active' ? 'Active' : (c.status === 'paused' ? 'Paused' : 'Draft')}</span></td>
+          <td>${c.status === 'active' ? html`<button class="btn btn-sm btn-outline" data-pause-slug=${c.slug} title="Stop accepting entries everywhere. The shared link keeps working and says so in your branding; nothing is deleted." onClick=${() => setCampaignStatus(c, 'paused')}>Pause campaign</button>` : html`<button class="btn btn-sm btn-blue" data-publish-slug=${c.slug} title="Start accepting entries again, exactly where it left off. Every entry, lead and result is still here." onClick=${() => setCampaignStatus(c, 'active')}>Resume campaign</button>`}<button class="btn btn-sm btn-outline" data-export-slug=${c.slug} title="Download this campaign's data as a CSV: one row per entry with the lead, score, outcome, tags and date." onClick=${() => downloadCampaignData(c)}>Download data</button><button class="btn btn-sm btn-outline" onClick=${() => { show(c); }}>Edit</button><button class="btn btn-sm btn-outline" data-clone-slug=${c.slug} onClick=${() => cloneCampaign(c)}>Clone</button><button class="btn btn-sm btn-outline" data-embed-slug=${c.slug} onClick=${() => openEmbed(c)}>Embed</button><button class="btn btn-sm btn-outline" data-fields-slug=${c.slug} onClick=${() => openFields(c)}>Fields</button><button class="btn btn-sm btn-outline" data-deliver-slug=${c.slug} onClick=${() => openDelivery(c)}>Delivery</button><button class="btn btn-sm btn-outline" data-links-slug=${c.slug} onClick=${() => openLinks(c)}>Connections</button><button class="btn btn-sm btn-outline" data-boost-slug=${c.slug} onClick=${() => openBoost(c)}>Marketing Boost</button>${c.type === 'raffle' && html`<button class="btn btn-sm btn-outline" data-draw-slug=${c.slug} onClick=${() => openDraw(c)}>Draw winner</button>`}<button class="btn btn-sm btn-red" data-delete-slug=${c.slug} onClick=${() => openDelete(c)}>Delete</button></td>
         </tr>`)}
         ${filtered.length === 0 && html`<tr><td colspan="4" class="text-center ${S.loadError ? 'text-red-500' : 'text-gray-400'} py-8">${S.loadError ? 'Not loaded - the request failed, so this is not a count of your records. The reason is at the top of the screen.' : 'No campaigns yet — press + New Campaign above to create your first one.'}</td></tr>`}
       </tbody></table>
@@ -1019,6 +1070,35 @@ const Campaigns = () => {
         </div>
       </div>
     </div>`}
+    ${st.deleteItem && html`<div class="modal" id="deleteCampaignModal" onClick=${e => e.target === e.currentTarget && closeDelete()}>
+      <div class="modal-content" style="max-width:620px">
+        <h3 class="text-lg font-bold mb-1">Delete “${st.deleteItem.name}” permanently?</h3>
+        <p class="text-xs text-gray-500 mb-4">Deleting is the only action that removes a campaign's data. Pausing stops it and keeps everything.</p>
+        ${st.deleteErr && html`<div class="text-red-500 text-sm mb-3" id="deleteErr">${st.deleteErr}</div>`}
+        ${st.deleteMsg && html`<div class="text-sm mb-3" style="color:#15803d" id="deleteMsg">✓ ${st.deleteMsg}</div>`}
+        ${!st.deleteImpact && !st.deleteErr && html`<div class="text-gray-400 text-sm mb-3" id="deleteLoading">Counting what this campaign holds…</div>`}
+        ${st.deleteImpact && html`<div class="rounded-lg p-3 mb-4" id="deleteCounts" style="background:#fef2f2;border:1px solid #fecaca">
+          <div class="text-sm font-semibold mb-1" style="color:#991b1b">This deletes, for good:</div>
+          <ul class="text-sm" style="color:#7f1d1d">
+            <li><b id="deleteEntryCount">${st.deleteImpact.entries}</b> ${st.deleteImpact.entries === 1 ? 'entry' : 'entries'}</li>
+            <li><b id="deleteLeadCount">${st.deleteImpact.leads}</b> ${st.deleteImpact.leads === 1 ? 'lead' : 'leads'} (the people behind them)</li>
+            <li><b id="deleteResultCount">${st.deleteImpact.results}</b> ${st.deleteImpact.results === 1 ? 'recorded result' : 'recorded results'}</li>
+            ${st.deleteImpact.kiosk_plays ? html`<li><b id="deleteKioskCount">${st.deleteImpact.kiosk_plays}</b> tablet ${st.deleteImpact.kiosk_plays === 1 ? 'play' : 'plays'}</li>` : ''}
+          </ul>
+          ${st.deleteImpact.coreswift_connected && html`<div class="text-xs mt-2" id="deleteCoreswiftSafe" style="color:#166534">These leads are already in CoreSwift — they are safe there.</div>`}
+        </div>`}
+        <div class="flex flex-wrap gap-2 mb-4">
+          <button class="btn btn-sm btn-outline" id="deleteDownload" onClick=${() => downloadCampaignData(st.deleteItem)}>Download this campaign's data</button>
+          <button class="btn btn-sm btn-outline" id="deletePauseInstead" onClick=${pauseInsteadOfDelete}>Pause it instead</button>
+        </div>
+        <label class="text-xs font-medium block mb-1 text-gray-500">To confirm, type <b>DELETE</b> in the box</label>
+        <input class="input" id="deleteTypedConfirm" placeholder="DELETE" value=${st.deleteTyped || ''} onInput=${e => { st.deleteTyped = e.target.value; renderApp(); }} />
+        <div class="flex gap-2 justify-end mt-4">
+          <button class="btn btn-outline" id="deleteCancel" onClick=${closeDelete}>Cancel</button>
+          <button class="btn btn-red" id="deleteConfirm" disabled=${st.deleteTyped !== 'DELETE'} onClick=${confirmDelete}>Delete campaign</button>
+        </div>
+      </div>
+    </div>`}
   </div>`;
 };
 
@@ -1045,7 +1125,7 @@ register({
    David's rule: the guide lives where the user does the thing. Keeping it here means the
    screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
-  "campaigns": { title: "Campaigns", desc: "Your incentive campaigns \u2014 the games and forms customers play (quizzes, spin wheels, scratch cards and more).", actions: ["Create a campaign", "Open one to edit it", "Pause a live campaign, or publish a draft copy"] , guideHref: '/admin-guide.html#campaigns' }
+  "campaigns": { title: "Campaigns", desc: "Your incentive campaigns \u2014 the games and forms customers play (quizzes, spin wheels, scratch cards and more). Every row shows Active, Paused or Draft. Pausing stops a campaign everywhere (phone link, tablet, embed) and keeps every entry, lead and result; Resume campaign starts it again where it left off. Download data saves every entry as a spreadsheet file. Delete is the only action that removes data, and it asks you to type DELETE first.", actions: ["Create a campaign", "Pause or resume a campaign without deleting anything", "Download a campaign's data as a spreadsheet", "Delete a campaign only after the warning and the typed DELETE"] , guideHref: '/admin-guide.html#campaigns' }
 });
 
 /* Used by another module in the console (one feature per file, explicit contract). */

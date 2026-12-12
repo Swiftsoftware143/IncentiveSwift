@@ -64,6 +64,9 @@ pub mod campaign_path;
 pub mod campaign_rules;
 pub mod captcha;
 pub mod module_registry;
+/// The branded page a PAUSED campaign's public link answers instead of a dead end
+/// (kanban t_3afd8d6a).
+pub mod paused_page;
 pub mod private_email;
 pub mod public_badge;
 pub mod quiz_defs;
