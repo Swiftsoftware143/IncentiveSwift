@@ -50,6 +50,7 @@ CREATE TRIGGER set_tenant_id
     FOR EACH ROW EXECUTE FUNCTION isw_set_tenant_id();
 
 ALTER TABLE campaign_referral_friends ENABLE ROW LEVEL SECURITY;
+ALTER TABLE campaign_referral_friends FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS tenant_isolation ON campaign_referral_friends;
 CREATE POLICY tenant_isolation ON campaign_referral_friends FOR ALL
     USING ((tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)
