@@ -106,6 +106,77 @@ pub fn embed_url(label: &str, slug: &str, token: &str) -> String {
     )
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// The signed embed snippet: ONE builder for both doors
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// How long a signed embed link stays good. Public: the console and the guide both quote it.
+pub const EMBED_TTL_SECONDS: i64 = 30 * 24 * 3600;
+
+/// A campaign's signed embed, built once for the console handler AND the app's MCP tool so the
+/// snippet a customer copies and the snippet an agent is handed can never disagree (kanban
+/// t_4b1f7cf2 — the MCP door was serving only the unsigned play iframe, which is a different
+/// thing: an unsigned iframe is refused with "Embed not authorised").
+#[derive(Debug, Clone)]
+pub struct CampaignSnippet {
+    pub campaign_id: uuid::Uuid,
+    pub campaign_name: String,
+    pub campaign_slug: String,
+    pub url: String,
+    pub token: String,
+    pub iframe: String,
+    pub expires_in_seconds: i64,
+}
+
+/// Build the signed iframe for one campaign. The caller has already resolved the campaign under
+/// its own identity (console: `campaign_for_caller`; MCP: scoped by the key's account), so this
+/// function never decides who may ask — it only builds.
+pub async fn campaign_snippet(
+    pool: &sqlx::PgPool,
+    campaign_id: uuid::Uuid,
+) -> Result<CampaignSnippet, AppError> {
+    use sqlx::Row;
+    let row = sqlx::query("SELECT name, slug, workspace_id FROM campaigns WHERE id = $1")
+        .bind(campaign_id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Campaign not found".to_string()))?;
+    let name: String = row.try_get("name")?;
+    let slug: String = row.try_get("slug")?;
+    let workspace_id: Option<uuid::Uuid> = row.try_get("workspace_id")?;
+    let workspace_id = workspace_id.ok_or_else(|| {
+        AppError::BadRequest(
+            "This campaign has no workspace, so it cannot be embedded.".to_string(),
+        )
+    })?;
+    let address = crate::subdomains::address_for_workspace(pool, workspace_id).await?;
+    let label = address
+        .as_ref()
+        .and_then(|a| a.subdomain.clone())
+        .ok_or_else(|| {
+            AppError::BadRequest(
+                "Give this workspace an address first — an embed has to point at your own page."
+                    .to_string(),
+            )
+        })?;
+    let token = sign(&slug, EMBED_TTL_SECONDS)?;
+    let url = embed_url(&label, &slug, &token);
+    let iframe = format!(
+        "<iframe src=\"{url}\" title=\"{} campaign\" width=\"100%\" height=\"720\" \
+         style=\"border:0;max-width:720px\" loading=\"lazy\" referrerpolicy=\"no-referrer-when-downgrade\"></iframe>",
+        name.replace('"', "&quot;")
+    );
+    Ok(CampaignSnippet {
+        campaign_id,
+        campaign_name: name,
+        campaign_slug: slug,
+        url,
+        token,
+        iframe,
+        expires_in_seconds: EMBED_TTL_SECONDS,
+    })
+}
+
 fn forbidden(sentence: &str) -> Response {
     (
         StatusCode::FORBIDDEN,

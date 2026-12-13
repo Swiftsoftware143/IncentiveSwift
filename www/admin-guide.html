@@ -1178,7 +1178,8 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
   <div class="card">
     <h3>The human check</h3>
     <p>A public page that pays points is a target for automated scripts. When a campaign asks for a human
-    check, the play page shows Cloudflare's small "verify you are human" box, and a completion sent without
+    check, the play page shows Cloudflare's small "verify you are human" box (Cloudflare Turnstile), and a
+    completion sent without
     a valid answer is refused &mdash; a script posting straight to the server gets nothing. If the platform
     has no verification key configured, such a campaign refuses the completion with a clear message rather
     than quietly opening the door.</p>
@@ -1190,6 +1191,17 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     stylesheet, and your site's design is not affected by ours. The link inside the snippet is signed and
     expires after 30 days &mdash; copy a fresh snippet before then. A page requested without a valid signed
     link shows "Embed not authorised" instead of the campaign.</p>
+  </div>
+  <div class="card">
+    <h3>Ask your AI assistant</h3>
+    <p>Everything on this screen is readable by an AI client connected with your workspace key: the ways to
+    earn points (<code>incentiveswift_list_campaign_actions</code>), the reward tiers and how many codes are
+    left in each pool (<code>incentiveswift_list_reward_tiers</code>), the codes handed out
+    (<code>incentiveswift_list_reward_claims</code>), the completions held by the abuse checks
+    (<code>incentiveswift_list_abuse_events</code>), the signed embed snippet
+    (<code>incentiveswift_get_embed_snippet</code>) and whether a campaign asks for the human check
+    (<code>incentiveswift_get_campaign_gate</code>). Approving or rejecting a held completion stays a
+    signed-in action here &mdash; a key can read the queue, never decide it.</p>
   </div>
 </section>
 

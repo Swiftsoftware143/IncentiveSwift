@@ -244,6 +244,38 @@ async fn scoped_owned(
     Ok(hit.is_some())
 }
 
+/// One of the caller's campaigns, resolved by id OR slug, with the stored mechanic config.
+///
+/// Every action->reward tool resolves its campaign through this, so a foreign or missing ident
+/// answers `not_found` in exactly one place (the 404-not-403 rule).
+struct CampaignRef {
+    id: Uuid,
+    name: String,
+    slug: String,
+    config: Value,
+}
+
+async fn campaign_ref(pool: &PgPool, account: Uuid, ident: &str) -> Result<CampaignRef, ToolError> {
+    let ident = ident.trim();
+    let row: Option<(Uuid, String, String, Value)> = sqlx::query_as(
+        "SELECT id, name, slug, COALESCE(config, '{}'::jsonb)
+           FROM campaigns
+          WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+    )
+    .bind(account)
+    .bind(ident)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+    let (id, name, slug, config) = row.ok_or(ToolError::NotFound)?;
+    Ok(CampaignRef {
+        id,
+        name,
+        slug,
+        config,
+    })
+}
+
 fn excerpt(text: Option<&str>) -> Option<String> {
     text.and_then(|t| {
         let t = t.trim();
@@ -7744,6 +7776,229 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     Ok(json!({
                         "threshold_cents": threshold,
                         "sentence": crate::rewards::threshold_sentence(threshold as i32),
+                    }))
+                })
+            },
+        );
+    }
+
+    // ── the action -> reward engine, to the MCP door (kanban t_4b1f7cf2) ──────────────────────
+    // Each tool calls the SAME read the console serves (crate::db::engine::*), so the console and
+    // the door can never disagree about what a campaign holds.
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_list_campaign_actions",
+                "The ways a participant can earn points on one campaign: each action's type (verified_purchase, quiz_completion, page_visit, webhook_event, daily_streak), label, points, how many times one person may do it, the wait between attempts, and how many completions were paid or are held for review. This is the generic action->reward model, not the play mechanic.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "campaign": { "type": "string", "description": "campaign id or slug" } },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.to_string();
+                    let campaign = campaign_ref(&pool, account, &ident).await?;
+                    let rows = crate::db::engine::actions(&pool, campaign.id)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let items: Vec<Value> = rows.iter().map(|r| r.to_json()).collect();
+                    Ok(json!({
+                        "campaign": { "id": campaign.id, "slug": campaign.slug, "name": campaign.name },
+                        "count": items.len(),
+                        "items": items,
+                        "action_types": crate::actions::ACTION_TYPES,
+                        "guide": "A completion is written once per person and action (a database unique key refuses the second write), so a retry or a repeated webhook cannot pay twice."
+                    }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_list_reward_tiers",
+                "The reward tiers on one campaign: the points each threshold needs, the reward the winner sees, how it is delivered (coupon_pool, static_code or manual), how many codes the pool holds, how many are still free and how many claims each tier has taken. pool_free = 0 on a coupon_pool tier means new winners are held for the owner instead of being handed nothing.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "campaign": { "type": "string", "description": "campaign id or slug" } },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.to_string();
+                    let campaign = campaign_ref(&pool, account, &ident).await?;
+                    let rows = crate::db::engine::tiers(&pool, campaign.id)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let items: Vec<Value> = rows.iter().map(|r| r.to_json()).collect();
+                    let dry: Vec<&str> = items
+                        .iter()
+                        .filter(|t| {
+                            t["delivery"] == json!("coupon_pool") && t["pool_free"] == json!(0)
+                        })
+                        .filter_map(|t| t["name"].as_str())
+                        .collect();
+                    Ok(json!({
+                        "campaign": { "id": campaign.id, "slug": campaign.slug, "name": campaign.name },
+                        "count": items.len(),
+                        "items": items,
+                        "pools_exhausted": dry,
+                        "guide": "A code leaves the pool exactly once — two winners at the same moment get two different codes. Refill a tier by pasting more codes in the console."
+                    }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_list_reward_claims",
+                "Who reached a reward threshold on one campaign, newest first: the tier, the claim status, the code that left the pool and the contact it went to. Capped at 100 by default.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "campaign": { "type": "string", "description": "campaign id or slug" },
+                    "limit": { "type": "integer", "description": "1-200, default 50" }
+                },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.to_string();
+                    let campaign = campaign_ref(&pool, account, &ident).await?;
+                    let limit = ctx.limit(args.get("limit"), 50, 200);
+                    let rows = crate::db::engine::claims(&pool, campaign.id, limit)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let items: Vec<Value> = rows.iter().map(|r| r.to_json()).collect();
+                    Ok(json!({
+                        "campaign": { "id": campaign.id, "slug": campaign.slug, "name": campaign.name },
+                        "count": items.len(),
+                        "items": items,
+                    }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_list_abuse_events",
+                "The abuse checks' own record on one campaign: each event's rule (velocity per IP or email domain, duplicate contact, self-referral), the evidence it fired on (a short hash prefix, never a raw address), and the contact it concerns. A self-referral is held as pending_review instead of being paid.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "campaign": { "type": "string", "description": "campaign id or slug" },
+                    "limit": { "type": "integer", "description": "1-200, default 50" }
+                },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.to_string();
+                    let campaign = campaign_ref(&pool, account, &ident).await?;
+                    let limit = ctx.limit(args.get("limit"), 50, 200);
+                    let rows = crate::db::engine::abuse_events(&pool, campaign.id, limit)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let items: Vec<Value> = rows.iter().map(|r| r.to_json()).collect();
+                    Ok(json!({
+                        "campaign": { "id": campaign.id, "slug": campaign.slug, "name": campaign.name },
+                        "count": items.len(),
+                        "items": items,
+                        "guide": "Deciding a held completion (approve or reject) is a signed-in console action, deliberately not exposed to a key."
+                    }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_embed_snippet",
+                "The SIGNED embed snippet for one campaign: the iframe to paste on the customer's own site, the signed URL inside it and when it expires. An unsigned /play page is not this — this link carries a signature, and the page refuses to render without a valid one (30 days).",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "campaign": { "type": "string", "description": "campaign id or slug" } },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.to_string();
+                    let campaign = campaign_ref(&pool, account, &ident).await?;
+                    // ONE builder, the same one the console's Embed button calls.
+                    let snippet = crate::embed::campaign_snippet(&pool, campaign.id)
+                        .await
+                        .map_err(tool_err)?;
+                    Ok(json!({
+                        "campaign": { "id": campaign.id, "slug": snippet.campaign_slug, "name": snippet.campaign_name },
+                        "url": snippet.url,
+                        "iframe": snippet.iframe,
+                        "token": snippet.token,
+                        "expires_in_seconds": snippet.expires_in_seconds,
+                        "note": "Signed and good for 30 days; regenerate before it lapses. The page runs on the workspace's own address, never the platform domain.",
+                    }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_campaign_gate",
+                "Whether one campaign asks visitors to confirm they are human (Cloudflare Turnstile) before a completion is accepted, and whether the platform has the key configured to honour that gate. A campaign that asks for the human check while the platform has no key refuses completions with an operator sentence instead of quietly opening the door.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "campaign": { "type": "string", "description": "campaign id or slug" } },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.to_string();
+                    let campaign = campaign_ref(&pool, account, &ident).await?;
+                    let required = crate::captcha::required_for(&campaign.config);
+                    let configured = crate::captcha::site_key().is_some();
+                    Ok(json!({
+                        "campaign": { "id": campaign.id, "slug": campaign.slug, "name": campaign.name },
+                        "captcha_required": required,
+                        "platform_configured": configured,
+                        "refusal_sentence": if required && !configured {
+                            Some("This campaign asks visitors to confirm they are human, but the site has no verification key configured yet. Ask the workspace owner to finish the setup.")
+                        } else {
+                            None
+                        },
+                        "guide": "Turn the human check on per campaign in the console; the key belongs to the platform, not the workspace, so a tenant cannot invent one."
                     }))
                 })
             },

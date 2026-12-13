@@ -47,38 +47,8 @@ pub async fn list_actions(
     Path(slug): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let campaign = campaign_for_caller(&state, &slug, &user).await?;
-    let rows = sqlx::query(
-        "SELECT a.id, a.action_type, a.label, a.description, a.points, a.cooldown_seconds,
-                a.max_completions, a.config, a.is_active, a.created_at,
-                (SELECT COUNT(*) FROM campaign_action_completions c
-                  WHERE c.action_id = a.id AND c.status = 'awarded') AS completions,
-                (SELECT COUNT(*) FROM campaign_action_completions c
-                  WHERE c.action_id = a.id AND c.status = 'pending_review') AS pending_review
-           FROM campaign_actions a
-          WHERE a.campaign_id = $1
-          ORDER BY a.created_at",
-    )
-    .bind(campaign.id)
-    .fetch_all(&state.db)
-    .await?;
-    let items: Vec<Value> = rows
-        .iter()
-        .map(|r| {
-            json!({
-                "id": r.get::<Uuid, _>("id"),
-                "action_type": r.get::<String, _>("action_type"),
-                "label": r.get::<String, _>("label"),
-                "description": r.get::<String, _>("description"),
-                "points": r.get::<i32, _>("points"),
-                "cooldown_seconds": r.get::<i32, _>("cooldown_seconds"),
-                "max_completions": r.get::<i32, _>("max_completions"),
-                "config": r.get::<Value, _>("config"),
-                "is_active": r.get::<bool, _>("is_active"),
-                "completions": r.get::<i64, _>("completions"),
-                "pending_review": r.get::<i64, _>("pending_review"),
-            })
-        })
-        .collect();
+    let rows = crate::db::engine::actions(&state.db, campaign.id).await?;
+    let items: Vec<Value> = rows.iter().map(|r| r.to_json()).collect();
     Ok(Json(json!({
         "campaign": { "id": campaign.id, "slug": campaign.slug, "name": campaign.name },
         "actions": items,
@@ -258,41 +228,8 @@ pub async fn list_tiers(
     Path(slug): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let campaign = campaign_for_caller(&state, &slug, &user).await?;
-    let rows = sqlx::query(
-        "SELECT t.id, t.name, t.reward_label, t.threshold_points, t.delivery, t.fallback_code,
-                t.is_active, t.reward_id, r.name AS reward_name,
-                (SELECT COUNT(*) FROM reward_coupon_pool p WHERE p.tier_id = t.id) AS pool_total,
-                (SELECT COUNT(*) FROM reward_coupon_pool p WHERE p.tier_id = t.id AND p.claimed_by IS NULL) AS pool_free,
-                (SELECT COUNT(*) FROM reward_claims c WHERE c.tier_id = t.id) AS claims,
-                (SELECT COUNT(*) FROM reward_claims c WHERE c.tier_id = t.id AND c.status = 'pending_manual') AS pending_manual
-           FROM campaign_reward_tiers t
-           LEFT JOIN rewards r ON r.id = t.reward_id
-          WHERE t.campaign_id = $1
-          ORDER BY t.threshold_points ASC",
-    )
-    .bind(campaign.id)
-    .fetch_all(&state.db)
-    .await?;
-    let items: Vec<Value> = rows
-        .iter()
-        .map(|r| {
-            json!({
-                "id": r.get::<Uuid, _>("id"),
-                "name": r.get::<String, _>("name"),
-                "reward_label": r.get::<String, _>("reward_label"),
-                "threshold_points": r.get::<i32, _>("threshold_points"),
-                "delivery": r.get::<String, _>("delivery"),
-                "fallback_code": r.get::<Option<String>, _>("fallback_code"),
-                "is_active": r.get::<bool, _>("is_active"),
-                "reward_id": r.get::<Option<Uuid>, _>("reward_id"),
-                "reward_name": r.get::<Option<String>, _>("reward_name"),
-                "pool_total": r.get::<i64, _>("pool_total"),
-                "pool_free": r.get::<i64, _>("pool_free"),
-                "claims": r.get::<i64, _>("claims"),
-                "pending_manual": r.get::<i64, _>("pending_manual"),
-            })
-        })
-        .collect();
+    let rows = crate::db::engine::tiers(&state.db, campaign.id).await?;
+    let items: Vec<Value> = rows.iter().map(|r| r.to_json()).collect();
     Ok(Json(json!({ "tiers": items, "count": items.len() })))
 }
 
@@ -489,38 +426,9 @@ pub async fn list_claims(
     Path(slug): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let campaign = campaign_for_caller(&state, &slug, &user).await?;
-    let rows = sqlx::query(
-        "SELECT c.id, t.name AS tier, c.status, c.code, c.note, c.created_at,
-                ct.email AS contact_email, ct.first_name, ct.last_name
-           FROM reward_claims c
-           JOIN campaign_reward_tiers t ON t.id = c.tier_id
-           LEFT JOIN contacts ct ON ct.id = c.contact_id
-          WHERE c.campaign_id = $1
-          ORDER BY c.created_at DESC
-          LIMIT 500",
-    )
-    .bind(campaign.id)
-    .fetch_all(&state.db)
-    .await?;
-    let items: Vec<Value> = rows
-        .iter()
-        .map(|r| {
-            json!({
-                "id": r.get::<Uuid, _>("id"),
-                "tier": r.get::<String, _>("tier"),
-                "status": r.get::<String, _>("status"),
-                "code": r.get::<Option<String>, _>("code"),
-                "note": r.get::<String, _>("note"),
-                "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
-                "contact_email": r.get::<Option<String>, _>("contact_email"),
-                "contact_name": format!(
-                    "{} {}",
-                    r.get::<Option<String>, _>("first_name").unwrap_or_default(),
-                    r.get::<Option<String>, _>("last_name").unwrap_or_default()
-                ).trim().to_string(),
-            })
-        })
-        .collect();
+    let rows = crate::db::engine::claims(&state.db, campaign.id, crate::db::engine::CLAIM_READ_CAP)
+        .await?;
+    let items: Vec<Value> = rows.iter().map(|r| r.to_json()).collect();
     Ok(Json(json!({ "claims": items, "count": items.len() })))
 }
 
@@ -534,35 +442,10 @@ pub async fn list_abuse_events(
     Path(slug): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let campaign = campaign_for_caller(&state, &slug, &user).await?;
-    let rows = sqlx::query(
-        "SELECT e.id, e.kind, e.ip_hash, e.email_domain, e.detail, e.created_at, e.contact_id,
-                ct.email AS contact_email
-           FROM campaign_abuse_events e
-           LEFT JOIN contacts ct ON ct.id = e.contact_id
-          WHERE e.campaign_id = $1
-          ORDER BY e.created_at DESC
-          LIMIT 200",
-    )
-    .bind(campaign.id)
-    .fetch_all(&state.db)
-    .await?;
-    let items: Vec<Value> = rows
-        .iter()
-        .map(|r| {
-            json!({
-                "id": r.get::<Uuid, _>("id"),
-                "kind": r.get::<String, _>("kind"),
-                // The hash is an identifier for counting, never a location: the raw address is
-                // not stored (GDPR), so the console can only show a short prefix.
-                "ip_hint": r.get::<Option<String>, _>("ip_hash").map(|h| h.chars().take(10).collect::<String>()),
-                "email_domain": r.get::<Option<String>, _>("email_domain"),
-                "detail": r.get::<Value, _>("detail"),
-                "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
-                "contact_id": r.get::<Option<Uuid>, _>("contact_id"),
-                "contact_email": r.get::<Option<String>, _>("contact_email"),
-            })
-        })
-        .collect();
+    let rows =
+        crate::db::engine::abuse_events(&state.db, campaign.id, crate::db::engine::ABUSE_READ_CAP)
+            .await?;
+    let items: Vec<Value> = rows.iter().map(|r| r.to_json()).collect();
     Ok(Json(json!({ "events": items, "count": items.len() })))
 }
 
@@ -952,34 +835,14 @@ pub async fn embed_snippet(
     Path(slug): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let campaign = campaign_for_caller(&state, &slug, &user).await?;
-    let workspace_id = campaign.workspace_id.ok_or_else(|| {
-        AppError::BadRequest(
-            "This campaign has no workspace, so it cannot be embedded.".to_string(),
-        )
-    })?;
-    let address = crate::subdomains::address_for_workspace(&state.db, workspace_id).await?;
-    let label = address
-        .as_ref()
-        .and_then(|a| a.subdomain.clone())
-        .ok_or_else(|| {
-            AppError::BadRequest(
-                "Give this workspace an address first — an embed has to point at your own page."
-                    .to_string(),
-            )
-        })?;
-    let token = crate::embed::sign(&campaign.slug, 30 * 24 * 3600)?;
-    let url = crate::embed::embed_url(&label, &campaign.slug, &token);
-    let iframe = format!(
-        "<iframe src=\"{url}\" title=\"{} campaign\" width=\"100%\" height=\"720\" \
-         style=\"border:0;max-width:720px\" loading=\"lazy\" referrerpolicy=\"no-referrer-when-downgrade\"></iframe>",
-        campaign.name.replace('"', "&quot;")
-    );
+    // ONE builder, shared with the app's MCP tool (crate::embed::campaign_snippet).
+    let snippet = crate::embed::campaign_snippet(&state.db, campaign.id).await?;
     Ok(Json(json!({
-        "campaign": { "id": campaign.id, "slug": campaign.slug, "name": campaign.name },
-        "url": url,
-        "token": token,
-        "expires_in_seconds": 30 * 24 * 3600,
-        "iframe": iframe,
+        "campaign": { "id": campaign.id, "slug": snippet.campaign_slug, "name": snippet.campaign_name },
+        "url": snippet.url,
+        "token": snippet.token,
+        "expires_in_seconds": snippet.expires_in_seconds,
+        "iframe": snippet.iframe,
         "note": "The token is signed and expires in 30 days; regenerate it before it lapses. The page runs on your own workspace address, never on the platform domain.",
     })))
 }

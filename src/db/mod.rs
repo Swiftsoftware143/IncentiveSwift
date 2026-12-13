@@ -6,6 +6,7 @@ pub mod campaigns;
 pub mod contacts;
 pub mod delivery_log;
 pub mod domains;
+pub mod engine;
 pub mod entries;
 pub mod loyalty;
 pub mod plans;
