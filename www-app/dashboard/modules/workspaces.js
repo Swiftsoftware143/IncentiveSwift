@@ -133,7 +133,7 @@ function wsEdit(id) {
     + '<select id="wsEditHome" onchange="wsHomePreview()" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px;background:#fff">'
     + '<option value="">Marketing page (default)</option></select>'
     + '<div id="wsEditHomePreview" role="status" style="font-size:13px;color:#475569;margin-top:6px;min-height:18px"></div>'
-    + '<label for="wsEditRedirect" style="display:block;font-size:13px;font-weight:600;color:#334155;margin:14px 0 6px">Redirect URL (where a dead or expired campaign link goes)</label>'
+    + '<label for="wsEditRedirect" style="display:block;font-size:13px;font-weight:600;color:#334155;margin:14px 0 6px">Redirect URL</label>'
     + '<input type="url" id="wsEditRedirect" maxlength="500" placeholder="https://example.com" style="width:100%;box-sizing:border-box;padding:10px;border:1px solid #e2e8f0;border-radius:8px;font-size:14px">'
     + '<div id="wsEditMsg" role="status" style="font-size:13px;min-height:18px;margin-top:8px"></div>'
     + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px">'
