@@ -43,8 +43,8 @@ pub async fn add_security_headers(req: Request<Body>, next: Next) -> Result<Resp
         headers.insert(
             "Content-Security-Policy",
             HeaderValue::from_static(
-                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-                 connect-src 'self'; frame-ancestors 'none'; form-action 'self'",
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
+                 img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'",
             ),
         );
     }
