@@ -96,6 +96,9 @@ pub mod image_store;
 /// `handlers::integration_schema` and the route registration in `main.rs` are app-specific.
 pub mod integration_schema;
 pub mod iqs_validation;
+/// The in-store tablet kiosk (kanban t_3afd8d6a). Declared here as well as in `main.rs` so the lib
+/// and bin carry the same module tree — the MCP door's `list_tablets` tool calls its shared read.
+pub mod kiosk;
 mod lifecycle_emails;
 mod login_throttle;
 /// The MCP door (10 read-only tools over the customer's own data, scoped to the account that owns

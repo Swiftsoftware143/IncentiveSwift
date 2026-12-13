@@ -301,6 +301,37 @@ label.opt:hover{border-color:var(--brand)}
     window.addEventListener('online', function () { flushQueue(); });
     flushQueue();
   }
+
+  // KIOSK idle reset (kanban t_3afd8d6a): a shared public tablet must wipe a half-typed play and
+  // go back to the attract screen after ~20 seconds with no touch, so the next customer starts
+  // clean and no one's email stays on the glass. Sending `iw-kiosk-done` makes the shell clear
+  // this frame and return to the attract screen.
+  if (KIOSK) {
+    var IDLE_RESET_MS = 20000;
+    var kioskIdleTimer = null;
+    function kioskResetFromIdle() {
+      try {
+        var f = el('playForm');
+        if (f) {
+          var inputs = f.querySelectorAll('input, textarea, select');
+          for (var i = 0; i < inputs.length; i++) { inputs[i].value = ''; }
+        }
+        ['error', 'success'].forEach(function (id) {
+          var n = el(id);
+          if (n) { n.style.display = 'none'; n.textContent = ''; }
+        });
+      } catch (e) { /* the shell clearing the frame is the real wipe; this is best-effort */ }
+      kioskTellParent('iw-kiosk-done');
+    }
+    function kioskBumpIdle() {
+      if (kioskIdleTimer) { clearTimeout(kioskIdleTimer); }
+      kioskIdleTimer = setTimeout(kioskResetFromIdle, IDLE_RESET_MS);
+    }
+    ['pointerdown', 'touchstart', 'keydown', 'input'].forEach(function (evt) {
+      document.addEventListener(evt, kioskBumpIdle, true);
+    });
+    kioskBumpIdle();
+  }
   var el = function (id) { return document.getElementById(id); };
   var campaign = null;
   var theme = {};

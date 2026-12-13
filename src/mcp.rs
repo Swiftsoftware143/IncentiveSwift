@@ -8004,6 +8004,32 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
             },
         );
     }
+
+    // ── list_tablets: the kiosk door (kanban t_3afd8d6a) ────────────────────────────────────────
+    // Read-only: every tablet this account enrolled, with the campaign it shows and when it was
+    // last seen. Calls the SAME function the Tablets screen uses, so the door and the console can
+    // never disagree. A revoked tablet is gone from both.
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_list_tablets",
+                "Every tablet this account has enrolled for in-store kiosk mode: its name, the campaign it is showing, its pairing status, how many plays it took today and in total, and when it was last seen and last played. A revoked (disconnected) tablet is omitted.",
+            ),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let limit = ctx.limit(args.get("limit"), 25, 200);
+                    let account = account_id(&ctx)?;
+                    let rows = crate::kiosk::list_devices_for_account(&pool, account)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let items: Vec<Value> = rows.into_iter().take(limit as usize).collect();
+                    Ok(json!({ "count": items.len(), "items": items }))
+                })
+            },
+        );
+    }
     reg
 }
 

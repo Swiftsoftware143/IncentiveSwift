@@ -66,6 +66,12 @@ const PENDING_TTL_HOURS: i64 = 24;
 /// The stored answer of a submission is small (an entry id, a prize label). Anything larger is not
 /// a replay candidate.
 const REPLAY_BODY_LIMIT: usize = 512 * 1024;
+/// Anti-farming (David's own words: "stops staff or patrons from generating fake referrals for free
+/// food"). A tablet may take a handful of entries per minute and a few dozen per hour; the count
+/// comes from the play ledger, so a replayed queued submission (answered above, never written) is
+/// never counted. Hitting either ceiling refuses the play before the handler runs.
+const KIOSK_PLAYS_PER_MINUTE: i64 = 5;
+const KIOSK_PLAYS_PER_HOUR: i64 = 60;
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 // Credentials
@@ -482,6 +488,31 @@ pub async fn guard(State(state): State<AppState>, req: Request, next: Next) -> R
         }
     }
 
+    // Anti-farming, counted at the door: a handful of entries per minute and a few dozen per hour
+    // per tablet. Replays never reach here (they are answered from the ledger above), so only NEW
+    // plays are counted. A refusal is a plain sentence — no entry is created.
+    let burst: Result<(i64, i64), sqlx::Error> = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE created_at > now() - interval '60 seconds'),
+                count(*) FILTER (WHERE created_at > now() - interval '1 hour')
+           FROM kiosk_submissions WHERE device_id = $1",
+    )
+    .bind(device_id)
+    .fetch_one(&state.db)
+    .await;
+    match burst {
+        Ok((per_min, per_hour)) => {
+            if per_min >= KIOSK_PLAYS_PER_MINUTE || per_hour >= KIOSK_PLAYS_PER_HOUR {
+                return refusal(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "This tablet is taking a short break. Please wait a moment and try again.",
+                );
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "kiosk rate limit lookup failed — running the submission");
+        }
+    }
+
     let res = next.run(req).await;
     if !res.status().is_success() {
         return res;
@@ -641,7 +672,17 @@ pub async fn list_devices(
 ) -> Result<Json<Value>, AppError> {
     let account_id = Uuid::parse_str(&user.account_id)
         .map_err(|_| AppError::Unauthorized("Your session names no account.".to_string()))?;
+    let devices = list_devices_for_account(&state.db, account_id).await?;
+    Ok(Json(json!({ "devices": devices })))
+}
 
+/// The ONE read the Tablets screen and the MCP door share, so the console and the door can never
+/// disagree about a tablet (the same function the old door copy duplicated and let drift). Returns
+/// the same objects `list_devices` serves, keyed by the caller's own account id.
+pub async fn list_devices_for_account(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<Vec<Value>, AppError> {
     let devices = sqlx::query_as::<_, DeviceRow>(
         "SELECT id, account_id, workspace_id, campaign_id, name, pairing_code,
                 pairing_expires_at, token_hint, status, last_seen_at, last_play_at, paired_at
@@ -650,7 +691,7 @@ pub async fn list_devices(
           ORDER BY created_at DESC",
     )
     .bind(account_id)
-    .fetch_all(&state.db)
+    .fetch_all(pool)
     .await?;
 
     let mut out = Vec::with_capacity(devices.len());
@@ -659,7 +700,7 @@ pub async fn list_devices(
             Some(cid) => {
                 sqlx::query_as("SELECT name, status FROM campaigns WHERE id = $1")
                     .bind(cid)
-                    .fetch_optional(&state.db)
+                    .fetch_optional(pool)
                     .await?
             }
             None => None,
@@ -669,13 +710,13 @@ pub async fn list_devices(
               WHERE device_id = $1 AND created_at >= date_trunc('day', now())",
         )
         .bind(d.id)
-        .fetch_one(&state.db)
+        .fetch_one(pool)
         .await
         .unwrap_or(0);
         let plays_total: i64 =
             sqlx::query_scalar("SELECT count(*) FROM kiosk_submissions WHERE device_id = $1")
                 .bind(d.id)
-                .fetch_one(&state.db)
+                .fetch_one(pool)
                 .await
                 .unwrap_or(0);
         out.push(json!({
@@ -694,7 +735,7 @@ pub async fn list_devices(
         }));
     }
 
-    Ok(Json(json!({ "devices": out })))
+    Ok(out)
 }
 
 #[derive(Deserialize)]

@@ -1787,12 +1787,13 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <ul>
       <li><strong>Campaign Active / Paused</strong> — the campaign itself. Paused refuses on <em>every</em> surface (phone link, embed, full page and tablet) and keeps every entry and result. Resuming carries on where it left off.</li>
       <li><strong>Tablets on / off</strong> (<code>campaigns.kiosk_enabled</code>) — this campaign on tablets only. The tablet shows a branded "Not available right now" screen and returns to its attract screen; phones, embeds and full pages keep working. Data is untouched.</li>
-      <li><strong>Disconnect</strong> — one device. Its token stops working on its next check-in. The campaign and its data are not touched.</li>
+      <li><strong>Disconnect</strong> — one device. Its token stops working on its next check-in, and the tablet stops accepting entries straight away. The campaign and its data are not touched.</li>
     </ul>
     <h3>Re-pointing, offline plays and data retention</h3>
     <ul>
       <li><strong>Re-pointing</strong> a tablet at another campaign changes only what the screen shows next. Entries, leads, tags and results stay attached to the campaign they happened on and stay reportable.</li>
       <li><strong>A dropped connection never loses a play.</strong> The player writes each play to the tablet's own storage with a client reference before it calls the server, and retries with the same reference — the server's unique <code>(device_id, client_ref)</code> row turns a retry into a replay instead of a second entry. A service worker keeps the shell and player on the device so the screen still paints offline.</li>
+      <li><strong>It resets itself between customers.</strong> After about 20 seconds with no touch the tablet clears whatever was typed and returns to its attract screen, so the next customer starts clean and no one's email or details stay on the glass.</li>
       <li><strong>Nothing is deleted by switching.</strong> Only deleting a campaign removes its data. Disconnecting a tablet, pausing it, or pointing it elsewhere removes no entries, leads or results.</li>
       <li><strong>Locking the tablet</strong> to the page is a device setting: Guided Access (iPad) or screen pinning / kiosk mode (Android). The app cannot do that remotely, and the guide tells the owner so.</li>
     </ul>
