@@ -576,6 +576,26 @@ async fn send_job(state: &AppState, job: &Job) -> Result<SendOk, AppError> {
                 rendered,
             })
         }
+        "marketing_boost" => {
+            // The portfolio gate already ran above; the connector then refuses cleanly if there
+            // is no key yet, and records the provider outcome on the win row. On success the row
+            // says "sent to Marketing Boost" — never "delivered".
+            let outcome = super::marketing_boost::deliver(
+                state,
+                job.tenant_id,
+                &job.reward_name,
+                job.value_cents,
+                job.contact_id,
+                job.recipient_email.as_deref(),
+                job.campaign_id,
+            )
+            .await?;
+            Ok(SendOk {
+                status: "sent".into(),
+                claim_url: None,
+                rendered: outcome,
+            })
+        }
         other => Err(AppError::Internal(format!(
             "Unknown reward delivery kind '{other}'"
         ))),

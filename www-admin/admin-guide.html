@@ -1071,6 +1071,12 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     (<code>incentiveswift_list_rewards</code>, <code>incentiveswift_list_reward_deliveries</code>,
     <code>incentiveswift_approve_reward_delivery</code>).</p>
   </div>
+  <div class="card">
+    <h3 id="marketing-boost">Marketing Boost &mdash; hotel cards &amp; dining vouchers</h3>
+    <p>Every workspace starts with <strong>eight standard rewards</strong>: four <strong>hotel savings cards</strong> ($100, $200, $300, $500) and four <strong>dining vouchers</strong> ($25, $50, $100, $200). On a portfolio account these are delivered by <strong>Marketing Boost</strong>, which emails the card to the address the winner provided.</p>
+    <p>The connection is per account and lives on the <strong>Integration Center &rarr; Marketing Boost</strong> screen: paste the API key (stored encrypted, never shown back), check the <strong>sender</strong>, set the <strong>business number</strong> the account's cards are issued under, then press <strong>Test</strong>. The same state is readable over MCP (<code>incentiveswift_marketing_boost_status</code>), which never returns the key.</p>
+    <p>The console records the outcome as <strong>sent to Marketing Boost</strong> &mdash; never <em>delivered</em> &mdash; because Marketing Boost mails the card itself and sends back no receipt or claim link. <strong>Marketing Boost delivery is portfolio-accounts only</strong>: on any other account the eight rewards are shown on the win screen instead.</p>
+  </div>
 </section>
 
 <!-- ── SCREEN REFERENCE (kanban t_d45a9d46) ─────────────────────────────────────────────────────

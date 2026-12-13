@@ -793,6 +793,81 @@ const IntegrationModal = ({ st, show, hide, save }) => {
   </div>`;
 };
 
+// ---- MARKETING BOOST (reward delivery) ----
+
+const MarketingBoost = () => {
+  const st = viewState('marketing-boost', { cfg: null, loaded: false, msg: null, err: null, busy: false, testing: false, test: null, business: '', key: '' });
+  const load = async () => {
+    try { st.cfg = await API.get('/marketing-boost/config'); }
+    catch (e) { st.err = e.message; }
+    st.loaded = true; renderApp();
+  };
+  if (!st._loaded) { st._loaded = true; load(); }
+
+  const save = async () => {
+    st.busy = true; st.msg = null; st.err = null; renderApp();
+    try {
+      const body = {};
+      const bn = (st.business || '').trim();
+      if (bn && bn !== (st.cfg && st.cfg.business_number)) body.business_number = bn;
+      const k = (st.key || '').trim();
+      if (k) body.api_key = k;
+      st.cfg = await API.put('/marketing-boost/config', body);
+      st.msg = 'Saved.'; st.key = '';
+    } catch (e) { st.err = e.message; }
+    st.busy = false; renderApp();
+  };
+
+  const test = async () => {
+    st.testing = true; st.test = null; renderApp();
+    try { st.test = await API.post('/marketing-boost/config/test', {}); }
+    catch (e) { st.test = { ok: false, message: e.message }; }
+    st.testing = false; renderApp();
+  };
+
+  const card = (title, body) => html`<div class="card" style="margin-bottom:16px">${title ? html`<h3 class="font-semibold text-gray-700 mb-1">${title}</h3>` : null}${body}</div>`;
+
+  if (st.loaded && st.cfg && !st.cfg.is_portfolio) {
+    return card('Marketing Boost', html`<p style="color:#b45309">Marketing Boost is only available on portfolio accounts.</p>`);
+  }
+
+  const cfg = st.cfg || {};
+  return html`
+    <div style="max-width:720px">
+      <h2 class="text-lg font-bold text-gray-800" style="margin-bottom:14px">Integration Center → Marketing Boost</h2>
+      ${st.err ? html`<div style="margin-bottom:12px;padding:10px 14px;border:1px solid #fecaca;background:#fef2f2;color:#991b1b;border-radius:8px;font-size:13px">${st.err}</div>` : null}
+      ${st.msg ? html`<div style="margin-bottom:12px;padding:10px 14px;border:1px solid #bbf7d0;background:#f0fdf4;color:#166534;border-radius:8px;font-size:13px">${st.msg}</div>` : null}
+
+      ${card('Connection', html`
+        <div style="display:flex;gap:22px;flex-wrap:wrap">
+          <div><div style="font-size:11px;color:#64748b;font-weight:700;letter-spacing:.06em">SENDER</div><div style="font-size:15px;font-weight:600">${cfg.sender || '3822-4706'}</div><div style="font-size:12px;color:#64748b">same for every account</div></div>
+          <div><div style="font-size:11px;color:#64748b;font-weight:700;letter-spacing:.06em">BUSINESS</div><div style="font-size:15px;font-weight:600">${cfg.business_number || '6111'}</div><div style="font-size:12px;color:#64748b">${cfg.business_label || 'this account'}</div></div>
+          <div><div style="font-size:11px;color:#64748b;font-weight:700;letter-spacing:.06em">API KEY</div><div style="font-size:15px;font-weight:600">${cfg.key_set ? html`Set ${cfg.key_hint || ''}` : html`<span style="color:#b45309">Not set</span>`}</div></div>
+        </div>
+      `)}
+
+      ${card('Business number', html`
+        <p style="font-size:13px;color:#475569;margin-bottom:8px">The number this account's cards are issued under. Shown as <strong>${cfg.business_label || 'this account'}</strong>.</p>
+        <input class="input" style="max-width:220px" placeholder="6111" value=${st.business || cfg.business_number || ''} onInput=${e => { st.business = e.target.value; }} />
+      `)}
+
+      ${card('API key', html`
+        <p style="font-size:13px;color:#475569;margin-bottom:8px">Paste a new key to store it (encrypted at rest) or rotate the current one. The key is never shown back in full — only that one is set.</p>
+        <input class="input" type="password" autocomplete="new-password" style="max-width:360px" placeholder="Paste the Marketing Boost API key" value=${st.key} onInput=${e => { st.key = e.target.value; }} />
+      `)}
+
+      <div style="display:flex;gap:10px;margin-bottom:16px">
+        <button class="btn" onClick=${save} disabled=${st.busy}>${st.busy ? 'Saving…' : 'Save'}</button>
+        <button class="btn" onClick=${test} disabled=${st.testing} style="background:0 0;border:1px solid #cbd5e1;color:#475569">${st.testing ? 'Testing…' : 'Test'}</button>
+      </div>
+
+      ${st.test ? html`<div style="padding:10px 14px;border:1px solid ${st.test.ok ? '#bbf7d0' : '#fecaca'};background:${st.test.ok ? '#f0fdf4' : '#fef2f2'};color:${st.test.ok ? '#166534' : '#991b1b'};border-radius:8px;font-size:13px">${st.test.message}</div>` : null}
+
+      <p style="font-size:12px;color:#64748b">A win on a hotel card or dining voucher is handed to Marketing Boost, which emails the card itself. The console records <em>sent to Marketing Boost</em>, not <em>delivered</em>, because the provider mails the card and sends back no receipt.</p>
+    </div>
+  `;
+};
+
 // ---- TAGS ----
 
 register({
@@ -802,6 +877,12 @@ register({
     "id": "integration",
     "label": "Integration Center",
     "icon": "\ud83d\udd17"
+  },
+  {
+    "order": 16.5,
+    "id": "marketing-boost",
+    "label": "Marketing Boost",
+    "icon": "\ud83d\udcc8"
   },
   {
     "order": 17,
@@ -824,7 +905,7 @@ register({
     "icon": "\ud83e\udd16"
   }
 ],
-  views: { 'integration': IntegrationCenter, 'payment-providers': PaymentProviders, 'email-provider': EmailProvider, 'mcp': Mcp },
+  views: { 'integration': IntegrationCenter, 'marketing-boost': MarketingBoost, 'payment-providers': PaymentProviders, 'email-provider': EmailProvider, 'mcp': Mcp },
 });
 
 
@@ -835,5 +916,6 @@ Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   "integration": { title: "Integration Center", desc: "Connect IncentiveSwift to your other tools so leads and rewards flow automatically.", actions: ["Review the available connections", "Connect one"] , guideHref: '/admin-guide.html#integration' },
   "payment-providers": { title: "Payment Providers", desc: "The Stripe or PayPal account you collect through, and the webhook signing secret your account's inbound payment events are verified with — every account's own secret authenticates its own deliveries. The keys are never shown back in full; the Encrypted column states whether the saved copy is encrypted at rest.", actions: ["Add your Stripe or PayPal keys", "Replace a stored key by typing a new one", "Mark a provider inactive to take it out of use", "Test a key before you rely on it"] , guideHref: '/admin-guide.html#payment-providers' },
   "email-provider": { title: "Email Provider", desc: "The platform-wide mail server every outgoing message goes through: its host, port, credentials and the from-address, with a Test button that sends one message. Changing it here changes the sender for every account on this deployment.", actions: ["Review the current mail server", "Send a test message", "Save a change"] , guideHref: '/admin-guide.html#email-provider' },
-  "mcp": { title: "MCP (AI assistant access)", desc: "The connection an AI assistant uses to read and act on this account through the Model Context Protocol. Your console key is shown once and can be copied here; an assistant uses it as a bearer token against the MCP endpoint, and it carries the same permissions as the operator signed in.", actions: ["Show your MCP key", "Copy it into the assistant's configuration", "Replace the key if it has been shared by mistake"] , guideHref: '/admin-guide.html#mcp' }
+  "mcp": { title: "MCP (AI assistant access)", desc: "The connection an AI assistant uses to read and act on this account through the Model Context Protocol. Your console key is shown once and can be copied here; an assistant uses it as a bearer token against the MCP endpoint, and it carries the same permissions as the operator signed in.", actions: ["Show your MCP key", "Copy it into the assistant's configuration", "Replace the key if it has been shared by mistake"] , guideHref: '/admin-guide.html#mcp' },
+  "marketing-boost": { title: "Marketing Boost", desc: "Reward delivery for hotel cards and dining vouchers. Paste your Marketing Boost API key here (stored encrypted, never shown back), check the sender and the business number your cards are issued under, and press Test. A win is recorded as sent to Marketing Boost — the provider mails the card, so it is never 'delivered'.", actions: ["Paste or rotate the API key", "Set the account's business number", "Press Test to prove the key works"] , guideHref: '/admin-guide.html#marketing-boost' }
 });

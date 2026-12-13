@@ -7206,7 +7206,7 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         reg = reg.with_fn(
             ToolSpec::read(
                 "incentiveswift_list_rewards",
-                "The workspace REWARD BANK: every reward defined once for this workspace, with its value, how it is delivered (email / claim_link / webhook / none), stock and whether it needs approval. Campaigns and points tiers refer to these by id, so a reward is wired once and reused everywhere.",
+                "The workspace REWARD BANK: every reward defined once for this workspace, with its value, how it is delivered (email / claim_link / webhook / none / marketing_boost), stock and whether it needs approval. Campaigns and points tiers refer to these by id, so a reward is wired once and reused everywhere.",
             ),
             move |ctx, args| {
                 let pool = pool.clone();
@@ -7275,11 +7275,68 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         );
     }
     {
+        // Marketing Boost reward delivery connection (read-only): whether the account is wired,
+        // the sender and the business number — never the key.
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_marketing_boost_status",
+                "The account's Marketing Boost reward delivery connection: whether it is configured (a key is stored), the constant sender id, the account's business number, and whether the account is a portfolio account (Marketing Boost is portfolio-only). Never returns the API key.",
+            ),
+            move |ctx, _args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let is_portfolio: bool =
+                        sqlx::query_scalar("SELECT is_portfolio FROM accounts WHERE id = $1")
+                            .bind(account)
+                            .fetch_optional(&pool)
+                            .await
+                            .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                            .unwrap_or(false);
+                    let (sender, business_number) = match sqlx::query(
+                        "SELECT sender, business_number FROM marketing_boost_config WHERE account_id = $1",
+                    )
+                    .bind(account)
+                    .fetch_optional(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                    {
+                        Some(r) => (
+                            r.get::<String, _>("sender"),
+                            r.get::<String, _>("business_number"),
+                        ),
+                        None => (
+                            crate::rewards::marketing_boost::SENDER.to_string(),
+                            crate::rewards::marketing_boost::DEFAULT_BUSINESS_NUMBER.to_string(),
+                        ),
+                    };
+                    // A key is "configured" when a non-empty ciphertext row exists — the plaintext
+                    // is never read, let alone returned.
+                    let key_set: bool = sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT 1 FROM provider_keys WHERE account_id = $1 \
+                         AND provider = 'marketing_boost' AND is_active = true AND btrim(api_key) <> '')",
+                    )
+                    .bind(account)
+                    .fetch_one(&pool)
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    Ok(json!({
+                        "configured": key_set,
+                        "is_portfolio": is_portfolio,
+                        "sender": sender,
+                        "business_number": business_number,
+                    }))
+                })
+            },
+        );
+    }
+    {
         let pool = pool.clone();
         reg = reg.with_fn(
             ToolSpec::write(
                 "incentiveswift_create_reward",
-                "Define a reward ONCE in this workspace's reward bank. kind is certificate, coupon, points or custom. delivery_kind is email, claim_link, webhook or none; claim_link and webhook need delivery_integration_id (see incentiveswift_list_rewards destinations via the console Integrations page). inventory_cap limits stock across every campaign that uses it (omit for unlimited). auto_deliver=false always asks the owner before sending.",
+                "Define a reward ONCE in this workspace's reward bank. kind is certificate, coupon, points or custom. delivery_kind is email, claim_link, webhook, none or marketing_boost; claim_link and webhook need delivery_integration_id (see incentiveswift_list_rewards destinations via the console Integrations page), and marketing_boost is portfolio-accounts only (hotel cards and dining vouchers sent by email). inventory_cap limits stock across every campaign that uses it (omit for unlimited). auto_deliver=false always asks the owner before sending.",
             )
             .schema(json!({
                 "type": "object",
@@ -7314,9 +7371,9 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                         ));
                     }
                     let delivery_kind = args.get("delivery_kind").and_then(|v| v.as_str()).unwrap_or("none");
-                    if !["email", "claim_link", "webhook", "none"].contains(&delivery_kind) {
+                    if !["email", "claim_link", "webhook", "none", "marketing_boost"].contains(&delivery_kind) {
                         return Err(ToolError::Invalid(
-                            "delivery_kind must be email, claim_link, webhook or none".into(),
+                            "delivery_kind must be email, claim_link, webhook, none or marketing_boost".into(),
                         ));
                     }
                     let integration: Option<Uuid> = match args.get("delivery_integration_id").and_then(|v| v.as_str()) {
@@ -7398,9 +7455,9 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     let cents = args.get("value_cents").and_then(|v| v.as_i64()).map(|v| v.max(0) as i32);
                     let kind = args.get("delivery_kind").and_then(|v| v.as_str());
                     if let Some(k) = kind {
-                        if !["email", "claim_link", "webhook", "none"].contains(&k) {
+                        if !["email", "claim_link", "webhook", "none", "marketing_boost"].contains(&k) {
                             return Err(ToolError::Invalid(
-                                "delivery_kind must be email, claim_link, webhook or none".into(),
+                                "delivery_kind must be email, claim_link, webhook, none or marketing_boost".into(),
                             ));
                         }
                     }

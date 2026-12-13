@@ -2103,6 +2103,17 @@ fn build_router(state: state::AppState) -> Router {
             "/api/v1/marketing-boost/destinations",
             get(handlers::marketing_boost_handler::get_destinations),
         )
+        // Marketing Boost reward delivery config (Integration Center -> Marketing Boost): the
+        // account's sender, business number and encrypted key (never echoed back).
+        .route(
+            "/api/v1/marketing-boost/config",
+            get(handlers::marketing_boost_handler::get_config)
+                .put(handlers::marketing_boost_handler::set_config),
+        )
+        .route(
+            "/api/v1/marketing-boost/config/test",
+            post(handlers::marketing_boost_handler::test_config),
+        )
         // Campaign wins / admin routes
         .route(
             "/api/v1/campaigns/:slug/clone",

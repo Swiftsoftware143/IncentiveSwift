@@ -30,6 +30,7 @@
 //! exactly as it did before this module existed.
 
 pub mod delivery;
+pub mod marketing_boost;
 
 use crate::access::claims::{claims_middleware, Claims};
 use crate::error::{ApiResult, AppError};
@@ -258,10 +259,23 @@ pub async fn seed_standard(
     tid: Uuid,
     workspace_id: Uuid,
 ) -> Result<(), AppError> {
+    // A portfolio account's eight standard hotel/dining rewards are delivered by Marketing Boost;
+    // every other account keeps them on-screen only ('none'). The connection is per-account, so
+    // the seed reads the account's own flag once and stamps the whole set.
+    let is_portfolio: bool = sqlx::query_scalar("SELECT is_portfolio FROM accounts WHERE id = $1")
+        .bind(tid)
+        .fetch_optional(&state.db)
+        .await?
+        .unwrap_or(false);
+    let delivery_kind = if is_portfolio {
+        "marketing_boost"
+    } else {
+        "none"
+    };
     for (name, cents) in STANDARD_REWARDS {
         sqlx::query(
             "INSERT INTO rewards (tenant_id, workspace_id, name, kind, value_cents, delivery_kind, auto_deliver) \
-             SELECT $1,$2,$3,'certificate',$4,'none',true \
+             SELECT $1,$2,$3,'certificate',$4,$5,true \
              WHERE NOT EXISTS ( \
                  SELECT 1 FROM rewards WHERE workspace_id = $2 AND lower(name) = lower($3) \
              )",
@@ -270,6 +284,7 @@ pub async fn seed_standard(
         .bind(workspace_id)
         .bind(name)
         .bind(cents)
+        .bind(delivery_kind)
         .execute(&state.db)
         .await?;
     }
@@ -342,9 +357,9 @@ async fn validate_delivery(
     template: Option<Uuid>,
 ) -> Result<(), AppError> {
     ensure_marketing_boost_portfolio(state, tid, kind).await?;
-    if !["email", "claim_link", "webhook", "none"].contains(&kind) {
+    if !["email", "claim_link", "webhook", "none", "marketing_boost"].contains(&kind) {
         return Err(AppError::BadRequest(
-            "Delivery must be email, claim_link, webhook or none.".into(),
+            "Delivery must be email, claim_link, webhook, none or marketing_boost.".into(),
         ));
     }
     if kind == "claim_link" || kind == "webhook" {
