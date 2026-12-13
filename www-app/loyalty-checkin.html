@@ -146,6 +146,14 @@ button:disabled{opacity:.6;cursor:not-allowed}
       <div class="share-btns" id="shareBtns"></div>
       <div class="share-stats" id="shareStats"></div>
     </div>
+    <!-- Rewards this member can claim with their points (loyalty points redemption). Rendered
+         only once the member's referral handle is known (after a check-in, or from their own
+         card link `?ref=<code>`), and only when the business has priced a reward in points. -->
+    <div class="share" id="redeemBlock" style="display:none">
+      <div class="share-h">Spend your points</div>
+      <p class="share-p" id="redeemBalance"></p>
+      <div id="redeemList"></div>
+    </div>
     <div class="share-stats" id="visitNote" style="display:none"></div>
   </div>
 </div>
@@ -252,6 +260,7 @@ button:disabled{opacity:.6;cursor:not-allowed}
         // the programme document below — whichever fetch lands first calls `renderVisitNote`.
         visitReply = res.data || {};
         renderVisitNote();
+        loadRedeemable(ref);
       })
       .catch(function () {});
   })();
@@ -441,6 +450,82 @@ button:disabled{opacity:.6;cursor:not-allowed}
         shareStats(code);
       }
 
+      // ── SPEND POINTS (loyalty points redemption) ──────────────────────────────────────────────
+      // The member's own referral code is the handle; the list comes from the SAME server function
+      // the console/MCP door reads, so a reward with no points price simply never appears. A claim
+      // key is minted once per reward and reused across taps, so a double-tap is one deduction.
+      var redeemKeys = {};
+      function loadRedeemable(code) {
+        if (!code) return;
+        fetch(api + '/loyalty/points/rewards?referral_code=' + encodeURIComponent(code))
+          .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, data: j }; }); })
+          .then(function (out) {
+            var data = out.data || {};
+            if (!out.ok || !Array.isArray(data.rewards) || data.rewards.length === 0) return;
+            var cur = data.currency || (progDoc && progDoc.currency_name) || 'points';
+            el('redeemBalance').textContent = 'You have ' + data.balance + ' ' + cur + '.';
+            var list = el('redeemList');
+            list.innerHTML = '';
+            data.rewards.forEach(function (r) {
+              var row = document.createElement('div');
+              row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid #eef2f7;';
+              var info = document.createElement('div');
+              var nm = document.createElement('div');
+              nm.textContent = r.name;
+              nm.style.fontWeight = '600';
+              var px = document.createElement('div');
+              px.textContent = r.points_price + ' ' + cur + (r.value_label ? ' · ' + r.value_label : '');
+              px.style.cssText = 'color:#64748b;font-size:13px;';
+              info.appendChild(nm); info.appendChild(px);
+              var blocked = r.sold_out ? 'Sold out' : (r.points_price > data.balance ? ('You need ' + (r.points_price - data.balance) + ' more points') : null);
+              if (!blocked) {
+                if (!redeemKeys[r.id]) {
+                  redeemKeys[r.id] = 'claim-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + '-' + String(r.id);
+                }
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = 'Redeem';
+                btn.className = 'btn';
+                btn.onclick = function () {
+                  if (btn.disabled) return;
+                  btn.disabled = true; btn.textContent = 'Redeeming…';
+                  fetch(api + '/loyalty/points/redeem', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ referral_code: code, reward_id: r.id, claim_key: redeemKeys[r.id] })
+                  })
+                    .then(function (rr) { return rr.json().then(function (jj) { return { ok: rr.ok, data: jj }; }); })
+                    .then(function (oo) {
+                      var o = oo.data || {};
+                      if (!oo.ok) {
+                        el('error').textContent = o.error || o.message || 'Could not redeem that reward.';
+                        el('error').style.display = 'block';
+                        btn.disabled = false; btn.textContent = 'Redeem';
+                        return;
+                      }
+                      el('error').style.display = 'none';
+                      el('success').textContent = (o.reward_name || 'Reward') + ' — ' + (o.message || '') +
+                        (o.new_balance != null ? ' You now have ' + o.new_balance + ' ' + cur + '.' : '');
+                      el('success').style.display = 'block';
+                      delete redeemKeys[r.id];
+                      loadRedeemable(code);
+                    })
+                    .catch(function () { btn.disabled = false; btn.textContent = 'Redeem'; });
+                };
+                row.appendChild(info); row.appendChild(btn);
+              } else {
+                var why = document.createElement('div');
+                why.textContent = blocked;
+                why.style.cssText = 'color:#b45309;font-size:13px;';
+                row.appendChild(info); row.appendChild(why);
+              }
+              list.appendChild(row);
+            });
+            el('redeemBlock').style.display = 'block';
+          })
+          .catch(function () {});
+      }
+
       el('checkinForm').addEventListener('submit', function (e) {
         e.preventDefault();
         var btn = el('btn');
@@ -531,6 +616,8 @@ button:disabled{opacity:.6;cursor:not-allowed}
             // The member's code now exists, so their sharing link can be shown. Rendering AFTER
             // the award means the balance, the rung and the sharing card always agree.
             renderShare(b.referral_code);
+            // And the rewards they can now spend those points on.
+            loadRedeemable(b.referral_code);
           })
           .catch(function () { fail('Something went wrong. Please try again.'); btn.disabled = false; btn.textContent = 'Check in & earn points'; });
       });
@@ -590,7 +677,7 @@ button:disabled{opacity:.6;cursor:not-allowed}
 <script>/* Inline guide for this page (kanban t_d45a9d46): the entry lives with the page it
    describes, and guideHref opens the matching section of the product guide. */
 window.appGuidePages = window.appGuidePages || {};
-Object.assign(window.appGuidePages, {"/loyalty-checkin.html": {"title": "Loyalty check-in", "desc": "A member's own page for one loyalty programme: the programme's name, the points that member holds, and the box where a code from the business is added to those points. The name and the points are read from the rewards service, and a code that is refused comes back with the reason rather than a silent failure.", "actions": ["See your points for this programme", "Enter the code your business gave you", "Read the confirmation, or the reason a code was refused"], "guideHref": "https://app.incentiveswift.com/guide.html#loyalty-overview"}});</script>
+Object.assign(window.appGuidePages, {"/loyalty-checkin.html": {"title": "Loyalty check-in", "desc": "A member's own page for one loyalty programme: the programme's name, the points that member holds, the rewards they can spend those points on, and the box where a code from the business is added to those points. The name, points and rewards are read from the rewards service, and a code that is refused comes back with the reason rather than a silent failure.", "actions": ["See your points for this programme", "Redeem a reward with your points, or see why it is sold out", "Enter the code your business gave you", "Read the confirmation, or the reason a code was refused"], "guideHref": "https://app.incentiveswift.com/guide.html#loyalty-points-redemption"}});</script>
 <script src="/inline-guide-widget.js?v=20261202a"></script>
 <script>/* the same file is served at /loyalty-checkin/<slug>, so the path the widget keys on is pinned to this
    page's own entry instead of varying with the slug. */

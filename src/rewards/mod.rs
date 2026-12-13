@@ -36,14 +36,14 @@ use crate::access::claims::{claims_middleware, Claims};
 use crate::error::{ApiResult, AppError};
 use crate::state::AppState;
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     middleware,
     routing::{get, patch, post},
     Extension, Json, Router,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::Row;
+use sqlx::{FromRow, Row};
 use uuid::Uuid;
 
 pub fn router(state: AppState) -> Router<AppState> {
@@ -107,6 +107,7 @@ fn reward_json(r: &sqlx::postgres::PgRow) -> Value {
         "name": r.get::<String, _>("name"),
         "kind": r.get::<String, _>("kind"),
         "value_cents": r.get::<i32, _>("value_cents"),
+        "points_price": r.get::<Option<i32>, _>("points_price"),
         "delivery_kind": r.get::<String, _>("delivery_kind"),
         "delivery_integration_id": r.get::<Option<Uuid>, _>("delivery_integration_id"),
         "integration_name": r.get::<Option<String>, _>("integration_name"),
@@ -131,7 +132,7 @@ async fn reward_row(
     id: Uuid,
 ) -> Result<sqlx::postgres::PgRow, AppError> {
     sqlx::query(
-        "SELECT r.id, r.workspace_id, r.name, r.kind, r.value_cents, r.delivery_kind, \
+        "SELECT r.id, r.workspace_id, r.name, r.kind, r.value_cents, r.points_price, r.delivery_kind, \
          r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
          r.delivery_subject, r.delivery_body, r.claim_link_path, r.inventory_cap, r.inventory_used, \
          r.auto_deliver, r.is_active, r.created_at \
@@ -166,7 +167,7 @@ pub async fn list_rewards(
             .await?;
 
     let rows = sqlx::query(
-        "SELECT r.id, r.workspace_id, r.name, r.kind, r.value_cents, r.delivery_kind, \
+        "SELECT r.id, r.workspace_id, r.name, r.kind, r.value_cents, r.points_price, r.delivery_kind, \
          r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
          r.delivery_subject, r.delivery_body, r.claim_link_path, r.inventory_cap, r.inventory_used, \
          r.auto_deliver, r.is_active, r.created_at \
@@ -303,6 +304,10 @@ pub struct RewardInput {
     pub delivery_body: Option<String>,
     pub claim_link_path: Option<String>,
     pub inventory_cap: Option<i64>,
+    /// Points a member spends to redeem this reward. `None` = not redeemable for points.
+    /// The DOUBLE Option distinguishes "absent" (leave the stored value alone on PATCH) from
+    /// "explicitly null" (clear the price, making the reward not redeemable for points).
+    pub points_price: Option<Option<i64>>,
     pub auto_deliver: Option<bool>,
     pub is_active: Option<bool>,
 }
@@ -311,6 +316,19 @@ fn blank_to_none(v: &Option<String>) -> Option<String> {
     v.as_ref()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+/// A points price is a positive integer, or NULL (not redeemable for points). A non-positive
+/// number is refused with the sentence the owner reads.
+fn checked_points_price(v: Option<i64>) -> Result<Option<i32>, AppError> {
+    match v {
+        None => Ok(None),
+        Some(n) if n > 0 => Ok(Some(n as i32)),
+        Some(_) => Err(AppError::BadRequest(
+            "A points price must be at least 1 point — leave it blank to make the reward not redeemable for points."
+                .into(),
+        )),
+    }
 }
 
 /// A `delivery_kind` that asks for Marketing Boost reward delivery, in any spelling the
@@ -425,12 +443,13 @@ pub async fn create_reward(
         .as_deref()
         .and_then(|s| Uuid::parse_str(s.trim()).ok());
     validate_delivery(&state, tid, &delivery_kind, integration, template).await?;
+    let points_price = checked_points_price(body.points_price.flatten())?;
 
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO rewards (tenant_id, workspace_id, name, kind, value_cents, delivery_kind, \
              delivery_integration_id, delivery_template_id, delivery_subject, delivery_body, \
-             claim_link_path, inventory_cap, auto_deliver) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id",
+             claim_link_path, inventory_cap, auto_deliver, points_price) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id",
     )
     .bind(tid)
     .bind(workspace_id)
@@ -445,6 +464,7 @@ pub async fn create_reward(
     .bind(blank_to_none(&body.claim_link_path))
     .bind(body.inventory_cap.map(|v| v as i32))
     .bind(body.auto_deliver.unwrap_or(true))
+    .bind(points_price)
     .fetch_one(&state.db)
     .await?;
 
@@ -485,12 +505,19 @@ pub async fn update_reward(
     };
     validate_delivery(&state, tid, &delivery_kind, integration, template).await?;
 
+    // Absent = leave alone; an explicit null clears the price (not redeemable for points);
+    // a number sets it. Non-positive numbers are refused by the shared validator.
+    let points_price: Option<i32> = match body.points_price {
+        Some(inner) => checked_points_price(inner)?,
+        None => current.get::<Option<i32>, _>("points_price"),
+    };
+
     sqlx::query(
         "UPDATE rewards SET name = $2, kind = $3, value_cents = $4, delivery_kind = $5, \
              delivery_integration_id = $6, delivery_template_id = $7, delivery_subject = $8, \
              delivery_body = $9, claim_link_path = $10, inventory_cap = $11, \
-             auto_deliver = $12, is_active = $13, updated_at = now() \
-         WHERE id = $1 AND tenant_id = $14",
+             auto_deliver = $12, is_active = $13, points_price = $14, updated_at = now() \
+         WHERE id = $1 AND tenant_id = $15",
     )
     .bind(id)
     .bind(blank_to_none(&body.name).unwrap_or_else(|| current.get::<String, _>("name")))
@@ -533,6 +560,7 @@ pub async fn update_reward(
         body.is_active
             .unwrap_or_else(|| current.get::<bool, _>("is_active")),
     )
+    .bind(points_price)
     .bind(tid)
     .execute(&state.db)
     .await?;
@@ -896,4 +924,407 @@ pub async fn test_delivery(
         .filter(|s| !s.is_empty());
     let result = delivery::send_test(&state, tid, id, to.as_deref()).await?;
     Ok(Json(result))
+}
+
+// ---------------------------------------------------------------------------
+// Points redemption — a member buys a bank reward with loyalty points
+// ---------------------------------------------------------------------------
+//
+// A member's points live in `loyalty_members.points_balance` (the check-in engine writes them).
+// Redemption is ONE transaction: lock the reward (stock is serialised), check the balance, deduct
+// the points once, increment `inventory_used` once, write one `reward_deliveries` outbox row (the
+// SAME queue a campaign win uses), and write one `point_redemptions` claim row. The
+// UNIQUE(tenant_id, claim_key) on that claim row is the idempotency backstop: a repeated claim
+// answers the first claim, never a second deduction and never a second delivery.
+
+/// A bank reward as the points-redeemable list shows it. `points_price` is non-null by the WHERE
+/// clause of the ONE query that builds these.
+#[derive(FromRow)]
+pub struct PointsReward {
+    pub id: Uuid,
+    pub name: String,
+    pub kind: String,
+    pub value_cents: i32,
+    pub points_price: i32,
+    pub inventory_cap: Option<i32>,
+    pub inventory_used: i32,
+    pub is_active: bool,
+}
+
+/// The ONE seam the member-facing list and the MCP tool both call: the account's default workspace
+/// and the active rewards in it that carry a points price. No second implementation exists.
+pub async fn points_redeemable(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+) -> Result<(Uuid, Vec<PointsReward>), AppError> {
+    let workspace = crate::subdomains::default_workspace(pool, account_id)
+        .await?
+        .ok_or_else(|| {
+            AppError::Conflict(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.to_string())
+        })?;
+    let rewards = sqlx::query_as::<_, PointsReward>(
+        "SELECT id, name, kind, value_cents, points_price, inventory_cap, inventory_used, is_active \
+           FROM rewards \
+          WHERE workspace_id = $1 AND tenant_id = $2 \
+            AND is_active = true AND points_price IS NOT NULL \
+          ORDER BY points_price ASC, lower(name)",
+    )
+    .bind(workspace)
+    .bind(account_id)
+    .fetch_all(pool)
+    .await?;
+    Ok((workspace, rewards))
+}
+
+/// The account (tenant) that owns a loyalty programme — the explicit owner, else the account its
+/// campaign belongs to. The same three-arm owner shape the rest of the app resolves with.
+async fn program_account(pool: &sqlx::PgPool, program_id: Uuid) -> Result<Uuid, AppError> {
+    let account: Option<Uuid> = sqlx::query_scalar(
+        "SELECT COALESCE(lp.account_id, c.account_id) \
+           FROM loyalty_programs lp \
+           LEFT JOIN campaigns c ON c.id = lp.campaign_id \
+          WHERE lp.id = $1",
+    )
+    .bind(program_id)
+    .fetch_optional(pool)
+    .await?
+    .flatten();
+    account.ok_or_else(|| AppError::NotFound("Loyalty programme not found.".into()))
+}
+
+#[derive(Deserialize)]
+pub struct PointsRewardsQuery {
+    pub referral_code: String,
+}
+
+/// GET /api/v1/loyalty/points/rewards?referral_code=<code> — the member portal's redeemable list.
+/// Public, scoped by the member's own referral handle (the same handle online stats/visit resolve).
+pub async fn member_points_rewards(
+    State(state): State<AppState>,
+    Query(q): Query<PointsRewardsQuery>,
+) -> Result<Json<Value>, AppError> {
+    let member: (Uuid, Uuid, i32) = sqlx::query_as(
+        "SELECT id, program_id, COALESCE(points_balance, 0) \
+           FROM loyalty_members WHERE referral_code = $1",
+    )
+    .bind(q.referral_code.trim())
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Member not found for that code.".into()))?;
+    let (member_id, program_id, balance) = member;
+
+    let account = program_account(&state.db, program_id).await?;
+    let (workspace_id, rewards) = points_redeemable(&state.db, account).await?;
+
+    let currency: String = sqlx::query_scalar(
+        "SELECT COALESCE(lp.currency_name, 'Points') FROM loyalty_programs lp WHERE lp.id = $1",
+    )
+    .bind(program_id)
+    .fetch_optional(&state.db)
+    .await?
+    .unwrap_or_else(|| "Points".to_string());
+
+    let items: Vec<Value> = rewards
+        .iter()
+        .map(|r| {
+            let sold_out = r
+                .inventory_cap
+                .map(|cap| r.inventory_used >= cap)
+                .unwrap_or(false);
+            let short = (r.points_price - balance).max(0);
+            json!({
+                "id": r.id,
+                "name": r.name,
+                "kind": r.kind,
+                "value_cents": r.value_cents,
+                "value_label": money(r.value_cents),
+                "points_price": r.points_price,
+                "inventory_cap": r.inventory_cap,
+                "inventory_used": r.inventory_used,
+                "sold_out": sold_out,
+                "points_short": short,
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "member_id": member_id,
+        "balance": balance,
+        "currency": currency,
+        "workspace_id": workspace_id,
+        "rewards": items,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct RedeemPointsBody {
+    pub referral_code: String,
+    pub reward_id: Uuid,
+    pub claim_key: String,
+}
+
+/// POST /api/v1/loyalty/points/redeem — public, scoped by the member's referral code.
+pub async fn redeem_points(
+    State(state): State<AppState>,
+    Json(body): Json<RedeemPointsBody>,
+) -> Result<Json<Value>, AppError> {
+    let claim_key = body.claim_key.trim().to_string();
+    if claim_key.is_empty() {
+        return Err(AppError::BadRequest(
+            "A claim key is required to redeem.".into(),
+        ));
+    }
+    if claim_key.len() > 128 {
+        return Err(AppError::BadRequest("That claim key is too long.".into()));
+    }
+
+    // Resolve the member and the account that owns their programme.
+    let member: (Uuid, Uuid, Uuid, i32) = sqlx::query_as(
+        "SELECT id, program_id, contact_id, COALESCE(points_balance, 0) \
+           FROM loyalty_members WHERE referral_code = $1",
+    )
+    .bind(body.referral_code.trim())
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Member not found for that code.".into()))?;
+    let (member_id, program_id, contact_id, _balance) = member;
+
+    let account = program_account(&state.db, program_id).await?;
+    let workspace = crate::subdomains::default_workspace(&state.db, account)
+        .await?
+        .ok_or_else(|| {
+            AppError::Conflict(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.to_string())
+        })?;
+
+    let mut tx = state.db.begin().await?;
+
+    // Lock the reward row first: redemptions on one reward are serialised, so the stock gate can
+    // never oversell under concurrency.
+    let reward = sqlx::query(
+        "SELECT name, kind, value_cents, points_price, auto_deliver, inventory_cap, inventory_used \
+           FROM rewards \
+          WHERE id = $1 AND workspace_id = $2 AND tenant_id = $3 AND is_active = true \
+          FOR UPDATE",
+    )
+    .bind(body.reward_id)
+    .bind(workspace)
+    .bind(account)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some(reward_row) = reward else {
+        return Err(AppError::NotFound(
+            "That reward is not available in your workspace.".into(),
+        ));
+    };
+
+    let price: i32 = match reward_row.get::<Option<i32>, _>("points_price") {
+        Some(price) => price,
+        None => {
+            return Err(AppError::Conflict(
+                "This reward cannot be redeemed with points.".into(),
+            ));
+        }
+    };
+
+    // Stock gate (cap vs used), BEFORE any deduction. Plain sentence, customer-readable.
+    let cap: Option<i32> = reward_row.get("inventory_cap");
+    let used: i32 = reward_row.get("inventory_used");
+    if let Some(cap) = cap {
+        if used >= cap {
+            return Err(AppError::Conflict(
+                "Sold out — this reward has no stock left.".into(),
+            ));
+        }
+    }
+
+    // Idempotency fast path: a repeated claim_key answers the first claim.
+    if let Some(existing) = sqlx::query(
+        "SELECT pr.id, pr.points_spent, pr.delivery_id, COALESCE(lm.points_balance, 0) AS balance \
+           FROM point_redemptions pr \
+           JOIN loyalty_members lm ON lm.id = pr.member_id \
+          WHERE pr.tenant_id = $1 AND pr.claim_key = $2",
+    )
+    .bind(account)
+    .bind(&claim_key)
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        let delivery_id: Option<Uuid> = existing.get("delivery_id");
+        let replayed = json!({
+            "status": "already_redeemed",
+            "replayed": true,
+            "redemption_id": existing.get::<Uuid, _>("id"),
+            "reward_id": body.reward_id,
+            "points_spent": existing.get::<i32, _>("points_spent"),
+            "new_balance": existing.get::<i32, _>("balance"),
+            "delivery_id": delivery_id,
+            "message": "This reward was already redeemed for that claim.",
+        });
+        tx.commit().await?;
+        return Ok(Json(replayed));
+    }
+
+    // Lock the member row and re-read the balance.
+    let balance: i32 = sqlx::query_scalar(
+        "SELECT COALESCE(points_balance, 0) FROM loyalty_members WHERE id = $1 FOR UPDATE",
+    )
+    .bind(member_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    if balance < price {
+        let short = price - balance;
+        return Err(AppError::Conflict(format!(
+            "You need {short} more points to redeem this reward."
+        )));
+    }
+
+    // The idempotency anchor: write the claim row FIRST, so a concurrent duplicate key cannot have
+    // deducted anything yet — the loser's whole transaction rolls back on the unique violation.
+    let redemption_result = sqlx::query_scalar(
+        "INSERT INTO point_redemptions (workspace_id, reward_id, member_id, points_spent, claim_key) \
+         VALUES ($1,$2,$3,$4,$5) RETURNING id",
+    )
+    .bind(workspace)
+    .bind(body.reward_id)
+    .bind(member_id)
+    .bind(price)
+    .bind(&claim_key)
+    .fetch_one(&mut *tx)
+    .await;
+
+    let redemption_id: Uuid = match redemption_result {
+        Ok(id) => id,
+        Err(sqlx::Error::Database(db)) if db.code().as_deref() == Some("23505") => {
+            // Lost the race on the same claim_key: roll back (nothing was written) and answer the
+            // winner's claim.
+            tx.rollback().await?;
+            let existing = sqlx::query(
+                "SELECT pr.id, pr.points_spent, pr.delivery_id, COALESCE(lm.points_balance, 0) AS balance \
+                   FROM point_redemptions pr \
+                   JOIN loyalty_members lm ON lm.id = pr.member_id \
+                  WHERE pr.tenant_id = $1 AND pr.claim_key = $2",
+            )
+            .bind(account)
+            .bind(&claim_key)
+            .fetch_one(&state.db)
+            .await?;
+            return Ok(Json(json!({
+                "status": "already_redeemed",
+                "replayed": true,
+                "redemption_id": existing.get::<Uuid, _>("id"),
+                "reward_id": body.reward_id,
+                "points_spent": existing.get::<i32, _>("points_spent"),
+                "new_balance": existing.get::<i32, _>("balance"),
+                "delivery_id": existing.get::<Option<Uuid>, _>("delivery_id"),
+                "message": "This reward was already redeemed for that claim.",
+            })));
+        }
+        Err(e) => return Err(e.into()),
+    };
+
+    // One deduction.
+    let new_balance: i32 = sqlx::query_scalar(
+        "UPDATE loyalty_members SET points_balance = points_balance - $1, last_activity_date = now() \
+          WHERE id = $2 RETURNING COALESCE(points_balance, 0)",
+    )
+    .bind(price)
+    .bind(member_id)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    // One inventory increment (guarded again by the cap; the FOR UPDATE lock already serialises).
+    sqlx::query(
+        "UPDATE rewards SET inventory_used = inventory_used + 1, updated_at = now() \
+          WHERE id = $1 AND (inventory_cap IS NULL OR inventory_used < inventory_cap)",
+    )
+    .bind(body.reward_id)
+    .execute(&mut *tx)
+    .await?;
+
+    // The delivery job — the SAME outbox the campaign-win worker drains. `delivery_kind none` is
+    // on-screen only, so nothing leaves the building for a none reward.
+    let code = delivery::mint_code();
+    let reward_name: String = reward_row.get("name");
+    let value_cents: i32 = reward_row.get("value_cents");
+    let auto_deliver: bool = reward_row.get("auto_deliver");
+    let threshold: i32 =
+        sqlx::query_scalar("SELECT reward_approval_threshold_cents FROM workspaces WHERE id = $1")
+            .bind(workspace)
+            .fetch_one(&mut *tx)
+            .await?;
+    let requires_approval = !auto_deliver || (threshold > 0 && value_cents > threshold);
+    let status = if requires_approval {
+        "awaiting_approval"
+    } else {
+        "queued"
+    };
+    let recipient_email: Option<String> =
+        sqlx::query_scalar("SELECT email FROM contacts WHERE id = $1")
+            .bind(contact_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
+
+    let delivery_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO reward_deliveries (tenant_id, workspace_id, reward_id, campaign_id, \
+             contact_id, entry_id, value_cents, code, recipient_email, status, requires_approval) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",
+    )
+    .bind(account)
+    .bind(workspace)
+    .bind(body.reward_id)
+    .bind(None::<Uuid>)
+    .bind(contact_id)
+    .bind(None::<Uuid>)
+    .bind(value_cents)
+    .bind(&code)
+    .bind(&recipient_email)
+    .bind(status)
+    .bind(requires_approval)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    // Point the claim row at its delivery (the anchor was written before the job existed).
+    sqlx::query("UPDATE point_redemptions SET delivery_id = $2 WHERE id = $1")
+        .bind(redemption_id)
+        .bind(delivery_id)
+        .execute(&mut *tx)
+        .await?;
+
+    // Reuse the EXISTING points ledger (the treasury float/burn row) — never a second ledger. The
+    // tenant trigger derives tenant_id from the programme via `program_id`.
+    sqlx::query(
+        "INSERT INTO point_redemption_log (redeeming_business_id, business_name, member_id, \
+             points_redeemed, transaction_id, program_id) \
+         VALUES ($1,$2,$3,$4,$5,$6)",
+    )
+    .bind(account)
+    .bind(reward_name.as_str())
+    .bind(member_id)
+    .bind(price)
+    .bind(redemption_id)
+    .bind(program_id)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(Json(json!({
+        "status": "redeemed",
+        "redemption_id": redemption_id,
+        "delivery_id": delivery_id,
+        "reward_id": body.reward_id,
+        "reward_name": reward_name,
+        "points_spent": price,
+        "new_balance": new_balance,
+        "delivery_status": status,
+        "code": code,
+        "message": if status == "queued" {
+            "Your reward is on its way."
+        } else {
+            "Your prize is being confirmed — the team has been asked to approve it."
+        },
+    })))
 }

@@ -46,7 +46,7 @@ const MODULES = [
  * version suffix makes every module a NEW cache key, which the edge has to fetch from this origin.
  * Bump CACHE_BUST on every console publish; it costs one cold fetch per module, once.
  * (kanban t_6a859a59) */
-const CACHE_BUST = '?v=20261212c';
+const CACHE_BUST = '?v=20261213a';
 
 for (const m of MODULES) {
   try {

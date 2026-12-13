@@ -1072,6 +1072,20 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <code>incentiveswift_approve_reward_delivery</code>).</p>
   </div>
   <div class="card">
+    <h3>Redeeming rewards with points</h3>
+    <p>Any reward in the bank can be bought with a member's loyalty points. Open the reward and set its
+    <strong>points price</strong> &mdash; the number of points a member spends to claim it. A reward with
+    <strong>no points price is not redeemable for points</strong>: it is simply left out of the member's list
+    until you set one, and the price can be cleared again the same way. The member's own loyalty page shows
+    the priced rewards beside their balance with a <strong>Redeem</strong> button, live only while they can
+    afford it &mdash; a member who is short is told exactly how many points they still need.</p>
+    <p><strong>Stock is respected.</strong> The stock number you set is the number you are willing to give
+    away, and it is counted down as members redeem. Budget ten $200 cards and the tenth member gets one;
+    the eleventh is told it is <strong>sold out</strong> and an eleventh card is never issued. The points are
+    taken <strong>once</strong>, no matter how many times the button is pressed, and the reward is issued
+    through the same delivery as a campaign win.</p>
+  </div>
+  <div class="card">
     <h3 id="marketing-boost">Marketing Boost &mdash; hotel cards &amp; dining vouchers</h3>
     <p>Every workspace starts with <strong>eight standard rewards</strong>: four <strong>hotel savings cards</strong> ($100, $200, $300, $500) and four <strong>dining vouchers</strong> ($25, $50, $100, $200). On a portfolio account these are delivered by <strong>Marketing Boost</strong>, which emails the card to the address the winner provided.</p>
     <p>The connection is per account and lives on the <strong>Integration Center &rarr; Marketing Boost</strong> screen: paste the API key (stored encrypted, never shown back), check the <strong>sender</strong>, set the <strong>business number</strong> the account's cards are issued under, then press <strong>Test</strong>. The same state is readable over MCP (<code>incentiveswift_marketing_boost_status</code>), which never returns the key.</p>

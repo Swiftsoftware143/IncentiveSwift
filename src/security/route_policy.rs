@@ -256,6 +256,10 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     "/api/v1/loyalty/online/stats/:code",
     "/api/v1/loyalty/public/program/:slug",
     "/api/v1/loyalty/secret-code/verify",
+    // Loyalty points redemption of bank rewards: the member's own referral handle is the scope,
+    // exactly like the online surfaces above (a member has no account session in this app).
+    "/api/v1/loyalty/points/rewards",
+    "/api/v1/loyalty/points/redeem",
     // --- inbound webhooks (their own signature / shared key is the credential) --
     // The billing receivers (kanban t_3c98f2b6). A payment provider delivers with NO credential of
     // ours — the HMAC over the raw body, verified against the account's own stored signing secret,
@@ -660,6 +664,10 @@ mod tests {
             "src/payment_processors/webhooks.rs",
             include_str!("../payment_processors/webhooks.rs"),
         ),
+        // The reward bank + points redemption router (nested at /api/v1/rewards). Its routes are
+        // private (claims_middleware) but must be visible to the census so a future public entry
+        // cannot be added without naming a mount (kanban t_f75da95f).
+        ("src/rewards/mod.rs", include_str!("../rewards/mod.rs")),
     ];
 
     fn quoted_after(source: &str, needle: &[u8]) -> Vec<String> {

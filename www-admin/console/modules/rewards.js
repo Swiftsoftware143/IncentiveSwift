@@ -1079,7 +1079,7 @@ const RewardBank = () => {
   const blank = () => ({
     id: '', name: '', kind: 'certificate', value: '', delivery_kind: 'none',
     delivery_integration_id: '', delivery_subject: '', delivery_body: '',
-    inventory_cap: '', auto_deliver: true
+    inventory_cap: '', points_price: '', auto_deliver: true
   });
 
   const edit = (r) => {
@@ -1088,6 +1088,7 @@ const RewardBank = () => {
       delivery_kind: r.delivery_kind, delivery_integration_id: r.delivery_integration_id || '',
       delivery_subject: r.delivery_subject || '', delivery_body: r.delivery_body || '',
       inventory_cap: r.inventory_cap == null ? '' : String(r.inventory_cap),
+      points_price: r.points_price == null ? '' : String(r.points_price),
       auto_deliver: !!r.auto_deliver
     } : blank();
     st.msg = ''; st.err = ''; renderApp();
@@ -1106,7 +1107,8 @@ const RewardBank = () => {
       delivery_subject: d.delivery_subject || '',
       delivery_body: d.delivery_body || '',
       auto_deliver: !!d.auto_deliver,
-      inventory_cap: d.inventory_cap === '' ? null : Number(d.inventory_cap)
+      inventory_cap: d.inventory_cap === '' ? null : Number(d.inventory_cap),
+      points_price: d.points_price === '' ? null : Number(d.points_price)
     };
     try {
       if (d.id) await API.patch('/rewards/' + d.id, body);
@@ -1255,6 +1257,11 @@ const RewardBank = () => {
                  onInput=${e => { st.draft.value = e.target.value; }} />
         </div>
         <div>
+          <label class="text-xs font-medium block mb-1 text-gray-500">Points price (points to redeem, blank = not redeemable)</label>
+          <input class="input" type="number" min="1" placeholder="blank" value=${st.draft.points_price}
+                 onInput=${e => { st.draft.points_price = e.target.value; }} />
+        </div>
+        <div>
           <label class="text-xs font-medium block mb-1 text-gray-500">Stock across every campaign (blank = unlimited)</label>
           <input class="input" type="number" min="0" value=${st.draft.inventory_cap}
                  onInput=${e => { st.draft.inventory_cap = e.target.value; }} />
@@ -1319,12 +1326,13 @@ const RewardBank = () => {
         </div>
       </div>
       <table class="table"><thead><tr>
-        <th>Reward</th><th>Value</th><th>Delivery</th><th>Stock</th><th>Auto</th><th>State</th><th></th>
+        <th>Reward</th><th>Value</th><th>Points</th><th>Delivery</th><th>Stock</th><th>Auto</th><th>State</th><th></th>
       </tr></thead><tbody>
-        ${rewards.length === 0 && html`<tr><td colspan="7" class="text-sm text-gray-400">No rewards yet — press “+ New reward”.</td></tr>`}
+        ${rewards.length === 0 && html`<tr><td colspan="8" class="text-sm text-gray-400">No rewards yet — press “+ New reward”.</td></tr>`}
         ${rewards.map(r => html`<tr>
           <td><strong>${r.name}</strong><div class="text-xs text-gray-500">${r.kind}</div></td>
           <td class="text-sm">${rbMoney(r.value_cents)}</td>
+          <td class="text-sm">${r.points_price == null ? '—' : r.points_price}</td>
           <td class="text-sm">${r.delivery_kind}${r.integration_name ? ' → ' + r.integration_name : ''}</td>
           <td class="text-sm">${r.inventory_cap == null ? 'unlimited' : r.inventory_used + ' / ' + r.inventory_cap}</td>
           <td class="text-sm">${r.auto_deliver ? 'yes' : 'asks first'}</td>

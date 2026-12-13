@@ -631,6 +631,18 @@ fn build_router(state: state::AppState) -> Router {
             "/api/v1/loyalty/online/stats/:code",
             get(handlers::loyalty::online_stats),
         )
+        // Loyalty points redemption of bank rewards (member-facing, public by the member's own
+        // referral handle — the same handle online stats/visit resolve). The console/MCP door is
+        // `incentiveswift_list_points_rewards`, which calls the SAME server function
+        // (`rewards::points_redeemable`) as the list arm below.
+        .route(
+            "/api/v1/loyalty/points/rewards",
+            get(crate::rewards::member_points_rewards),
+        )
+        .route(
+            "/api/v1/loyalty/points/redeem",
+            post(crate::rewards::redeem_points),
+        )
         // Viral campaign engine -- Phase 1 (public)
         .route(
             "/api/v1/earn/:channel_code",

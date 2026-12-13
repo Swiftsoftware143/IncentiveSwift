@@ -7310,6 +7310,49 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         );
     }
     {
+        // Loyalty points redemption: which bank rewards are redeemable for points, at what price.
+        // Read-only, and it calls the SAME server function as the member-facing REST list
+        // (`crate::rewards::points_redeemable`) — no second SQL layer (gate 3, kanban t_0c713ce1).
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_list_points_rewards",
+                "The workspace's rewards that a loyalty member can redeem with points: each reward's name, value, points price and remaining stock. A reward with no points price never appears here — it is not redeemable for points.",
+            ),
+            move |ctx, _args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let (workspace, rewards) = crate::rewards::points_redeemable(&pool, account)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let items: Vec<Value> = rewards
+                        .iter()
+                        .map(|r| {
+                            json!({
+                                "id": r.id,
+                                "name": r.name,
+                                "kind": r.kind,
+                                "value_cents": r.value_cents,
+                                "value_label": crate::rewards::money(r.value_cents),
+                                "points_price": r.points_price,
+                                "inventory_cap": r.inventory_cap,
+                                "inventory_used": r.inventory_used,
+                                "sold_out": r.inventory_cap.map(|cap| r.inventory_used >= cap).unwrap_or(false),
+                            })
+                        })
+                        .collect();
+                    Ok(json!({
+                        "workspace_id": workspace,
+                        "count": items.len(),
+                        "items": items,
+                        "guide": "A member spends points_price points to redeem each reward; the price is set on the reward in the console, and a reward without a price is not redeemable for points. Stock is respected — inventory_used can never exceed inventory_cap.",
+                    }))
+                })
+            },
+        );
+    }
+    {
         // Marketing Boost reward delivery connection (read-only): whether the account is wired,
         // the sender and the business number — never the key.
         let pool = pool.clone();
