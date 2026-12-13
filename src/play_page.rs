@@ -166,7 +166,19 @@ pub async fn play_page(
         },
         show,
     );
-    Ok(Html(html).into_response())
+
+    // The kiosk shell (the same workspace origin, `/s/<path>`) frames this player in `?kiosk=1`
+    // mode. `frame-ancestors 'self'` lets that SAME-ORIGIN frame through while still refusing any
+    // foreign site (clickjacking), which the platform default `'none'` would also refuse.
+    let mut resp = Html(html).into_response();
+    resp.headers_mut().insert(
+        "x-embed-csp",
+        axum::http::HeaderValue::from_static(
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
+             img-src 'self' data: https:; connect-src 'self'; frame-ancestors 'self'; form-action 'self'",
+        ),
+    );
+    Ok(resp)
 }
 
 /// The campaign's workspace address and path, when the campaign is live and its workspace has an
