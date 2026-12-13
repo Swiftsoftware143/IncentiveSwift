@@ -162,6 +162,17 @@ const OPS_PANELS = [
 ]
 },
 {
+"label": "Portfolio flag (Marketing Boost)",
+"method": "PUT",
+"path": "/admin/tenants/:id/portfolio",
+"json": true,
+"fields": [
+"id",
+"json"
+],
+"hint": "{\"is_portfolio\":true}  \u2014 true lets the account deliver Marketing Boost rewards; false refuses it"
+},
+{
 "label": "Credits rate (read)",
 "method": "GET",
 "path": "/admin/tenants/:tenant_id/credits-rate",

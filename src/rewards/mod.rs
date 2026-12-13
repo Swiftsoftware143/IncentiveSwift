@@ -298,6 +298,42 @@ fn blank_to_none(v: &Option<String>) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// A `delivery_kind` that asks for Marketing Boost reward delivery, in any spelling the
+/// bank has accepted over time. Normalised so `marketing-boost`, `marketing_boost` and
+/// `marketingboost` all match.
+pub fn is_marketing_boost_kind(kind: &str) -> bool {
+    let norm: String = kind
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    norm == "marketingboost"
+}
+
+/// Refuse a marketing-boost `delivery_kind` for any account that is not portfolio. The
+/// sentence is the one a customer reads; it is the SAME sentence at create, edit and send,
+/// so the three doors can never disagree.
+pub(crate) async fn ensure_marketing_boost_portfolio(
+    state: &AppState,
+    tid: Uuid,
+    kind: &str,
+) -> Result<(), AppError> {
+    if !is_marketing_boost_kind(kind) {
+        return Ok(());
+    }
+    let is_portfolio: bool = sqlx::query_scalar("SELECT is_portfolio FROM accounts WHERE id = $1")
+        .bind(tid)
+        .fetch_optional(&state.db)
+        .await?
+        .unwrap_or(false);
+    if !is_portfolio {
+        return Err(AppError::Forbidden(
+            "Marketing Boost is only available on portfolio accounts.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 async fn validate_delivery(
     state: &AppState,
     tid: Uuid,
@@ -305,6 +341,7 @@ async fn validate_delivery(
     integration: Option<Uuid>,
     template: Option<Uuid>,
 ) -> Result<(), AppError> {
+    ensure_marketing_boost_portfolio(state, tid, kind).await?;
     if !["email", "claim_link", "webhook", "none"].contains(&kind) {
         return Err(AppError::BadRequest(
             "Delivery must be email, claim_link, webhook or none.".into(),

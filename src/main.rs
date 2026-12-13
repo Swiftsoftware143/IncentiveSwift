@@ -1610,6 +1610,12 @@ fn build_router(state: state::AppState) -> Router {
             "/api/v1/admin/tenants/:id",
             delete(crate::handlers::admin_handler::delete_tenant),
         )
+        // The stored portfolio flag that gates Marketing Boost reward delivery. The account
+        // surface publishes it read-only; this admin-only door is the one writer.
+        .route(
+            "/api/v1/admin/tenants/:id/portfolio",
+            put(crate::handlers::admin_handler::set_tenant_portfolio),
+        )
         // The operator's remedy for a customer who never received their first password
         // (cron 2026-11-05). `accounts.password_undelivered` marks exactly that state; the list
         // publishes it on the row (see `list_all_tenants`) and this is the action behind the badge.

@@ -737,7 +737,7 @@ pub async fn me(
            -- t_c7ba0473; same class as t_cf7469bb, which missed this one because it is a JOIN).
            -- GET /api/v1/auth/me and PUT /api/v1/auth/profile share this statement verbatim.
            SELECT a.name, a.email, a.role, a.plan_tier_id,
-                  a.username, a.company,
+                  a.username, a.company, a.is_portfolio,
                   (SELECT ua.updated_at FROM user_avatars ua WHERE ua.user_id = a.id) AS avatar_updated_at,
                   t.name as plan_name,
                   t.slug as plan_slug,
@@ -783,6 +783,7 @@ pub async fn me(
     let email: String = row.get("email");
     let role: String = row.get("role");
     let plan_name: Option<String> = row.get("plan_name");
+    let is_portfolio: bool = row.get("is_portfolio");
     // The account's own profile fields (migration zz_is12). `avatar_url` is DERIVED from the
     // `user_avatars` row's `updated_at` (chosen by the subquery in the SELECT above) instead of
     // being stored on `accounts`: with no stored URL there is no second writer that can leave a
@@ -887,6 +888,7 @@ pub async fn me(
             },
             "industries": industries,
             "industry_limit": industry_limit,
+            "is_portfolio": is_portfolio,
             "impersonating": user.impersonating
         },
         // Flat twin of `user.plan_name`: the fleet contract names `plan_name` as a field of this
@@ -1056,7 +1058,7 @@ pub async fn update_profile(
            -- t_c7ba0473; same class as t_cf7469bb, which missed this one because it is a JOIN).
            -- GET /api/v1/auth/me and PUT /api/v1/auth/profile share this statement verbatim.
            SELECT a.name, a.email, a.role, a.plan_tier_id,
-                  a.username, a.company,
+                  a.username, a.company, a.is_portfolio,
                   (SELECT ua.updated_at FROM user_avatars ua WHERE ua.user_id = a.id) AS avatar_updated_at,
                   t.name as plan_name,
                   t.slug as plan_slug,
@@ -1102,6 +1104,7 @@ pub async fn update_profile(
     let email: String = row.get("email");
     let role: String = row.get("role");
     let features: serde_json::Value = row.get("features");
+    let is_portfolio: bool = row.get("is_portfolio");
 
     let industries: Vec<Value> = sqlx::query(
         r#"SELECT i.id, i.name, i.slug, i.icon, ai.is_primary
@@ -1192,6 +1195,7 @@ pub async fn update_profile(
             },
             "industries": industries,
             "industry_limit": industry_limit,
+            "is_portfolio": is_portfolio,
         },
         // The fleet profile contract's own reply shape (kanban t_4fcbe895, matching the FunnelSwift
         // reference): the write reports `{"status":"ok"}`. The full user object rides along too,

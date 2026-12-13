@@ -305,6 +305,37 @@ pub async fn delete_tenant(
     })))
 }
 
+/// PUT /api/v1/admin/tenants/:id/portfolio
+/// Set the stored portfolio flag (`accounts.is_portfolio`) that gates Marketing Boost reward
+/// delivery. This is the ONLY writer for the flag; the account surface publishes it read-only,
+/// so a screen can show it but no customer door can flip it.
+pub async fn set_tenant_portfolio(
+    State(state): State<AppState>,
+    user: AuthenticatedUser,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    if user.role != "super_admin" && user.role != "admin" {
+        return Err(AppError::Forbidden("Admin only".to_string()));
+    }
+    let account_id =
+        Uuid::parse_str(&id).map_err(|_| AppError::BadRequest("Invalid account ID".to_string()))?;
+    let is_portfolio = body
+        .get("is_portfolio")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| AppError::BadRequest("is_portfolio must be true or false".to_string()))?;
+    let updated =
+        sqlx::query("UPDATE accounts SET is_portfolio = $2, updated_at = now() WHERE id = $1")
+            .bind(account_id)
+            .bind(is_portfolio)
+            .execute(&state.db)
+            .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("Account not found: {id}")));
+    }
+    Ok(Json(json!({ "id": id, "is_portfolio": is_portfolio })))
+}
+
 /// Input for the bulk tenant delete.
 #[derive(Deserialize)]
 pub struct BulkDeleteTenantsInput {

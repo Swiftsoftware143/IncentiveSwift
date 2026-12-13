@@ -445,6 +445,10 @@ struct SendOk {
 // ---------------------------------------------------------------------------
 
 async fn send_job(state: &AppState, job: &Job) -> Result<SendOk, AppError> {
+    // Send-time portfolio gate: the reward's own configuration decides, and a marketing-boost
+    // delivery_kind for a non-portfolio account is refused BEFORE anything renders or any
+    // network call fires. Same sentence as the create/edit door (validate_delivery).
+    super::ensure_marketing_boost_portfolio(state, job.tenant_id, &job.delivery_kind).await?;
     let ws = scope_for(state, job.tenant_id, job.workspace_id).await?;
     let (subject, body, html) = render(state, job, &ws).await?;
     let mut rendered = json!({
