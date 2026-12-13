@@ -168,6 +168,24 @@ pub(crate) async fn handle_referral_credit(
     };
     match viral::find_referral_by_code(&state.db, campaign_id, code).await {
         Ok(Some(referral)) => {
+            // TRACKING (kanban: per-campaign referral links). The friend who arrived through this
+            // code has now joined AND completed the qualifying action — this function only runs on
+            // a qualifying submit (entry / quiz / spin / raffle / earn). Exactly-once and
+            // self-referral-excluded inside; a best-effort write so it can never turn a valid
+            // capture into a 500.
+            if let Err(e) = viral::record_referral_friend(
+                &state.db,
+                &referral.id,
+                referral.referrer_contact_id,
+                earning_contact_id,
+            )
+            .await
+            {
+                tracing::warn!(
+                    "referral code {code:?} on campaign {campaign_id}: could not record the \
+                     {action_type} friend: {e}"
+                );
+            }
             // THE LADDER AND THE ABUSE RULES (kanban t_9fb638ee, item 1). Everything that used to
             // live in this function — the one-sided award, the self-referral `debug!` — is now
             // `referral_engine::credit`: double-sided points from the owner's programme, a
@@ -424,6 +442,71 @@ pub async fn campaign_share_link(
 }
 
 // ---------------------------------------------------------------------------
+// GET /r/{code}  and  GET /{campaign_path}/r/{code}
+// Per-campaign referral links: the short alias and the campaign-scoped form. Both record a click
+// and send the visitor to the campaign's public page with the referrer attributed (?ref=<code>).
+// ---------------------------------------------------------------------------
+
+/// Resolve a referral code on the request's own host, record the click, and return the relative
+/// redirect target. The host decides the workspace; the CODE decides the campaign — never the path
+/// segment — so a code used under the WRONG campaign path still resolves to the campaign it belongs
+/// to (and never credits a different one). A dead/ambiguous code or a draft campaign is `None`.
+async fn resolve_referral_click(
+    state: &AppState,
+    headers: &HeaderMap,
+    code: &str,
+) -> Result<Option<String>, AppError> {
+    let host = crate::subdomains::request_host(headers);
+    let Some(served) = crate::subdomains::resolve_host(&state.db, &host).await? else {
+        return Ok(None);
+    };
+    let Some(route) =
+        viral::find_referral_by_code_in_workspace(&state.db, &served.workspace_id, code).await?
+    else {
+        return Ok(None);
+    };
+    // A DRAFT campaign has no public page, so its links are dead; an active or paused campaign
+    // resolves to its page (the play page answers a paused campaign with its branded hold page).
+    if route.campaign_status == "draft" {
+        return Ok(None);
+    }
+    viral::increment_referral_click(&state.db, &route.referral_id).await?;
+    // A RELATIVE redirect keeps the visitor on whichever host served the link — the workspace
+    // address or the account's custom domain — which is the host-agnostic behaviour the URL model
+    // requires.
+    Ok(Some(format!(
+        "{}?ref={}",
+        crate::workspace_redirect::public_path(&route.campaign_type, &route.campaign_path),
+        route.referral_code
+    )))
+}
+
+/// `GET /r/{code}` — the short alias. The code alone names its campaign.
+pub async fn referral_link_short(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    match resolve_referral_click(&state, &headers, &code).await? {
+        Some(target) => Ok(Redirect::to(&target).into_response()),
+        None => Ok(axum::http::StatusCode::NOT_FOUND.into_response()),
+    }
+}
+
+/// `GET /{campaign_path}/r/{code}` — the campaign-scoped form. The path segment gives the link its
+/// shape; the code is authoritative, so a wrong path still lands on the code's own campaign.
+pub async fn referral_link_scoped(
+    State(state): State<AppState>,
+    Path((_campaign_path, code)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    match resolve_referral_click(&state, &headers, &code).await? {
+        Some(target) => Ok(Redirect::to(&target).into_response()),
+        None => Ok(axum::http::StatusCode::NOT_FOUND.into_response()),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // RETIRED (kanban t_9d983e50): POST /api/v1/campaigns/{slug}/referral-codes
 //
 // `create_referral_code` lived here until 2026-09-26. It was retired, not fixed:
@@ -462,24 +545,25 @@ pub async fn get_referral_stats(
 
     let stats = viral::get_campaign_referral_stats(&state.db, &campaign.id).await?;
 
-    let referrals: Vec<viral::CampaignReferral> = sqlx::query_as(
-        r#"SELECT id, campaign_id, referrer_contact_id, referee_contact_id,
-                  referral_code, source, converted, converted_at,
-                  click_count, points_earned, created_at
-           FROM campaign_referrals
-           WHERE campaign_id = $1
-           ORDER BY created_at DESC
-           LIMIT $2 OFFSET $3"#,
-    )
-    .bind(campaign.id)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(&state.db)
-    .await?;
+    // The referrals list is the ranked leaderboard — every referrer with their three numbers
+    // (clicks / sign-ups / qualified) and rank — from the ONE shared function the MCP tool also
+    // calls, so the two doors can never disagree.
+    let mut referrals = viral::campaign_referral_list(&state.db, &campaign.id).await?;
+    let total = referrals.len();
+    let offset_usize = offset.max(0) as usize;
+    let limit_usize = limit.max(0) as usize;
+    if offset_usize >= total {
+        referrals = Vec::new();
+    } else {
+        referrals = referrals
+            .drain(offset_usize..(offset_usize + limit_usize).min(total))
+            .collect();
+    }
 
     Ok(Json(json!({
         "stats": stats,
         "referrals": referrals,
+        "total": total,
         "limit": limit,
         "offset": offset,
     })))

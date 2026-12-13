@@ -412,6 +412,41 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         );
     }
 
+    // 4 ── campaign_referrals ────────────────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_campaign_referrals",
+                "The per-campaign referral leaderboard: every referrer with their three numbers \
+                 (links opened, friends who joined, confirmed referrals) and rank, biggest \
+                 confirmed-referrer first. Same numbers the REST stats endpoint returns.",
+            ),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let id = ctx.uuid_arg(&args, "campaign_id")?;
+                    let owner: Uuid =
+                        sqlx::query_scalar("SELECT account_id FROM campaigns WHERE id = $1")
+                            .bind(id)
+                            .fetch_optional(&pool)
+                            .await
+                            .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                            .ok_or(ToolError::NotFound)?;
+                    // The 404-not-403 rule: a foreign campaign answers not_found.
+                    ctx.require_scope(owner)?;
+
+                    // The ONE server function the REST handler calls too — no second implementation.
+                    let list = crate::db::viral::campaign_referral_list(&pool, &id)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+
+                    Ok(json!({ "campaign_id": id, "referrals": list }))
+                })
+            },
+        );
+    }
+
     // 5 ── list_scans ─────────────────────────────────────────────────────────
     {
         let pool = pool.clone();

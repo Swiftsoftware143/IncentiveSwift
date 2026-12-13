@@ -243,6 +243,11 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // Viral share links: the participant clicks through from a social post.
     "/api/v1/earn/:channel_code",
     "/api/v1/c/:campaign_slug",
+    // Per-campaign referral links (kanban: viral referral links with tracking). Public by design: a
+    // visitor arrives through a referrer's link with no account here; the host decides the
+    // workspace and the code names its campaign. READ-only redirect routes — no write arm exists.
+    "/r/:code",
+    "/:campaign_path/r/:code",
     // --- loyalty participant surfaces -------------------------------------------
     "/api/v1/loyalty/checkin",
     "/api/v1/loyalty/online/visit",

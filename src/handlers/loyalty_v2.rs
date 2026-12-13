@@ -839,13 +839,17 @@ pub async fn get_referrals(
 
     // Get the actual referral records. The campaign NAME rides along so the console tab can say
     // which campaign a code belongs to — the account's referrals span all of its campaigns
-    // (kanban t_ad98b6ab).
-    let referrals = sqlx::query_as::<_, (Uuid, Uuid, Option<Uuid>, Option<Uuid>, String, String, bool, Option<chrono::DateTime<chrono::Utc>>, i32, i32, chrono::DateTime<chrono::Utc>, String)>(
-        "SELECT cr.id, cr.campaign_id, cr.referrer_contact_id, cr.referee_contact_id, cr.referral_code, cr.source, cr.converted, cr.converted_at, cr.click_count, cr.points_earned, cr.created_at, c.name
+    // (kanban t_ad98b6ab). Each row also carries the referrer's three numbers — links opened
+    // (click_count), friends who joined (signups) and confirmed referrals (qualified) — read from
+    // the same friend ledger the per-campaign endpoint and the MCP tool use.
+    let referrals = sqlx::query_as::<_, (Uuid, Uuid, Option<Uuid>, Option<Uuid>, String, String, bool, Option<chrono::DateTime<chrono::Utc>>, i32, i32, chrono::DateTime<chrono::Utc>, String, i64, i64)>(
+        "SELECT cr.id, cr.campaign_id, cr.referrer_contact_id, cr.referee_contact_id, cr.referral_code, cr.source, cr.converted, cr.converted_at, cr.click_count, cr.points_earned, cr.created_at, c.name,
+                (SELECT count(*)::bigint FROM campaign_referral_friends f WHERE f.referral_id = cr.id) AS signups,
+                (SELECT count(*)::bigint FROM campaign_referral_friends f WHERE f.referral_id = cr.id AND f.qualified_at IS NOT NULL) AS qualified
          FROM campaign_referrals cr
          JOIN campaigns c ON c.id = cr.campaign_id
          WHERE c.account_id = $1
-         ORDER BY cr.created_at DESC LIMIT 50"
+         ORDER BY qualified DESC, cr.created_at DESC LIMIT 50"
     )
     .bind(account_id)
     .fetch_all(&s.db)
@@ -853,7 +857,8 @@ pub async fn get_referrals(
 
     let referral_list: Vec<Value> = referrals
         .into_iter()
-        .map(|r| {
+        .enumerate()
+        .map(|(i, r)| {
             json!({
                 "id": r.0,
                 "campaign_id": r.1,
@@ -867,6 +872,9 @@ pub async fn get_referrals(
                 "points_earned": r.9,
                 "created_at": r.10,
                 "campaign_name": r.11,
+                "signups": r.12,
+                "qualified": r.13,
+                "rank": (i + 1) as i64,
             })
         })
         .collect();

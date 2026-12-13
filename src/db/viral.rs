@@ -310,6 +310,217 @@ pub async fn mark_referral_converted(
     Ok(())
 }
 
+/// The campaign-side of one referral code resolved WITHIN a workspace. The code alone names its
+/// campaign, so a link used under the WRONG campaign path still resolves here (and never credits a
+/// different campaign).
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct ReferralRoute {
+    pub referral_id: Uuid,
+    pub referrer_contact_id: Option<Uuid>,
+    pub referral_code: String,
+    pub campaign_type: String,
+    pub campaign_path: String,
+    pub campaign_status: String,
+}
+
+/// Resolve a referral code to its campaign inside ONE workspace — the host-scoped lookup behind
+/// both `/r/<code>` and `/<path>/r/<code>`. The JOIN filters by workspace, never by the path
+/// segment, so the code is authoritative. Zero rows = a dead code; more than one = a code collision
+/// across campaigns, which is refused (ambiguous) rather than credited to whichever row won.
+pub async fn find_referral_by_code_in_workspace(
+    pool: &PgPool,
+    workspace_id: &Uuid,
+    code: &str,
+) -> Result<Option<ReferralRoute>, AppError> {
+    let rows: Vec<ReferralRoute> = sqlx::query_as::<_, ReferralRoute>(
+        r#"SELECT cr.id AS referral_id, cr.referrer_contact_id, cr.referral_code,
+                  c.type AS campaign_type, c.path AS campaign_path, c.status AS campaign_status
+           FROM campaign_referrals cr
+           JOIN campaigns c ON c.id = cr.campaign_id
+           WHERE cr.referral_code = $1 AND c.workspace_id = $2"#,
+    )
+    .bind(code)
+    .bind(workspace_id)
+    .fetch_all(pool)
+    .await?;
+    if rows.len() == 1 {
+        Ok(rows.into_iter().next())
+    } else {
+        Ok(None)
+    }
+}
+
+/// Record that `friend` completed the campaign's qualifying action through `referral_id`. Two
+/// idempotent writes, guarded by the child table's unique index and the `qualified_at IS NULL`
+/// condition, so a double submit can never count a friend or a qualification twice. A self-referral
+/// (the friend IS the referrer) is never recorded — it returns Ok without writing a row.
+pub async fn record_referral_friend(
+    pool: &PgPool,
+    referral_id: &Uuid,
+    referrer_contact_id: Option<Uuid>,
+    friend_contact_id: &Uuid,
+) -> Result<(), AppError> {
+    if referrer_contact_id == Some(*friend_contact_id) {
+        return Ok(());
+    }
+    // The friend joined (exactly once per referral).
+    sqlx::query(
+        r#"INSERT INTO campaign_referral_friends (referral_id, friend_contact_id)
+           VALUES ($1, $2)
+           ON CONFLICT (referral_id, friend_contact_id) DO NOTHING"#,
+    )
+    .bind(referral_id)
+    .bind(friend_contact_id)
+    .execute(pool)
+    .await?;
+    // The friend qualified (exactly once: only rows whose qualified_at is still NULL).
+    sqlx::query(
+        r#"UPDATE campaign_referral_friends
+           SET qualified_at = now()
+           WHERE referral_id = $1 AND friend_contact_id = $2 AND qualified_at IS NULL"#,
+    )
+    .bind(referral_id)
+    .bind(friend_contact_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The three numbers for ONE referral row, derived from the row and its friend ledger.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ReferralCounts {
+    pub clicks: i64,
+    pub signups: i64,
+    pub qualified: i64,
+}
+
+pub async fn referral_counts(
+    pool: &PgPool,
+    referral_id: &Uuid,
+) -> Result<ReferralCounts, AppError> {
+    let clicks: i64 =
+        sqlx::query_scalar(r#"SELECT click_count::bigint FROM campaign_referrals WHERE id = $1"#)
+            .bind(referral_id)
+            .fetch_one(pool)
+            .await?;
+    let (signups, qualified): (i64, i64) = sqlx::query_as(
+        r#"SELECT count(*)::bigint,
+                  count(*) FILTER (WHERE qualified_at IS NOT NULL)::bigint
+           FROM campaign_referral_friends WHERE referral_id = $1"#,
+    )
+    .bind(referral_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(ReferralCounts {
+        clicks,
+        signups,
+        qualified,
+    })
+}
+
+/// The share link PLUS the three numbers, for the play page's "share this campaign" affordance.
+pub async fn referral_share_payload(
+    pool: &PgPool,
+    campaign: &crate::db::campaigns::Campaign,
+    referral: &CampaignReferral,
+) -> Result<(String, ReferralCounts), AppError> {
+    let link = referral_share_link(pool, campaign, &referral.referral_code).await?;
+    let counts = referral_counts(pool, &referral.id).await?;
+    Ok((link, counts))
+}
+
+/// The participant-facing share link for one campaign referral: the workspace-scoped
+/// `https://<workspace-host>/<path>/r/<code>` when the campaign's workspace has a public address,
+/// else the legacy platform link `https://app.incentiveswift.com/c/<slug>?ref=<code>` (which still
+/// works). Both short routes resolve host-agnostically, so a custom domain serving the workspace
+/// behaves identically.
+pub async fn referral_share_link(
+    pool: &PgPool,
+    campaign: &crate::db::campaigns::Campaign,
+    referral_code: &str,
+) -> Result<String, AppError> {
+    if let Some(workspace_id) = campaign.workspace_id {
+        if let Some(addr) = crate::subdomains::address_for_workspace(pool, workspace_id).await? {
+            if let Some(sub) = addr.subdomain.as_deref().filter(|s| !s.is_empty()) {
+                return Ok(format!(
+                    "{}/{}/r/{}",
+                    crate::subdomains::url_for(sub),
+                    campaign.path.trim_matches('/'),
+                    referral_code
+                ));
+            }
+        }
+    }
+    Ok(format!(
+        "{}/c/{}?ref={}",
+        crate::email::APP_URL,
+        campaign.slug,
+        referral_code
+    ))
+}
+
+/// One row of the per-campaign referral leaderboard (the three numbers plus rank).
+#[derive(Debug, sqlx::FromRow)]
+struct ReferralListRow {
+    referral_id: Uuid,
+    referral_code: String,
+    clicks: i64,
+    points_earned: i32,
+    created_at: chrono::DateTime<chrono::Utc>,
+    first_name: Option<String>,
+    last_name: Option<String>,
+    email: Option<String>,
+    signups: i64,
+    qualified: i64,
+}
+
+/// The per-campaign referral leaderboard: every referrer with their three numbers and rank, ordered
+/// by confirmed referrals (then joined friends, then earliest) descending. This is THE one function
+/// both the REST handler and the MCP tool call, so the two doors can never disagree about the
+/// numbers.
+pub async fn campaign_referral_list(
+    pool: &PgPool,
+    campaign_id: &Uuid,
+) -> Result<Vec<serde_json::Value>, AppError> {
+    let rows: Vec<ReferralListRow> = sqlx::query_as::<_, ReferralListRow>(
+        r#"SELECT cr.id AS referral_id, cr.referral_code, cr.click_count::bigint AS clicks,
+                  cr.points_earned, cr.created_at,
+                  con.first_name, con.last_name, con.email,
+                  (SELECT count(*)::bigint FROM campaign_referral_friends f WHERE f.referral_id = cr.id) AS signups,
+                  (SELECT count(*)::bigint FROM campaign_referral_friends f WHERE f.referral_id = cr.id AND f.qualified_at IS NOT NULL) AS qualified
+           FROM campaign_referrals cr
+           LEFT JOIN contacts con ON con.id = cr.referrer_contact_id
+           WHERE cr.campaign_id = $1
+           ORDER BY qualified DESC, signups DESC, cr.created_at ASC"#,
+    )
+    .bind(campaign_id)
+    .fetch_all(pool)
+    .await?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for (i, r) in rows.iter().enumerate() {
+        let name = match (r.first_name.as_deref(), r.last_name.as_deref()) {
+            (Some(f), Some(l)) => format!("{f} {l}"),
+            (Some(f), None) => f.to_string(),
+            (None, Some(l)) => l.to_string(),
+            (None, None) => "\u{2014}".to_string(),
+        };
+        out.push(serde_json::json!({
+            "rank": (i + 1) as i64,
+            "referral_id": r.referral_id,
+            "referral_code": r.referral_code,
+            "referrer_name": name,
+            "referrer_email": r.email,
+            "clicks": r.clicks,
+            "signups": r.signups,
+            "qualified": r.qualified,
+            "points_earned": r.points_earned,
+            "created_at": r.created_at,
+        }));
+    }
+    Ok(out)
+}
+
 pub async fn log_referral_credit(
     pool: &PgPool,
     referral_id: &Uuid,

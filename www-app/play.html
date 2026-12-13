@@ -811,10 +811,21 @@ label.opt:hover{border-color:var(--brand)}
     // visitor when a friend enters through it. Only the response can say the link, so nothing is
     // invented here: no link came back, no share box is shown.
     if (data && data.referral_link) {
+      // The three numbers, in plain English: a click is not a referral, and a sign-up is not
+      // automatically one — only a completed qualifying action (the friend finishing the entry or
+      // quiz) counts as a confirmed referral.
+      var clicks = (data.referral_clicks === undefined ? 0 : data.referral_clicks);
+      var signups = (data.referral_signups === undefined ? 0 : data.referral_signups);
+      var qualified = (data.referral_qualified === undefined ? 0 : data.referral_qualified);
       html += '<div style="margin-top:14px;padding-top:12px;border-top:1px dashed #cbd5e1">' +
         '<p style="font-size:14px;color:#334155;margin:0 0 6px">Know someone who would enjoy this? Share your personal link — you earn campaign points when they play:</p>' +
         '<div class="code" style="word-break:break-all">' + escapeHtml(data.referral_link) + '</div>' +
         '<button type="button" id="copyRefLink" style="margin-top:8px;padding:8px 14px;border:0;border-radius:8px;background:#4f46e5;color:#fff;font-weight:600;cursor:pointer">Copy link</button>' +
+        '<div style="margin-top:10px;font-size:13px;color:#475569">' +
+        '<span style="display:inline-block;margin-right:14px"><strong>Links opened:</strong> ' + clicks + '</span>' +
+        '<span style="display:inline-block;margin-right:14px"><strong>Friends who joined:</strong> ' + signups + '</span>' +
+        '<span style="display:inline-block"><strong>Confirmed referrals:</strong> ' + qualified + '</span>' +
+        '</div>' +
         '</div>';
     }
     el('success').innerHTML = html;

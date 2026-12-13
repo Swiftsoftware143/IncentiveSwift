@@ -640,6 +640,19 @@ fn build_router(state: state::AppState) -> Router {
             "/api/v1/c/:campaign_slug",
             get(handlers::viral_handler::campaign_share_link),
         )
+        // Per-campaign referral links (kanban: viral referral links with tracking). The short alias
+        // `/r/{code}` and the campaign-scoped `/{campaign_path}/r/{code}` both record a click and
+        // send the visitor to the campaign's public page with ?ref=<code> attributed. Host-scoped:
+        // the code resolves within the workspace the request host serves, and the code alone names
+        // its campaign, so a wrong campaign path never credits a different campaign.
+        .route(
+            "/r/:code",
+            get(handlers::viral_handler::referral_link_short),
+        )
+        .route(
+            "/:campaign_path/r/:code",
+            get(handlers::viral_handler::referral_link_scoped),
+        )
         // FunnelSwift tag provision webhook — auto-provision contacts (no auth, internal key)
         .route(
             "/api/v1/internal/tag-provision",

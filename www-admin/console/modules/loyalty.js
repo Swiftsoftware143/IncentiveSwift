@@ -540,20 +540,21 @@ const LoyaltyPrograms = () => {
   // ── Referrals Tab ──
   const referralsTab = html`<div>
     <div class="flex items-center justify-between mb-4"><h2 class="text-xl font-bold">Referrals</h2><div><span class="text-sm text-gray-500 mr-4">Your account code: <b>${st.referralCode||'None'}</b></span><span class="badge badge-blue">${st.referralCount||0} campaign referrals</span></div></div>
-    <p class="text-sm text-gray-500 mb-3">Participants of your campaigns share a personal link (<code>/c/${'<campaign>'}?ref=${'<code>'}</code>, shown on the play page); a click counts and a friend who plays through it credits the sharer.</p>
+    <p class="text-sm text-gray-500 mb-3">Every campaign participant gets a personal link (<code>/${'<campaign-path>'}/r/${'<code>'}</code>; the short form <code>/r/${'<code>'}</code> works too). Three numbers are tracked separately: <strong>links opened</strong> (a click), <strong>friends who joined</strong>, and <strong>confirmed referrals</strong> — only a friend who completes the campaign counts as a confirmed referral; a click or a sign-up alone does not. Ranked biggest confirmed-referrer first.</p>
     ${st.refLoading ? html`<div class="card text-center py-8 text-gray-400">Loading...</div>` : html`
     <div class="card p-0 overflow-hidden">
-      <table class="table"><thead><tr><th>Campaign</th><th>Code</th><th>Source</th><th>Converted</th><th>Clicks</th><th>Points</th><th>Date</th></tr></thead>
+      <table class="table"><thead><tr><th>Rank</th><th>Campaign</th><th>Code</th><th>Links opened</th><th>Friends joined</th><th>Confirmed</th><th>Points</th><th>Date</th></tr></thead>
         <tbody>${st.referrals.map(r => html`<tr>
+          <td class="text-gray-500">${r.rank ?? ''}</td>
           <td>${r.campaign_name||'—'}</td>
           <td class="font-mono">${r.referral_code||'?'}</td>
-          <td>${r.source||'direct'}</td>
-          <td>${r.converted ? html`<span class="badge badge-green">Yes</span>`: html`<span class="badge badge-yellow">No</span>`}</td>
           <td>${r.click_count||0}</td>
+          <td>${r.signups||0}</td>
+          <td>${r.qualified||0}</td>
           <td>${r.points_earned||0}</td>
           <td>${new Date(r.created_at).toLocaleDateString()}</td>
         </tr>`)}
-        ${st.referrals.length===0 && html`<tr><td colspan="7" class="text-center ${S.loadError ? 'text-red-500' : 'text-gray-400'} py-8">${S.loadError ? 'Not loaded - the request failed, so this is not a count of your records. The reason is at the top of the screen.' : 'No referrals yet.'}</td></tr>`}
+        ${st.referrals.length===0 && html`<tr><td colspan="8" class="text-center ${S.loadError ? 'text-red-500' : 'text-gray-400'} py-8">${S.loadError ? 'Not loaded - the request failed, so this is not a count of your records. The reason is at the top of the screen.' : 'No referrals yet.'}</td></tr>`}
       </tbody></table>
     </div>`}
   </div>`;

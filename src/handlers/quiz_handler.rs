@@ -170,6 +170,11 @@ pub struct QuizResult {
     /// from this response. Null only when minting failed.
     pub referral_code: Option<String>,
     pub referral_link: Option<String>,
+    /// This participant's own three numbers (links opened / friends who joined / confirmed
+    /// referrals), rendered by the play page's share box in that order.
+    pub referral_clicks: i64,
+    pub referral_signups: i64,
+    pub referral_qualified: i64,
 }
 
 /// POST /api/v1/quiz/{campaign_id}/submit — submit quiz answers, score, create entry
@@ -644,31 +649,53 @@ pub async fn submit_quiz(
             );
         }
     }
-    let (referral_code, referral_link) = match crate::db::viral::ensure_campaign_referral(
-        &state.db,
-        &campaign.id,
-        &contact_id,
-        "participant",
-    )
-    .await
-    {
-        Ok(r) => (
-            Some(r.referral_code.clone()),
-            Some(format!(
-                "{}/c/{}?ref={}",
-                crate::email::APP_URL,
-                campaign.slug,
-                r.referral_code
-            )),
-        ),
-        Err(e) => {
-            tracing::warn!(
-                "quiz entry {entry_id}: could not mint a campaign referral code for campaign {}: {e}",
-                campaign.slug
-            );
-            (None, None)
-        }
-    };
+    let (referral_code, referral_link, referral_clicks, referral_signups, referral_qualified) =
+        match crate::db::viral::ensure_campaign_referral(
+            &state.db,
+            &campaign.id,
+            &contact_id,
+            "participant",
+        )
+        .await
+        {
+            Ok(r) => {
+                let code = r.referral_code.clone();
+                match crate::db::viral::referral_share_payload(&state.db, &campaign, &r).await {
+                    Ok((link, counts)) => (
+                        Some(code),
+                        Some(link),
+                        counts.clicks,
+                        counts.signups,
+                        counts.qualified,
+                    ),
+                    Err(e) => {
+                        tracing::warn!(
+                            "quiz entry {entry_id}: could not build referral share payload for campaign {}: {e}",
+                            campaign.slug
+                        );
+                        (
+                            Some(code),
+                            Some(format!(
+                                "{}/c/{}?ref={}",
+                                crate::email::APP_URL,
+                                campaign.slug,
+                                r.referral_code
+                            )),
+                            0,
+                            0,
+                            0,
+                        )
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "quiz entry {entry_id}: could not mint a campaign referral code for campaign {}: {e}",
+                    campaign.slug
+                );
+                (None, None, 0, 0, 0)
+            }
+        };
 
     // Logic-based completion redirect (kanban t_0e525c6f). Evaluated LAST — after the entry, the
     // score, the tags, the lead, the mail, the CRM push and the automations above — because a
@@ -728,6 +755,9 @@ pub async fn submit_quiz(
         redirect_url,
         referral_code,
         referral_link,
+        referral_clicks,
+        referral_signups,
+        referral_qualified,
     };
 
     Ok(Json(json!(result)))
