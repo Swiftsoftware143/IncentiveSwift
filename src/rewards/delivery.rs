@@ -124,13 +124,13 @@ pub async fn issue(
     let reward = sqlx::query(
         "SELECT id, name, kind, value_cents, delivery_kind, auto_deliver, inventory_cap, \
                 inventory_used FROM rewards \
-         WHERE id = $1 AND workspace_id = $2 AND is_active = true",
+         WHERE id = $1 AND account_id = $2 AND is_active = true",
     )
     .bind(reward_id)
-    .bind(workspace_id)
+    .bind(tenant_id)
     .fetch_optional(&state.db)
     .await?
-    .ok_or_else(|| AppError::NotFound("Reward not found or inactive in this workspace".into()))?;
+    .ok_or_else(|| AppError::NotFound("Reward not found or inactive in this reward bank".into()))?;
 
     let kind: String = reward.get("kind");
     let value_cents: i32 = reward.get("value_cents");
@@ -820,9 +820,9 @@ pub async fn send_test(
     to: Option<&str>,
 ) -> Result<Value, AppError> {
     let r = sqlx::query(
-        "SELECT id, workspace_id, name, kind, value_cents, delivery_kind, \
+        "SELECT id, name, kind, value_cents, delivery_kind, \
                 delivery_integration_id, delivery_template_id, delivery_subject, delivery_body, \
-                claim_link_path FROM rewards WHERE id = $1 AND tenant_id = $2",
+                claim_link_path FROM rewards WHERE id = $1 AND account_id = $2",
     )
     .bind(reward_id)
     .bind(tenant_id)
@@ -830,10 +830,19 @@ pub async fn send_test(
     .await?
     .ok_or_else(|| AppError::NotFound("Reward not found".into()))?;
 
+    // The bank is account-scoped; a test has no campaign workspace, so the account's default
+    // workspace supplies the render context (name / subdomain). No workspace still renders.
+    let workspace_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM workspaces WHERE tenant_id = $1 ORDER BY is_default DESC, created_at LIMIT 1",
+    )
+    .bind(tenant_id)
+    .fetch_optional(&state.db)
+    .await?;
+
     let job = Job {
         id: Uuid::nil(),
         tenant_id,
-        workspace_id: r.get("workspace_id"),
+        workspace_id: workspace_id.unwrap_or(Uuid::nil()),
         reward_id,
         campaign_id: None,
         contact_id: None,

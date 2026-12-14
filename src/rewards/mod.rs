@@ -103,7 +103,7 @@ async fn active_workspace(
 fn reward_json(r: &sqlx::postgres::PgRow) -> Value {
     json!({
         "id": r.get::<Uuid, _>("id"),
-        "workspace_id": r.get::<Uuid, _>("workspace_id"),
+        "account_id": r.get::<Uuid, _>("account_id"),
         "name": r.get::<String, _>("name"),
         "kind": r.get::<String, _>("kind"),
         "value_cents": r.get::<i32, _>("value_cents"),
@@ -132,13 +132,13 @@ async fn reward_row(
     id: Uuid,
 ) -> Result<sqlx::postgres::PgRow, AppError> {
     sqlx::query(
-        "SELECT r.id, r.workspace_id, r.name, r.kind, r.value_cents, r.points_price, r.delivery_kind, \
+        "SELECT r.id, r.account_id, r.name, r.kind, r.value_cents, r.points_price, r.delivery_kind, \
          r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
          r.delivery_subject, r.delivery_body, r.claim_link_path, r.inventory_cap, r.inventory_used, \
          r.auto_deliver, r.is_active, r.created_at \
          FROM rewards r \
          LEFT JOIN integration_targets it ON it.id = r.delivery_integration_id \
-         WHERE r.id = $1 AND r.tenant_id = $2",
+         WHERE r.id = $1 AND r.account_id = $2",
     )
     .bind(id)
     .bind(tid)
@@ -158,7 +158,7 @@ pub async fn list_rewards(
 ) -> ApiResult<Json<Value>> {
     let tid = tenant(&claims)?;
     let (workspace_id, workspace_name) = active_workspace(&state, &claims, tid).await?;
-    seed_standard(&state, tid, workspace_id).await?;
+    seed_standard(&state, tid).await?;
 
     let threshold: i32 =
         sqlx::query_scalar("SELECT reward_approval_threshold_cents FROM workspaces WHERE id = $1")
@@ -167,18 +167,46 @@ pub async fn list_rewards(
             .await?;
 
     let rows = sqlx::query(
-        "SELECT r.id, r.workspace_id, r.name, r.kind, r.value_cents, r.points_price, r.delivery_kind, \
+        "SELECT r.id, r.account_id, r.name, r.kind, r.value_cents, r.points_price, r.delivery_kind, \
          r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
          r.delivery_subject, r.delivery_body, r.claim_link_path, r.inventory_cap, r.inventory_used, \
          r.auto_deliver, r.is_active, r.created_at \
          FROM rewards r \
          LEFT JOIN integration_targets it ON it.id = r.delivery_integration_id \
-         WHERE r.workspace_id = $1 ORDER BY r.is_active DESC, lower(r.name)",
+         WHERE r.account_id = $1 ORDER BY r.is_active DESC, lower(r.name)",
     )
-    .bind(workspace_id)
+    .bind(tid)
     .fetch_all(&state.db)
     .await?;
     let rewards: Vec<Value> = rows.iter().map(reward_json).collect();
+    let account_name: String =
+        sqlx::query_scalar("SELECT COALESCE(name, email) FROM accounts WHERE id = $1")
+            .bind(tid)
+            .fetch_optional(&state.db)
+            .await?
+            .unwrap_or_else(|| "Your account".to_string());
+    let hotel = rewards
+        .iter()
+        .filter(|r| {
+            r.get("name")
+                .and_then(|n| n.as_str())
+                .map(|n| n.to_ascii_lowercase().starts_with("hotel savings card"))
+                .unwrap_or(false)
+        })
+        .count();
+    let dining = rewards
+        .iter()
+        .filter(|r| {
+            r.get("name")
+                .and_then(|n| n.as_str())
+                .map(|n| n.to_ascii_lowercase().starts_with("dining voucher"))
+                .unwrap_or(false)
+        })
+        .count();
+    let account_line = format!(
+        "{account_name} — {} rewards ({hotel} hotel, {dining} dining)",
+        rewards.len()
+    );
 
     let pending: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM reward_deliveries \
@@ -210,6 +238,10 @@ pub async fn list_rewards(
 
     Ok(Json(json!({
         "workspace": { "id": workspace_id, "name": workspace_name },
+        "account": { "id": tid, "name": account_name },
+        "account_line": account_line,
+        "reward_count": rewards.len(),
+        "counts": { "hotel": hotel, "dining": dining },
         "threshold_cents": threshold,
         "threshold_sentence": crate::rewards::threshold_sentence(threshold),
         "pending_approvals": pending,
@@ -254,38 +286,27 @@ pub const STANDARD_REWARDS: [(&str, i32); 8] = [
     ("Dining Voucher — $200", 20_000),
 ];
 
-/// Give a workspace its eight if it has not got them. Safe to call on every read.
-pub async fn seed_standard(
-    state: &AppState,
-    tid: Uuid,
-    workspace_id: Uuid,
-) -> Result<(), AppError> {
-    // A portfolio account's eight standard hotel/dining rewards are delivered by Marketing Boost;
-    // every other account keeps them on-screen only ('none'). The connection is per-account, so
-    // the seed reads the account's own flag once and stamps the whole set.
+/// Give an ACCOUNT its eight standard rewards if it has not got them. Safe to call on every read.
+/// The bank is account-scoped (David, 2026-12-12): only a portfolio account — one with the
+/// Marketing Boost connection — gets the standard set, once, shared by every workspace inside it.
+pub async fn seed_standard(state: &AppState, tid: Uuid) -> Result<(), AppError> {
     let is_portfolio: bool = sqlx::query_scalar("SELECT is_portfolio FROM accounts WHERE id = $1")
         .bind(tid)
         .fetch_optional(&state.db)
         .await?
         .unwrap_or(false);
-    let delivery_kind = if is_portfolio {
-        "marketing_boost"
-    } else {
-        "none"
-    };
+    if !is_portfolio {
+        return Ok(());
+    }
     for (name, cents) in STANDARD_REWARDS {
         sqlx::query(
-            "INSERT INTO rewards (tenant_id, workspace_id, name, kind, value_cents, delivery_kind, auto_deliver) \
-             SELECT $1,$2,$3,'certificate',$4,$5,true \
-             WHERE NOT EXISTS ( \
-                 SELECT 1 FROM rewards WHERE workspace_id = $2 AND lower(name) = lower($3) \
-             )",
+            "INSERT INTO rewards (tenant_id, account_id, name, kind, value_cents, delivery_kind, auto_deliver) \
+             VALUES ($1, $1, $2, 'certificate', $3, 'marketing_boost', true) \
+             ON CONFLICT DO NOTHING",
         )
         .bind(tid)
-        .bind(workspace_id)
         .bind(name)
         .bind(cents)
-        .bind(delivery_kind)
         .execute(&state.db)
         .await?;
     }
@@ -424,7 +445,6 @@ pub async fn create_reward(
     Json(body): Json<RewardInput>,
 ) -> ApiResult<Json<Value>> {
     let tid = tenant(&claims)?;
-    let (workspace_id, _name) = active_workspace(&state, &claims, tid).await?;
     let name = blank_to_none(&body.name)
         .ok_or_else(|| AppError::BadRequest("Give the reward a name.".into()))?;
     let kind = body.kind.unwrap_or_else(|| "certificate".into());
@@ -446,13 +466,12 @@ pub async fn create_reward(
     let points_price = checked_points_price(body.points_price.flatten())?;
 
     let id: Uuid = sqlx::query_scalar(
-        "INSERT INTO rewards (tenant_id, workspace_id, name, kind, value_cents, delivery_kind, \
+        "INSERT INTO rewards (tenant_id, account_id, name, kind, value_cents, delivery_kind, \
              delivery_integration_id, delivery_template_id, delivery_subject, delivery_body, \
              claim_link_path, inventory_cap, auto_deliver, points_price) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id",
+         VALUES ($1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id",
     )
     .bind(tid)
-    .bind(workspace_id)
     .bind(&name)
     .bind(&kind)
     .bind(body.value_cents.unwrap_or(0).max(0))
@@ -756,11 +775,12 @@ pub async fn attach_tier(
         return Err(AppError::NotFound("Reward tier not found".into()));
     }
     if let Some(rid) = reward_id {
-        // …and the reward must be in the SAME workspace as the campaign (a reward never crosses).
+        // …and the reward must belong to the SAME account as the campaign — the bank is
+        // account-scoped, so every workspace inside the account draws from the same rewards.
         let ok: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM rewards r JOIN campaign_reward_tiers t ON t.id = $1 \
              JOIN campaigns c ON c.id = t.campaign_id \
-             WHERE r.id = $2 AND r.workspace_id = c.workspace_id AND r.is_active = true",
+             WHERE r.id = $2 AND r.account_id = c.account_id AND r.is_active = true",
         )
         .bind(body.tier_id)
         .bind(rid)
@@ -768,7 +788,7 @@ pub async fn attach_tier(
         .await?;
         if ok == 0 {
             return Err(AppError::BadRequest(
-                "That reward is not active in this workspace.".into(),
+                "That reward is not active in this account's reward bank.".into(),
             ));
         }
     }
@@ -965,11 +985,10 @@ pub async fn points_redeemable(
     let rewards = sqlx::query_as::<_, PointsReward>(
         "SELECT id, name, kind, value_cents, points_price, inventory_cap, inventory_used, is_active \
            FROM rewards \
-          WHERE workspace_id = $1 AND tenant_id = $2 \
+          WHERE account_id = $1 \
             AND is_active = true AND points_price IS NOT NULL \
           ORDER BY points_price ASC, lower(name)",
     )
-    .bind(workspace)
     .bind(account_id)
     .fetch_all(pool)
     .await?;
@@ -1103,18 +1122,17 @@ pub async fn redeem_points(
     let reward = sqlx::query(
         "SELECT name, kind, value_cents, points_price, auto_deliver, inventory_cap, inventory_used \
            FROM rewards \
-          WHERE id = $1 AND workspace_id = $2 AND tenant_id = $3 AND is_active = true \
+          WHERE id = $1 AND account_id = $2 AND is_active = true \
           FOR UPDATE",
     )
     .bind(body.reward_id)
-    .bind(workspace)
     .bind(account)
     .fetch_optional(&mut *tx)
     .await?;
 
     let Some(reward_row) = reward else {
         return Err(AppError::NotFound(
-            "That reward is not available in your workspace.".into(),
+            "That reward is not available in your reward bank.".into(),
         ));
     };
 

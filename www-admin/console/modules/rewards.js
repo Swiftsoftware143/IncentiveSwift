@@ -1210,8 +1210,8 @@ const RewardBank = () => {
       <div>
         <h2 class="text-xl font-bold">Reward Bank</h2>
         <div class="text-xs text-gray-500 mt-1">
-          ${st.bank && st.bank.workspace ? 'Workspace: ' + st.bank.workspace.name : 'Your workspace'}
-          — a reward is defined once here and every campaign refers to it.
+          ${st.bank && st.bank.account_line ? st.bank.account_line : 'Your reward bank'}
+          — a reward is defined once for the account and every workspace's campaigns refer to it.
         </div>
       </div>
       <button class="btn btn-sm btn-blue" onClick=${() => edit(null)}>+ New reward</button>
@@ -1319,7 +1319,7 @@ const RewardBank = () => {
 
     <div class="card p-0 overflow-hidden mb-4">
       <div class="px-4 pt-4 pb-2">
-        <div class="text-sm font-semibold">Rewards in this workspace</div>
+        <div class="text-sm font-semibold">Rewards in this account</div>
         <div class="text-xs text-gray-500 mt-1">
           Each row is wired once. Campaigns and points tiers point at a row, so changing a reward's
           destination or message changes it everywhere, with no campaign edited.
@@ -1457,7 +1457,7 @@ register({
    David's rule: the guide lives where the user does the thing. Keeping it here means the
    screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
-  "reward-bank": { title: "Reward Bank", desc: "Each reward is defined once for this workspace \u2014 its name, value, how much stock exists and HOW it is delivered. Campaigns and points tiers point at a reward, so you wire and test the delivery once and every campaign follows; editing a campaign can never break a reward.", actions: ["Add a reward and choose how it is delivered", "Press Test delivery to send one for real", "Set the amount over which a reward needs your approval", "Approve or decline a reward that is waiting"] , guideHref: '/admin-guide.html#reward-bank' },
+  "reward-bank": { title: "Reward Bank", desc: "Each reward is defined once for this account \u2014 every workspace inside it shares the bank \u2014 its name, value, how much stock exists and HOW it is delivered. Campaigns and points tiers point at a reward, so you wire and test the delivery once and every campaign follows; editing a campaign can never break a reward.", actions: ["Add a reward and choose how it is delivered", "Press Test delivery to send one for real", "Set the amount over which a reward needs your approval", "Approve or decline a reward that is waiting"] , guideHref: '/admin-guide.html#reward-bank' },
   "prizes": { title: "Prize Pools", desc: "The prizes your campaigns can award, and how many of each are left.", actions: ["Add a prize", "Set how many are available"] , guideHref: '/admin-guide.html#prizes' },
   "wins": { title: "Wins & Redemptions", desc: "Everyone who has won a prize in a campaign, with the redemption code they were shown and whether you have honoured it yet.", actions: ["Pick a campaign", "Read the code the winner was shown", "Mark a win redeemed when you hand the prize over"] , guideHref: '/admin-guide.html#wins' },
   "entries": { title: "Entries & Answers", desc: "The raw record of play, one row per entry: when it was made, who made it, what the result was and its delivery state. This is the row to check when an entry is disputed, rather than the summary counts.", actions: ["Find an entry", "Check its result and delivery state"] , guideHref: '/admin-guide.html#entries' },

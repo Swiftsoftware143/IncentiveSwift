@@ -7479,7 +7479,7 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         reg = reg.with_fn(
             ToolSpec::read(
                 "incentiveswift_list_rewards",
-                "The workspace REWARD BANK: every reward defined once for this workspace, with its value, how it is delivered (email / claim_link / webhook / none / marketing_boost), stock and whether it needs approval. Campaigns and points tiers refer to these by id, so a reward is wired once and reused everywhere.",
+                "The account REWARD BANK: every reward defined once for this account (every workspace inside the account shares it), with its value, how it is delivered (email / claim_link / webhook / none / marketing_boost), stock and whether it needs approval. Campaigns and points tiers refer to these by id, so a reward is wired once and reused everywhere.",
             ),
             move |ctx, args| {
                 let pool = pool.clone();
@@ -7497,11 +7497,10 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                                 r.created_at
                            FROM rewards r
                            LEFT JOIN integration_targets it ON it.id = r.delivery_integration_id
-                          WHERE r.workspace_id = $1 AND r.tenant_id = $2
+                          WHERE r.account_id = $1
                           ORDER BY r.is_active DESC, lower(r.name)
-                          LIMIT $3",
+                          LIMIT $2",
                     )
-                    .bind(workspace)
                     .bind(account)
                     .bind(limit)
                     .fetch_all(&pool)
@@ -7536,6 +7535,7 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
                     Ok(json!({
+                        "account_id": account,
                         "workspace_id": workspace,
                         "count": items.len(),
                         "approval_threshold_cents": threshold,
@@ -7652,7 +7652,7 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         reg = reg.with_fn(
             ToolSpec::write(
                 "incentiveswift_create_reward",
-                "Define a reward ONCE in this workspace's reward bank. kind is certificate, coupon, points or custom. delivery_kind is email, claim_link, webhook, none or marketing_boost; claim_link and webhook need delivery_integration_id (see incentiveswift_list_rewards destinations via the console Integrations page), and marketing_boost is portfolio-accounts only (hotel cards and dining vouchers sent by email). inventory_cap limits stock across every campaign that uses it (omit for unlimited). auto_deliver=false always asks the owner before sending.",
+                "Define a reward ONCE in this account's reward bank (every workspace in the account can use it). kind is certificate, coupon, points or custom. delivery_kind is email, claim_link, webhook, none or marketing_boost; claim_link and webhook need delivery_integration_id (see incentiveswift_list_rewards destinations via the console Integrations page), and marketing_boost is portfolio-accounts only (hotel cards and dining vouchers sent by email). inventory_cap limits stock across every campaign that uses it (omit for unlimited). auto_deliver=false always asks the owner before sending.",
             )
             .schema(json!({
                 "type": "object",
@@ -7672,10 +7672,6 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                 let pool = pool.clone();
                 Box::pin(async move {
                     let account = account_id(&ctx)?;
-                    let workspace = crate::subdomains::default_workspace(&pool, account)
-                        .await
-                        .map_err(tool_err)?
-                        .ok_or_else(|| ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into()))?;
                     let name = ctx.str_arg(&args, "name")?.trim().to_string();
                     if name.is_empty() {
                         return Err(ToolError::Invalid("Give the reward a name.".into()));
@@ -7708,12 +7704,11 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     let cap = args.get("inventory_cap").and_then(|v| v.as_i64()).map(|v| v.max(0) as i32);
                     let auto = args.get("auto_deliver").and_then(|v| v.as_bool()).unwrap_or(true);
                     let id: Uuid = sqlx::query_scalar(
-                        "INSERT INTO rewards (tenant_id, workspace_id, name, kind, value_cents,
+                        "INSERT INTO rewards (tenant_id, account_id, name, kind, value_cents,
                              delivery_kind, delivery_integration_id, inventory_cap, auto_deliver)
-                         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
+                         VALUES ($1,$1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",
                     )
                     .bind(account)
-                    .bind(workspace)
                     .bind(&name)
                     .bind(kind)
                     .bind(cents)
@@ -7763,10 +7758,6 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                 Box::pin(async move {
                     let account = account_id(&ctx)?;
                     let id = ctx.uuid_arg(&args, "id")?;
-                    let workspace = crate::subdomains::default_workspace(&pool, account)
-                        .await
-                        .map_err(tool_err)?
-                        .ok_or_else(|| ToolError::Invalid(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into()))?;
                     let name = args.get("name").and_then(|v| v.as_str()).map(|s| s.trim().to_string());
                     let cents = args.get("value_cents").and_then(|v| v.as_i64()).map(|v| v.max(0) as i32);
                     let kind = args.get("delivery_kind").and_then(|v| v.as_str());
@@ -7806,11 +7797,11 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                              auto_deliver = COALESCE($10, auto_deliver),
                              is_active = COALESCE($11, is_active),
                              updated_at = now()
-                         WHERE id = $1 AND workspace_id = $2 AND tenant_id = $12
+                         WHERE id = $1 AND account_id = $2
                          RETURNING id",
                     )
                     .bind(id)
-                    .bind(workspace)
+                    .bind(account)
                     .bind(&name)
                     .bind(cents)
                     .bind(kind)

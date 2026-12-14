@@ -297,10 +297,11 @@ pub async fn create_tier(
         })
         .transpose()?;
     if let Some(rid) = reward_id {
-        // The reward must be ACTIVE in the SAME workspace as this campaign — a reward never crosses.
+        // The reward must be ACTIVE in the SAME account as this campaign — the bank is
+        // account-scoped, so every workspace inside the account draws from the same rewards.
         let ok: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM rewards r JOIN campaigns c ON c.id = $1 \
-             WHERE r.id = $2 AND r.workspace_id = c.workspace_id AND r.is_active = true",
+             WHERE r.id = $2 AND r.account_id = c.account_id AND r.is_active = true",
         )
         .bind(campaign.id)
         .bind(rid)
@@ -308,7 +309,7 @@ pub async fn create_tier(
         .await?;
         if ok == 0 {
             return Err(AppError::BadRequest(
-                "That reward is not active in this campaign's workspace.".to_string(),
+                "That reward is not active in this account's reward bank.".to_string(),
             ));
         }
     }
