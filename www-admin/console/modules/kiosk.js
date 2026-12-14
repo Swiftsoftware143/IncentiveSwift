@@ -93,7 +93,7 @@ const KioskView = () => {
     st.busy = 'c:' + camp.id; renderApp();
     try {
       const next = !camp.kiosk_enabled;
-      await API.put('/admin/campaigns/' + camp.id + '/surface', { kiosk_enabled: next });
+      await API.put('/kiosk/campaigns/' + camp.id, { kiosk_enabled: next });
       st.msg = {
         kind: 'ok',
         text: next

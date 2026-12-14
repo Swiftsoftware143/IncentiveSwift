@@ -623,8 +623,16 @@ pub async fn claim_device(
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| "Tablet".to_string());
 
-    let updated: Option<Uuid> = sqlx::query_scalar(
-        r#"UPDATE kiosk_devices
+    // THE CLAIM RUNS IN THE SERVICE SCOPE, DELIBERATELY. A tablet that shows a code belongs to
+    // NOBODY yet — its row carries `tenant_id = NULL` — and `kiosk_devices` is a forced-RLS table,
+    // so the caller's own tenant scope cannot see the very row it is claiming (measured live
+    // 2026-12-14: the UPDATE matched 0 rows and every customer's claim answered 404 "that code is
+    // not waiting any more"). The 6-character code IS the capability here: it is unguessable,
+    // single-use and expires in 30 minutes, and the tenant the device joins is written by THIS
+    // statement from the caller's own session — not read from the request.
+    let updated: Option<Uuid> = crate::db::scope::service_scope(async {
+        sqlx::query_scalar::<_, Uuid>(
+            r#"UPDATE kiosk_devices
               SET account_id = $2,
                   workspace_id = $3,
                   tenant_id = $4,
@@ -639,14 +647,16 @@ pub async fn claim_device(
               AND status = 'pending'
               AND (pairing_expires_at IS NULL OR pairing_expires_at > now())
             RETURNING id"#,
-    )
-    .bind(&code)
-    .bind(account_id)
-    .bind(workspace_id)
-    .bind(tenant_id)
-    .bind(campaign_id)
-    .bind(&name)
-    .fetch_optional(&state.db)
+        )
+        .bind(&code)
+        .bind(account_id)
+        .bind(workspace_id)
+        .bind(tenant_id)
+        .bind(campaign_id)
+        .bind(&name)
+        .fetch_optional(&state.db)
+        .await
+    })
     .await?;
 
     let Some(device_id) = updated else {
@@ -785,6 +795,56 @@ pub async fn list_kiosk_campaigns(
         .collect();
 
     Ok(Json(json!({ "campaigns": out })))
+}
+
+#[derive(Deserialize)]
+pub struct TabletSwitchBody {
+    pub kiosk_enabled: bool,
+}
+
+/// `PUT /api/v1/kiosk/campaigns/:id` — the customer's own switch for one campaign's tablets.
+///
+/// The console's Devices screen offers "Tablets on/off" to a shop owner, but the surface route it
+/// used to call lives under `/api/v1/admin/*`, which is operator-only by design (measured live
+/// 2026-12-14: a `company_admin` session answered `403 Admin role required` and the switch could
+/// not be pressed by the very customer it belongs to). This is that switch on a tenant-scoped
+/// door: the campaign must be the caller's own, and nothing but `kiosk_enabled` is written — no
+/// entry, lead, tag or result is touched either way.
+pub async fn set_campaign_tablets(
+    State(state): State<AppState>,
+    user: AuthenticatedUser,
+    Path(id): Path<String>,
+    Json(body): Json<TabletSwitchBody>,
+) -> Result<Json<Value>, AppError> {
+    let account_id = Uuid::parse_str(&user.account_id)
+        .map_err(|_| AppError::Unauthorized("Your session names no account.".to_string()))?;
+    let campaign_id = Uuid::parse_str(&id)
+        .map_err(|_| AppError::BadRequest("That is not a campaign id.".to_string()))?;
+
+    let updated: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE campaigns SET kiosk_enabled = $1 WHERE id = $2 AND account_id = $3 RETURNING id",
+    )
+    .bind(body.kiosk_enabled)
+    .bind(campaign_id)
+    .bind(account_id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    let Some(campaign_id) = updated else {
+        return Err(AppError::NotFound(
+            "That campaign is not one of yours.".to_string(),
+        ));
+    };
+
+    Ok(Json(json!({
+        "id": campaign_id,
+        "kiosk_enabled": body.kiosk_enabled,
+        "message": if body.kiosk_enabled {
+            "Tablets are on for this campaign."
+        } else {
+            "Tablets are off for this campaign. It stays live everywhere else."
+        },
+    })))
 }
 
 /// `PUT /api/v1/kiosk/devices/:id` — rename a tablet or re-point it at another campaign.

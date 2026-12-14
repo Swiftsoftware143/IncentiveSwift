@@ -1287,6 +1287,13 @@ fn build_router(state: state::AppState) -> Router {
             "/api/v1/kiosk/devices/:id",
             put(crate::kiosk::update_device).delete(crate::kiosk::revoke_device),
         )
+        // The customer's own tablet switch for one campaign (the console's Devices screen). It
+        // cannot live under `/api/v1/admin/*`, which is operator-only: measured live 2026-12-14,
+        // a shop owner pressing it answered `403 Admin role required`.
+        .route(
+            "/api/v1/kiosk/campaigns/:id",
+            put(crate::kiosk::set_campaign_tablets),
+        )
         .route(
             "/api/v1/quizzes/:slug/version",
             get(crate::quiz_defs::get_published),
