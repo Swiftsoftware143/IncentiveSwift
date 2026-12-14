@@ -188,6 +188,11 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // The kiosk page a tablet opens: public by design (the tablet authenticates with its own
     // device token, never a user session). Missing here meant a tablet got 401 instead of the game.
     "/s/:slug",
+    // The canonical tablet (surface) address — `/surface/<path>`. Public for the SAME reason as
+    // `/s/<path>`: the tablet holds a device token, never a user session, and must render the
+    // attract screen anonymously. Missing here meant the tablet address answered 401 (measured
+    // live: /surface/<path> -> 401 while /s/<path> -> 200).
+    "/surface/:slug",
     // The public campaign player page (/play/<slug>), served by the APP since kanban t_fad1d4ce:
     // a tenant host proxies every path here, and the handler answers 200 only for a campaign the
     // Host's OWN account owns (a foreign slug is the same branded 404 as a missing one). Anonymous
@@ -1068,6 +1073,10 @@ mod tests {
             // The campaign player page, on the customer's own Host (kanban t_fad1d4ce).
             "/play/some-slug",
             "/q/some-slug",
+            // The kiosk shell and its canonical tablet address (kanban t_3afd8d6a): a tablet holds a
+            // device token, never a user session, so both page routes must answer anonymously.
+            "/s/some-slug",
+            "/surface/some-slug",
         ] {
             assert!(is_public_route(p), "{p} must stay reachable anonymously");
         }
