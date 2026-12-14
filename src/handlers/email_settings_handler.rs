@@ -463,11 +463,14 @@ pub async fn send_reset_for_log(
     let expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
     // Retire any token the customer is still holding, exactly like `forgot_password`'s sibling arm in
     // the other five apps: two live reset links for one account is a support-call generator.
-    sqlx::query("UPDATE password_resets SET used = true WHERE account_id = $1 AND used = false")
-        .bind(account_id)
-        .execute(&state.db)
-        .await
-        .ok();
+    sqlx::query(
+        "UPDATE password_resets SET used = true, used_at = now() \
+          WHERE account_id = $1 AND used = false",
+    )
+    .bind(account_id)
+    .execute(&state.db)
+    .await
+    .ok();
     sqlx::query("INSERT INTO password_resets (account_id, token, expires_at) VALUES ($1, $2, $3)")
         .bind(account_id)
         .bind(crate::security::reset_token::hash(&token))
