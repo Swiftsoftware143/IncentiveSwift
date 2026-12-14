@@ -1015,7 +1015,7 @@ pub async fn kiosk_page(
 pub async fn surface_shell(state: &AppState, host: &str, slug: &str, uri_path: &str) -> Response {
     match crate::subdomains::resolve_host(&state.db, host).await {
         Ok(Some(served)) if served.is_surface => {
-            match render_shell(state, &served, host, slug, uri_path, "").await {
+            match render_shell(state, &served, host, slug, uri_path, "/").await {
                 Ok(resp) => resp,
                 Err(_) => (
                     StatusCode::INTERNAL_SERVER_ERROR,
