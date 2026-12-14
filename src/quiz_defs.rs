@@ -579,7 +579,16 @@ pub async fn publish_for_campaign(
     // The address gate (kanban t_a3b25c31): publishing is what makes a quiz openable at
     // `<sub>.incentiveswift.com/q/<slug>`, so a workspace with no address cannot publish. Same
     // sentence, same 409, on every door that reaches this function (REST + MCP).
-    crate::subdomains::require_address(pool, tenant_id).await?;
+    // `require_address` takes a WORKSPACE id and `workspaces.id` is its own uuid — never the
+    // account/tenant id (measured live 2026-12-14: passing `tenant_id` made every publish answer
+    // 409 "Create your workspace first…", because no workspace row carries the account's uuid).
+    // Resolve the account's default workspace first, exactly like the campaign-creation door does.
+    let workspace_id = crate::subdomains::default_workspace(pool, tenant_id)
+        .await?
+        .ok_or_else(|| {
+            AppError::Conflict(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.to_string())
+        })?;
+    crate::subdomains::require_address(pool, workspace_id).await?;
     let (draft_id, draft) = ensure_draft(pool, quiz_id, tenant_id).await?;
     validate_document(&draft)?;
     let sum = checksum(&draft);
