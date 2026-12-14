@@ -174,6 +174,27 @@ fn account_id(ctx: &Ctx) -> Result<Uuid, ToolError> {
         .ok_or_else(|| ToolError::Invalid("no workspace bound to this credential".into()))
 }
 
+/// `(slug, tenant_id)` for a campaign the caller's account actually owns.
+///
+/// One statement, scoped by `account_id = $2`, so a foreign id answers `not_found` and never a
+/// partial write. The tenant id is what the redirects INSERT binds: the row's own tenant keeps the
+/// forced-RLS policy honest even when the write runs under a service scope.
+async fn campaign_scope(
+    pool: &PgPool,
+    account: &Uuid,
+    id: &Uuid,
+) -> Result<(String, Uuid), ToolError> {
+    let row =
+        sqlx::query("SELECT slug, tenant_id FROM campaigns WHERE id = $1 AND account_id = $2")
+            .bind(id)
+            .bind(account)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| ToolError::Unavailable(e.to_string()))?
+            .ok_or(ToolError::NotFound)?;
+    Ok((row.get("slug"), row.get("tenant_id")))
+}
+
 /// The slug for a campaign or funnel created through the door: a slugified name plus a short
 /// random suffix, so two same-named rows never collide on their unique slug column.
 fn slugify(name: &str) -> String {
@@ -2245,6 +2266,191 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                         return Err(ToolError::NotFound);
                     }
                     Ok(json!({ "id": id, "archived": true }))
+                })
+            },
+        );
+    }
+
+    // ── W1b completion redirects (kanban t_0e525c6f) ──────────────────────────
+    // The third door to the SAME engine the play pages and the console use: rules validated by
+    // `campaign_redirects::validate_set` (one refusal sentence, http/https only, no self-loop) and
+    // stored by `campaign_redirects::replace`, so an MCP caller cannot save a rule the console would
+    // refuse or a play page could not evaluate. Read first, then preview a completion, then write.
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_campaign_redirects",
+                "List a campaign's completion redirect rules in the order they are evaluated. Requires campaign_id.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "campaign_id": {"type": "string"} },
+                "required": ["campaign_id"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let id = ctx.uuid_arg(&args, "campaign_id")?;
+                    let (slug, _tenant) = campaign_scope(&pool, &account, &id).await?;
+                    let rules = crate::campaign_redirects::load(&pool, &id)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let active = rules.iter().filter(|r| r.is_active).count();
+                    Ok(json!({
+                        "campaign_id": id,
+                        "slug": slug,
+                        "play_path": format!("/play/{slug}"),
+                        "rules": rules,
+                        "active": active,
+                        "note": if rules.is_empty() {
+                            "No rules yet: a finished player sees the campaign's normal result screen."
+                        } else {
+                            "A specific answer or segment wins over a score band, which wins over an outcome, which wins over a play count."
+                        }
+                    }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_preview_campaign_redirect",
+                "Ask where a described completion would send a visitor, using the campaign's saved rules. Nothing is written. Requires campaign_id; supply answer/question, score, outcome, segment or spins.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "campaign_id": {"type": "string"},
+                    "question_id": {"type": "string"},
+                    "answer_value": {"type": "string"},
+                    "score": {"type": "number"},
+                    "outcome": {"type": "string"},
+                    "segment_id": {"type": "string"},
+                    "total_spins": {"type": "integer"}
+                },
+                "required": ["campaign_id"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let id = ctx.uuid_arg(&args, "campaign_id")?;
+                    let (slug, _tenant) = campaign_scope(&pool, &account, &id).await?;
+                    let rules = crate::campaign_redirects::load(&pool, &id)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let mut completion = crate::campaign_redirects::Completion::default();
+                    if let Some(q) = opt_str(&args, "question_id")
+                        .and_then(|s| Uuid::parse_str(s.trim()).ok())
+                    {
+                        completion.answers.push((
+                            q,
+                            opt_str(&args, "answer_value").unwrap_or("").to_string(),
+                        ));
+                    }
+                    completion.score_percent =
+                        args.get("score").and_then(Value::as_f64).unwrap_or(0.0);
+                    completion.outcome = opt_str(&args, "outcome").unwrap_or("").to_string();
+                    completion.segment_id =
+                        opt_str(&args, "segment_id").map(|s| s.trim().to_string());
+                    completion.total_spins = args
+                        .get("total_spins")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0)
+                        .clamp(0, 100_000) as i32;
+                    match crate::campaign_redirects::resolve(&rules, &completion) {
+                        Some(rule) => Ok(json!({
+                            "campaign_id": id,
+                            "slug": slug,
+                            "destination": rule.url,
+                            "matched_rule": {
+                                "id": rule.id,
+                                "kind": rule.rule_kind,
+                                "because": crate::campaign_redirects::describe(&rule.rule_kind, &rule.match_rule),
+                            },
+                            "fallback": "Nothing else applies: this rule decided the destination."
+                        })),
+                        None => Ok(json!({
+                            "campaign_id": id,
+                            "slug": slug,
+                            "destination": Value::Null,
+                            "matched_rule": Value::Null,
+                            "fallback": "No rule matches this completion: the visitor sees the campaign's normal result screen (after its own Redirect URL and the workspace redirect, if set)."
+                        })),
+                    }
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_set_campaign_redirects",
+                "Replace a campaign's completion redirect rules. Each rule sends a finished player to a URL based on a quiz answer, the wheel segment they landed on, a score band, an outcome, or how many times they have played. Sending an empty list removes every rule. Requires campaign_id and rules.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "campaign_id": {"type": "string"},
+                    "rules": {
+                        "type": "array",
+                        "maxItems": 200,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "rule_kind": {"type": "string", "enum": ["answer", "segment", "score", "outcome", "spins"]},
+                                "match": {"type": "object"},
+                                "url": {"type": "string"},
+                                "priority": {"type": "integer"},
+                                "is_active": {"type": "boolean"}
+                            },
+                            "required": ["rule_kind", "match", "url"]
+                        }
+                    }
+                },
+                "required": ["campaign_id", "rules"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let id = ctx.uuid_arg(&args, "campaign_id")?;
+                    let (slug, tenant) = campaign_scope(&pool, &account, &id).await?;
+                    let inputs: Vec<crate::campaign_redirects::RuleInput> =
+                        serde_json::from_value(args.get("rules").cloned().unwrap_or(json!([])))
+                            .map_err(|e| {
+                                ToolError::Invalid(format!(
+                                    "rules must be a list of {{rule_kind, match, url}}: {e}"
+                                ))
+                            })?;
+                    // The same validation the console PUT runs: one sentence per refusal, and nothing
+                    // is written unless every rule passes.
+                    let validated =
+                        crate::campaign_redirects::validate_set(&inputs, &format!("/play/{slug}"))
+                            .map_err(ToolError::Invalid)?;
+                    let saved = crate::campaign_redirects::replace(&pool, &id, &tenant, &validated)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    Ok(json!({
+                        "campaign_id": id,
+                        "slug": slug,
+                        "saved": saved.len(),
+                        "active": saved.iter().filter(|r| r.is_active).count(),
+                        "rules": saved,
+                        "message": format!(
+                            "Saved {} redirect rule{}.",
+                            saved.len(),
+                            if saved.len() == 1 { "" } else { "s" }
+                        )
+                    }))
                 })
             },
         );
