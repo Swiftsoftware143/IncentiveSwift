@@ -204,6 +204,89 @@ async fn release_claim(db: &PgPool, event_id: Uuid) {
     }
 }
 
+/// The software IncentiveSwift sells — the one product whose free account this app mints.
+pub const PRODUCT_INCENTIVESWIFT: &str = "incentiveswift";
+
+/// The family's software slugs (the flagship's `affiliate_products.source_app` vocabulary).
+/// Attribution is recorded PER product: an affiliate credited for one takes no credit for another.
+const FLEET_PRODUCTS: &[&str] = &[
+    "adaswift",
+    "coreswift",
+    "funnelswift",
+    "incentiveswift",
+    "missedcallrespondr",
+    "workflowswift",
+];
+
+/// Resolve the software an attribution is FOR: the caller's `target_app` (or `product_slug`),
+/// normalized (trimmed, lowercased). Absent means the software this app sells. `incentive` is the
+/// legacy spelling of the same slug and maps to `incentiveswift`. A slug outside the family's
+/// vocabulary is REFUSED rather than stored: a typo must not split one product's attribution into
+/// two rows.
+fn resolve_product(target_app: Option<&str>) -> Result<String, AppError> {
+    let raw = target_app
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+    let Some(raw) = raw else {
+        return Ok(PRODUCT_INCENTIVESWIFT.to_string());
+    };
+    if raw == "incentive" {
+        return Ok(PRODUCT_INCENTIVESWIFT.to_string());
+    }
+    if FLEET_PRODUCTS.contains(&raw.as_str()) {
+        Ok(raw)
+    } else {
+        Err(AppError::Validation(format!(
+            "target_app '{raw}' is not a software this fleet sells — attribution is recorded per \
+             product, and an unknown product is refused rather than stored against the wrong one"
+        )))
+    }
+}
+
+/// Record the ONE attribution for the (person, product) pair. `true` = this call wrote the row;
+/// `false` = a row already existed and NOTHING was changed — first touch wins, the existing
+/// affiliate is never overwritten. The unique index on (person_email, product) is the guard and
+/// there is no UPDATE arm anywhere: a later affiliate cannot replace the first on the same product.
+async fn record_attribution(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    email: &str,
+    product: &str,
+    affiliate_id: Uuid,
+    account_id: Option<Uuid>,
+    source: &str,
+) -> Result<bool, AppError> {
+    let inserted: Option<(Uuid,)> = sqlx::query_as(
+        "INSERT INTO affiliate_attributions (person_email, product, affiliate_id, account_id, source) \
+         VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (person_email, product) DO NOTHING \
+         RETURNING id",
+    )
+    .bind(email)
+    .bind(product)
+    .bind(affiliate_id)
+    .bind(account_id)
+    .bind(source)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(inserted.is_some())
+}
+
+/// Is this (person, product) pair already attributed?
+async fn attribution_exists(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    email: &str,
+    product: &str,
+) -> Result<bool, AppError> {
+    let found: Option<(i32,)> = sqlx::query_as(
+        "SELECT 1 FROM affiliate_attributions WHERE person_email = $1 AND product = $2 LIMIT 1",
+    )
+    .bind(email)
+    .bind(product)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(found.is_some())
+}
+
 #[derive(Debug, Deserialize)]
 struct ProvisionBody {
     /// The flagship's event id. The `Idempotency-Key` header is preferred, this is the fallback.
@@ -339,17 +422,14 @@ pub async fn handle_provision(
         }
     }
 
-    for target in [req.product_slug.as_deref(), req.target_app.as_deref()]
-        .into_iter()
-        .flatten()
-    {
-        let target = target.trim().to_ascii_lowercase();
-        if !target.is_empty() && target != APP_SLUG && target != "incentive" {
-            return Err(AppError::Validation(format!(
-                "product '{target}' is not this app ({APP_SLUG}) — nothing was created"
-            )));
-        }
-    }
+    // ── 2b. WHICH SOFTWARE this attribution is for ────────────────────────────────────────────
+    // Attribution is stored on the (person, product) pair, so the product is resolved BEFORE any
+    // write. `target_app` and `product_slug` are the flagship's two spellings of the same field.
+    // Absent means the software this app sells; an unknown slug is refused (422) rather than
+    // stored against the wrong product. A different, known product gets its own pair row and its
+    // own affiliate — an affiliate for one software never takes credit for another.
+    let product = resolve_product(req.target_app.as_deref().or(req.product_slug.as_deref()))?;
+    let is_incentiveswift = product == PRODUCT_INCENTIVESWIFT;
 
     // The affiliate id: absent, `null` and `""` all mean "organic" (no attribution, no commission).
     let affiliate_id: Option<Uuid> = match req
@@ -486,10 +566,39 @@ pub async fn handle_provision(
     .await?;
 
     if let Some((account_id, current)) = existing {
-        // FIRST TOUCH WINS, and an account that already existed has had its first touch. A
-        // provision call arriving later attaches NOTHING (see the module doc): otherwise every
-        // affiliate could re-claim the whole customer list on day one.
-        let status = if current.is_some() {
+        // THE (PERSON, PRODUCT) PAIR DECIDES: the same email is the same person (one account row,
+        // never a second customer record), and the attribution is for THIS product only. A referral
+        // for a different software gets its own pair row; a second affiliate for the same pair
+        // changes nothing — first touch wins. `current` (the old column) stays a mirror of the
+        // `incentiveswift` row and is never overwritten either.
+        let mut tx = state.db.begin().await?;
+        let status = if let Some(affiliate_id) = affiliate_id {
+            let inserted = record_attribution(
+                &mut tx,
+                &email,
+                &product,
+                affiliate_id,
+                Some(account_id),
+                "provision",
+            )
+            .await?;
+            if inserted && is_incentiveswift && current.is_none() {
+                sqlx::query(
+                    "UPDATE accounts SET referred_by_affiliate_id = $1, referred_at = now(), \
+                      updated_at = now() \
+                      WHERE id = $2 AND referred_by_affiliate_id IS NULL",
+                )
+                .bind(affiliate_id)
+                .bind(account_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+            if inserted {
+                "attributed"
+            } else {
+                "already_attributed"
+            }
+        } else if attribution_exists(&mut tx, &email, &product).await? {
             "already_attributed"
         } else {
             "already_exists"
@@ -501,20 +610,66 @@ pub async fn handle_provision(
         .bind(status)
         .bind(account_id)
         .bind(event_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         tracing::info!(
             event = "affiliate_provision_existing",
             %event_id,
             status,
             %account_id,
-            "address already has an account; no attribution written"
+            %product,
+            "address already has an account; the (person, product) attribution was decided on the pair"
         );
         return Ok((
             StatusCode::OK,
             Json(json!({
                 "status": status,
                 "account_id": account_id.to_string(),
+                "product": product,
+                "created": false,
+            })),
+        )
+            .into_response());
+    }
+
+    // ── 7a2. A software this app does not sell: the attribution is a fact about the (person,
+    //         product) pair, so the row is recorded for the product asked about and NO account is
+    //         minted here (there is nothing here to sell them). One email = one person record.
+    if !is_incentiveswift {
+        let mut tx = state.db.begin().await?;
+        let status = match affiliate_id {
+            Some(affiliate_id) => {
+                if record_attribution(&mut tx, &email, &product, affiliate_id, None, "provision")
+                    .await?
+                {
+                    "attributed"
+                } else {
+                    "already_attributed"
+                }
+            }
+            None => "no_affiliate",
+        };
+        sqlx::query(
+            "UPDATE provision_events SET status = $1, updated_at = now() WHERE event_id = $2",
+        )
+        .bind(status)
+        .bind(event_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        tracing::info!(
+            event = "affiliate_provision_other_product",
+            %event_id,
+            status,
+            %product,
+            "attribution recorded for a product this app does not sell; no account minted"
+        );
+        return Ok((
+            StatusCode::OK,
+            Json(json!({
+                "status": status,
+                "product": product,
                 "created": false,
             })),
         )
@@ -553,6 +708,17 @@ pub async fn handle_provision(
         let mut tx = state.db.begin().await?;
 
         if let Some(affiliate_id) = affiliate_id {
+            // The (person, product) row is the attribution; the account column mirrors it for the
+            // software this app sells, guarded so it can never overwrite a first touch.
+            record_attribution(
+                &mut tx,
+                &email,
+                &product,
+                affiliate_id,
+                Some(account_id),
+                "provision",
+            )
+            .await?;
             sqlx::query(
                 "UPDATE accounts SET referred_by_affiliate_id = $1, referred_at = now(), \
                   updated_at = now() \
@@ -636,11 +802,22 @@ pub async fn attribution_for_checkout(
     db: &PgPool,
     account_id: Uuid,
 ) -> Result<Option<(String, String)>, AppError> {
-    let row: Option<(Option<Uuid>,)> =
-        sqlx::query_as("SELECT referred_by_affiliate_id FROM accounts WHERE id = $1")
-            .bind(account_id)
-            .fetch_optional(db)
-            .await?;
+    // The attribution is stored on the (person, product) pair (kanban t_0e8b7248): read the
+    // `incentiveswift` row for the account's address. The account column is only a mirror for an
+    // account that predates the pair table, so it is the fallback, never the source.
+    let row: Option<(Option<Uuid>,)> = sqlx::query_as(
+        "SELECT COALESCE( \
+             (SELECT aa.affiliate_id \
+                FROM affiliate_attributions aa \
+                JOIN accounts a ON a.id = $1 \
+               WHERE aa.person_email = lower(a.email) \
+                 AND aa.product = 'incentiveswift' \
+               LIMIT 1), \
+             (SELECT referred_by_affiliate_id FROM accounts WHERE id = $1))",
+    )
+    .bind(account_id)
+    .fetch_optional(db)
+    .await?;
     Ok(row
         .and_then(|(v,)| v)
         .map(|affiliate| (affiliate.to_string(), APP_SLUG.to_string())))
@@ -892,5 +1069,25 @@ mod tests {
         let text = a.to_string();
         assert_eq!(text.len(), 36);
         assert_eq!(&text[14..15], "4", "must be a well-formed v4-shaped UUID");
+    }
+
+    #[test]
+    fn product_defaults_to_this_app_and_refuses_an_unknown_slug() {
+        // Absent / blank product = the software this app sells.
+        assert_eq!(resolve_product(None).unwrap(), "incentiveswift");
+        assert_eq!(resolve_product(Some("  ")).unwrap(), "incentiveswift");
+        // Case and padding are normalised, so one product is one key; the legacy alias maps too.
+        assert_eq!(
+            resolve_product(Some(" IncentiveSwift ")).unwrap(),
+            "incentiveswift"
+        );
+        assert_eq!(
+            resolve_product(Some("incentive")).unwrap(),
+            "incentiveswift"
+        );
+        assert_eq!(resolve_product(Some("CoreSwift")).unwrap(), "coreswift");
+        // An unknown slug is refused rather than stored (no silent split of a product's rows).
+        assert!(resolve_product(Some("incentive-swift")).is_err());
+        assert!(resolve_product(Some("not_an_app")).is_err());
     }
 }
