@@ -170,6 +170,27 @@ pub fn campaign_url(label: &str, path: &str) -> String {
     )
 }
 
+/// The suffix that turns a workspace address into its SURFACE (kiosk) host. The tablet opens
+/// `https://<label>-surface.<base>/<campaign-path>` — the same workspace, the same campaign, the
+/// kiosk mode, on its own subdomain (the way the loyalty program has its own).
+pub const SURFACE_SUFFIX: &str = "-surface";
+
+/// The live URL of a workspace's SURFACE host (kiosk mode).
+pub fn surface_url_for(label: &str) -> String {
+    format!("https://{}{}.{}", label, SURFACE_SUFFIX, base_domain())
+}
+
+/// The workspace label a surface host answers for, when `host` is exactly
+/// `<label>-surface.<base>`. `None` for any other host (including a bare `-surface`).
+pub fn surface_base_label(host: &str) -> Option<String> {
+    let label = platform_label(host)?;
+    let base = label.strip_suffix(SURFACE_SUFFIX)?;
+    if base.is_empty() {
+        return None;
+    }
+    Some(base.to_string())
+}
+
 /// Reduce what a customer typed to the label alone: a full URL, a bare host, or just the label all
 /// become the same string, then validate it.
 pub fn validate(raw: &str) -> Result<String, String> {
@@ -229,6 +250,13 @@ fn validate_inner(raw: &str, allow_reserved: bool) -> Result<String, String> {
     if label.starts_with('-') || label.ends_with('-') {
         return Err("Your address cannot start or end with a hyphen.".to_string());
     }
+    // A `-surface` label is the derived tablet host, never a claimable address — for customers AND
+    // for an operator grant, so `<label>-surface.<base>` stays unambiguous.
+    if label.ends_with(SURFACE_SUFFIX) {
+        return Err(
+            "That address is kept for the tablet surface. Please choose another one.".to_string(),
+        );
+    }
     if !allow_reserved && RESERVED_LABELS.contains(&label.as_str()) {
         return Err(
             "That address is kept for the platform. Please choose another one.".to_string(),
@@ -256,6 +284,10 @@ pub fn suggest(name: &str) -> String {
     }
     if RESERVED_LABELS.contains(&base.as_str()) {
         let capped: String = base.chars().take(25).collect();
+        return format!("{capped}-app");
+    }
+    if base.ends_with(SURFACE_SUFFIX) {
+        let capped: String = base.chars().take(24).collect();
         return format!("{capped}-app");
     }
     base
@@ -492,6 +524,8 @@ pub struct ServedWorkspace {
     pub host: String,
     /// The workspace label on the platform suffix, when the host was one.
     pub label: Option<String>,
+    /// True when the host was the workspace's SURFACE host (`<label>-surface.<base>`).
+    pub is_surface: bool,
 }
 
 /// The single label in front of the platform suffix, if `host` is exactly `<one-label>.<base>`.
@@ -536,12 +570,31 @@ pub async fn resolve_host(
         return Ok(None);
     }
     if let Some(label) = platform_label(&host) {
+        // The SURFACE host: `<label>-surface.<base>` serves the SAME workspace in kiosk mode, so a
+        // tablet opens one stable address on its own subdomain. A surface host whose base label
+        // nobody holds is a dead link, never a workspace of its own.
+        if let Some(base) = label.strip_suffix(SURFACE_SUFFIX) {
+            if base.is_empty() {
+                return Ok(None);
+            }
+            if let Some(ws) = workspace_for_label(pool, base).await? {
+                return Ok(Some(ServedWorkspace {
+                    workspace_id: ws.0,
+                    tenant_id: ws.1,
+                    host: host.clone(),
+                    label: Some(base.to_string()),
+                    is_surface: true,
+                }));
+            }
+            return Ok(None);
+        }
         if let Some(ws) = workspace_for_label(pool, &label).await? {
             return Ok(Some(ServedWorkspace {
                 workspace_id: ws.0,
                 tenant_id: ws.1,
                 host: host.clone(),
                 label: Some(label),
+                is_surface: false,
             }));
         }
     }
@@ -558,6 +611,7 @@ pub async fn resolve_host(
             tenant_id: served.tenant_id,
             host: served.domain,
             label: None,
+            is_surface: false,
         }));
     }
     Ok(None)

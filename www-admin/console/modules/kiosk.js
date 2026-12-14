@@ -109,7 +109,7 @@ const KioskView = () => {
     return html`<span class="text-xs px-2 py-0.5 rounded-full ${map[s] || 'bg-gray-100 text-gray-600'}">${s === 'active' ? 'Active' : s === 'paused' ? 'Paused' : 'Draft'}</span>`;
   };
 
-  const deviceUrl = (camp) => 'https://app.incentiveswift.com/s/' + camp.path;
+  const deviceUrl = (camp) => camp.surface_url || ('https://app.incentiveswift.com/s/' + camp.path);
 
   return html`<div>
     <div class="flex items-center justify-between mb-4 flex-wrap gap-2">

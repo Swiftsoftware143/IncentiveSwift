@@ -395,6 +395,15 @@ async fn public_fallback(
     if crate::subdomains::is_platform_host(&host) {
         return axum::http::StatusCode::NOT_FOUND.into_response();
     }
+    // A SURFACE host serves the kiosk shell at the bare campaign path: the tablet opens
+    // `https://<label>-surface.<base>/<campaign-path>`. Only a single-segment path names a campaign;
+    // anything else on a surface host falls through to the dead-path redirect below.
+    if crate::subdomains::surface_base_label(&host).is_some() {
+        let slug = path.trim_matches('/').to_string();
+        if !slug.is_empty() && !slug.contains('/') {
+            return crate::kiosk::surface_shell(&state, &host, &slug, &path).await;
+        }
+    }
     match crate::subdomains::resolve_host(&state.db, &host).await {
         Ok(Some(served)) => {
             let target = crate::workspace_redirect::destination_for(

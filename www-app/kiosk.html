@@ -108,7 +108,10 @@
   var pollTimer = null;
   var campaignPath = (function () {
     var m = window.location.pathname.match(/^\/s\/(.+)$/);
-    return m ? decodeURIComponent(m[1]) : '';
+    if (m) { return decodeURIComponent(m[1]); }
+    // On the SURFACE host the campaign path is the bare path (e.g. /fitness), not /s/<path>.
+    var p = window.location.pathname.replace(/^\/+/, '');
+    return p ? decodeURIComponent(p) : '';
   })();
 
   // ── device token ────────────────────────────────────────────────────────────────────────────

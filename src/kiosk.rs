@@ -771,8 +771,16 @@ pub async fn list_kiosk_campaigns(
     let workspace_id =
         crate::handlers::campaigns::active_workspace(&state, &user, account_id).await?;
 
-    let rows: Vec<(Uuid, String, String, String, bool)> = sqlx::query_as(
-        "SELECT id, name, path, status, kiosk_enabled FROM campaigns
+    // The workspace label drives the SURFACE host the tablet opens (`<label>-surface.<base>/<path>`).
+    let label: Option<String> =
+        sqlx::query_scalar("SELECT subdomain FROM workspaces WHERE id = $1")
+            .bind(workspace_id)
+            .fetch_optional(&state.db)
+            .await?
+            .flatten();
+
+    let rows: Vec<(Uuid, String, String, String, String, bool)> = sqlx::query_as(
+        "SELECT id, name, slug, path, status, kiosk_enabled FROM campaigns
           WHERE account_id = $1 AND workspace_id = $2
           ORDER BY created_at DESC",
     )
@@ -783,13 +791,29 @@ pub async fn list_kiosk_campaigns(
 
     let out: Vec<Value> = rows
         .into_iter()
-        .map(|(id, name, path, status, kiosk_enabled)| {
+        .map(|(id, name, slug, path, status, kiosk_enabled)| {
+            let path_eff = if path.trim().is_empty() {
+                slug.clone()
+            } else {
+                path.clone()
+            };
+            let surface_url = label.as_deref().map(|l| {
+                format!(
+                    "https://{}-surface.{}/{}",
+                    l,
+                    crate::subdomains::base_domain(),
+                    path_eff.trim_matches('/')
+                )
+            });
             json!({
                 "id": id,
                 "name": name,
                 "path": path,
+                "slug": slug,
                 "status": status,
                 "kiosk_enabled": kiosk_enabled,
+                "subdomain": label,
+                "surface_url": surface_url,
             })
         })
         .collect();
@@ -981,12 +1005,47 @@ pub async fn kiosk_page(
         return Ok(not_found());
     };
 
+    render_shell(&state, &served, &host, &slug, uri.path(), "/s/").await
+}
+
+/// The SURFACE host's own page: `https://<label>-surface.<base>/<campaign-path>`. The bare path IS
+/// the surface address — no `/s/` folder on the surface host — so a tablet opens one stable address
+/// on its own subdomain. Called from the router fallback ONLY when the host is a surface host, so
+/// every other door keeps answering exactly as before.
+pub async fn surface_shell(state: &AppState, host: &str, slug: &str, uri_path: &str) -> Response {
+    match crate::subdomains::resolve_host(&state.db, host).await {
+        Ok(Some(served)) if served.is_surface => {
+            match render_shell(state, &served, host, slug, uri_path, "").await {
+                Ok(resp) => resp,
+                Err(_) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Html("<!doctype html><meta charset=\"utf-8\"><title>Error</title>".to_string()),
+                )
+                    .into_response(),
+            }
+        }
+        _ => not_found(),
+    }
+}
+
+/// The ONE shell renderer behind `/s/<slug>` (workspace host) and the surface host's bare path:
+/// resolve the campaign at `slug` in `served`'s workspace and return the kiosk page, or apply the
+/// dead-path redirect (302) when the workspace has no such campaign. `prefix` is the path folder
+/// the canonical link lives under — `/s/` on the workspace host, `` on the surface host.
+async fn render_shell(
+    state: &AppState,
+    served: &crate::subdomains::ServedWorkspace,
+    host: &str,
+    slug: &str,
+    uri_path: &str,
+    prefix: &str,
+) -> Result<Response, AppError> {
     let owned: Option<(String, Uuid, String, String)> = sqlx::query_as(
         "SELECT path, account_id, type, name FROM campaigns
           WHERE (lower(path) = lower($1) OR slug = $1) AND workspace_id = $2
           LIMIT 1",
     )
-    .bind(&slug)
+    .bind(slug)
     .bind(served.workspace_id)
     .fetch_optional(&state.db)
     .await?;
@@ -994,16 +1053,17 @@ pub async fn kiosk_page(
         let target = crate::workspace_redirect::destination_for(
             &state.db,
             served.workspace_id,
-            &host,
-            uri.path(),
+            host,
+            uri_path,
         )
         .await?;
         return Ok(crate::workspace_redirect::found(&target));
     };
 
     let canonical = format!(
-        "https://{}/s/{}",
+        "https://{}{}{}",
         host.trim_end_matches('.'),
+        prefix,
         path.trim_matches('/')
     );
     let mut html = include_str!("../www-app/kiosk.html")
@@ -1036,7 +1096,7 @@ pub async fn kiosk_page(
         1,
     );
 
-    let show = crate::public_badge::shows_for(&state, account_id).await;
+    let show = crate::public_badge::shows_for(state, account_id).await;
     let html = crate::public_badge::inject(
         &html,
         crate::public_badge::Surface::Campaign {
