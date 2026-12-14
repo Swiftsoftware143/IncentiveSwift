@@ -246,6 +246,9 @@ fn get_default_subject(template_type: &str, app_name: &str) -> String {
         "welcome" | "welcome_credentials" => format!("Welcome to {}!", app_name),
         "purchase_confirmed" => "Payment Received — Thank You!".to_string(),
         "password_reset" => "Password Reset Request".to_string(),
+        // ONE sign-up pattern for every public app (migration is63): the single-use
+        // "set your password" link is the ONLY way into a newly-created account.
+        "account_claim" => format!("Set your {} password", app_name),
         // The sign-in address change (kanban t_6b2702e3). Named for what the recipient must DO,
         // because the account has not moved yet — the link is the only thing that moves it.
         "email_change" => "Confirm your new sign-in email".to_string(),
@@ -360,6 +363,20 @@ async fn send_inline(
                 token, app_url, token, app_url, app_name
             );
             Ok(("Password Reset Request".to_string(), body, String::new()))
+        }
+        // The inline safety net for the ONE way into a newly-created account (migration is63) —
+        // reached only when the account has no `account_claim` template row. The link is the
+        // whole mail: no password is ever sent by email.
+        "account_claim" | "affiliate_account_claim" => {
+            let body = format!(
+                "Hi {},\n\n{} has an account ready for you.\n\nChoose your password here - the link works once and expires in 7 days:\n\n{}/reset-password?token={}\n\nIf that link does not open the form, go to {}/reset-password and paste this code:\n\n{}\n\nYou will never receive a password by email - this link is how you choose your own. If you did not expect this message you can ignore it: the account stays locked until the link is used.\n\n- The {} Team",
+                name, app_name, app_url, token, app_url, token, app_name
+            );
+            Ok((
+                format!("Set your {} password", app_name),
+                body,
+                String::new(),
+            ))
         }
         // The inline safety net for the sign-in address change (kanban t_6b2702e3) — reached when
         // the account has no `email_change` template row. Two things the customer must be told, and
@@ -784,40 +801,6 @@ async fn send_inline(
 }
 
 /// Keep original functions for backward compatibility — now use DB templates
-pub async fn send_welcome_email(
-    pool: &sqlx::PgPool,
-    account_id: uuid::Uuid,
-    to: &str,
-    name: &str,
-    password: &str,
-) -> Result<(), String> {
-    // The CREDENTIALS flavour of the welcome mail, and the reason it has its own
-    // `template_type` (kanban t_e43521d2).
-    //
-    // The shared `welcome` row is selected by the SELF-SIGNUP producer
-    // (`handlers::auth_handler::register`), where the account holder typed their own password
-    // seconds earlier — so that row cannot honestly carry a `Password: {{password}}` line:
-    // there is no password for the sender to bind, and mailing the one the user just chose is
-    // exactly what the fleet's other credential mails avoid (WorkflowSwift
-    // `checkout_handler.rs`, missedcallrespondr `checkout_handler.rs` and FunnelSwift
-    // `admin_handler.rs` all bind a GENERATED password, never a user-chosen one).
-    //
-    // This producer is the Stripe/checkout onboarding: it MINTS the password
-    // (`generate_temp_password()` in `billing::webhooks`), so it is the one flow that owes the
-    // recipient the credential. `welcome_credentials` is seeded with that row by
-    // `migrations/20260926_email_template_brace_vocabulary.sql`, which copies the original
-    // `welcome` text — password line included — so no content was rewritten or lost, only
-    // relocated to the template_type that can bind all of it.
-    let vars = json!({
-        "name": name,
-        "email": to,
-        "password": password,
-        "app_name": APP_NAME,
-        "login_url": APP_URL,
-    });
-    send_template_email(pool, Some(account_id), to, "welcome_credentials", &vars).await
-}
-
 pub async fn send_purchase_confirmed_email(
     pool: &sqlx::PgPool,
     account_id: uuid::Uuid,
@@ -867,7 +850,14 @@ pub async fn send_claim_email(
         "token": token,
         "name": if name.trim().is_empty() { "there" } else { name.trim() },
     });
-    send_template_email(pool, Some(account_id), to, "affiliate_account_claim", &vars).await
+    send_template_email(
+        pool,
+        Some(account_id),
+        to,
+        crate::account_claim::CLAIM_TEMPLATE,
+        &vars,
+    )
+    .await
 }
 
 /// Tell a customer their own request moved (2026-10-19).

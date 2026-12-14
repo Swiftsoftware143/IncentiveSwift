@@ -529,14 +529,13 @@ pub async fn handle_provision_free_account(
         req.idempotency_key.as_deref().unwrap_or("-")
     );
 
-    // 8. The credentials mail — the app's existing template, the same one the signup door sends.
-    //    The business never types a password on this path; it arrives in this message. Awaited (not
-    //    spawned) so the send is ATTEMPTED before this response is returned; a failure is logged
-    //    and swallowed inside the helper.
-    crate::account_mint::send_credentials_email(
-        &state.db, account_id, &email, &full_name, &password,
-    )
-    .await;
+    // 8. THE WAY IN: one single-use claim link — never a password (David's rule, 2026-12-14;
+    //    migration is63). The lead never types a password and this app never mails one; the random
+    //    password minted above is unknowable and the link is the only way in. Awaited (not spawned)
+    //    so the send is ATTEMPTED before this response returns; a failure is logged and swallowed
+    //    inside the helper.
+    let claim_email_sent =
+        crate::account_claim::mint_and_mail(&state.db, account_id, &email, &full_name).await;
 
     Ok((
         StatusCode::CREATED,
@@ -545,6 +544,7 @@ pub async fn handle_provision_free_account(
             "account_id": account_id.to_string(),
             "plan_slug": entry_plan_slug,
             "login_email": email,
+            "claim_email_sent": claim_email_sent,
         })),
     )
         .into_response())

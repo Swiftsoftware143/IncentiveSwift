@@ -651,46 +651,40 @@ pub async fn resend_account_credentials(
     let (email, name) =
         row.ok_or_else(|| AppError::NotFound(format!("Account not found: {id}")))?;
 
-    // The same generator the mint doors use: 12 hex characters from a v4 UUID.
-    let generated_password: String = Uuid::new_v4()
-        .to_string()
-        .replace('-', "")
-        .chars()
-        .take(12)
-        .collect();
-    let password_hash = crate::account_mint::hash_password(&generated_password)?;
-    sqlx::query(
-        "UPDATE accounts \
-            SET password_hash = $1, \
-                password_undelivered = false, \
-                session_epoch = COALESCE(session_epoch, 1) + 1, \
-                updated_at = NOW() \
-          WHERE id = $2",
+    // NEVER A PASSWORD (David's rule, 2026-12-14; migration is63): this action mints a fresh
+    // SINGLE-USE "set your password" link, mails it, and clears the undelivered latch. The
+    // customer's existing password (if any) is untouched until they open the link — a reset link
+    // they choose to use, not a silent password change mailed in clear text.
+    let token = crate::account_claim::mint_token(&state.db, account_id)
+        .await
+        .map_err(|e| AppError::Internal(format!("Could not mint the claim link: {e}")))?;
+    if let Err(e) = sqlx::query(
+        "UPDATE accounts SET password_undelivered = false, updated_at = NOW() WHERE id = $1",
     )
-    .bind(&password_hash)
     .bind(account_id)
     .execute(&state.db)
-    .await?;
+    .await
+    {
+        tracing::warn!(
+            "resend-credentials: could not clear the undelivered latch for {account_id}: {e}"
+        );
+    }
 
     // The sender records whether the recipient was withheld (reserved / harness address) and still
     // writes the history row the operator's Email panel reads, so it is always called.
-    let emailed = crate::account_mint::send_credentials_email(
-        &state.db,
-        account_id,
-        &email,
-        &name,
-        &generated_password,
-    )
-    .await;
+    let emailed =
+        crate::account_claim::mail_claim(&state.db, account_id, &email, &name, &token).await;
 
     Ok(Json(json!({
         "id": account_id.to_string(),
         "email": email,
+        "claim_email_sent": emailed,
         "credentials_emailed": emailed,
-        // Published so the console can say WHY it is handing over a password instead of claiming
-        // "check your email" for a message that was deliberately never sent.
+        // Published so the console can say WHY it is handing over a link instead of claiming
+        // "check your email" for a message that was deliberately never sent. The link is
+        // single-use and expires — never a password.
         "withheld": crate::email::recipient_is_undeliverable(&email),
-        "handover_password": if emailed { Value::Null } else { json!(generated_password) },
+        "claim_link": if emailed { Value::Null } else { json!(crate::account_claim::claim_link(&token)) },
     })))
 }
 

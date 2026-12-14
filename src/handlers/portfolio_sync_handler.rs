@@ -390,8 +390,6 @@ struct ProvisionOutcome {
     /// The welcome mail is gated on this: an account that already had a login is never re-mailed
     /// and its password is never touched.
     user_created: bool,
-    /// The derived password, meaningful only when `user_created` is true (otherwise empty).
-    password: String,
     /// The account's live key prefix, whether minted by this sync or already present.
     key_prefix: Option<String>,
     /// True only when THIS sync minted the key.
@@ -416,7 +414,7 @@ async fn provision_account(
     name: &str,
     email: &str,
 ) -> Result<ProvisionOutcome, AppError> {
-    let _ = (name, email);
+    let _ = (sync_key, portfolio_id, name, email);
 
     // 1. The owner login. A present password hash means the login exists and is never touched.
     let has_password: bool =
@@ -425,11 +423,13 @@ async fn provision_account(
             .fetch_one(&mut **tx)
             .await?;
 
-    let (user_created, password) = if has_password {
-        (false, String::new())
+    // Random and unknowable: nobody is told this password and it is never mailed. The customer
+    // chooses their own through the single-use claim link (David's rule, 2026-12-14; is63).
+    let user_created = if has_password {
+        false
     } else {
-        let derived = derive_password(sync_key, portfolio_id);
-        let hash = crate::account_mint::hash_password(&derived)?;
+        let generated = crate::billing::webhooks::generate_temp_password();
+        let hash = crate::account_mint::hash_password(&generated)?;
         sqlx::query(
             "UPDATE accounts SET password_hash = $1, role = 'company_admin', updated_at = NOW() \
                  WHERE id = $2",
@@ -438,7 +438,7 @@ async fn provision_account(
         .bind(account_id)
         .execute(&mut **tx)
         .await?;
-        (true, derived)
+        true
     };
 
     // 2. One live key per account, enforced by `api_keys_one_active_per_tenant`. Mint only when
@@ -465,7 +465,6 @@ async fn provision_account(
 
     Ok(ProvisionOutcome {
         user_created,
-        password,
         key_prefix,
         key_minted,
     })
@@ -476,29 +475,20 @@ async fn provision_account(
 /// The standard is explicit: a mail failure must never fail the sync (the account already exists),
 /// so the failure is logged loudly and reported in the response, never returned as an error. The
 /// mail goes to the PORTFOLIO email only, never to the operator.
-async fn send_welcome(
-    state: &AppState,
-    account_id: Uuid,
-    name: &str,
-    email: &str,
-    password: &str,
-) -> bool {
-    match crate::account_mint::send_credentials_email(&state.db, account_id, email, name, password)
-        .await
-    {
-        true => {
-            tracing::info!(email = %email, account = %account_id, "portfolio sync: welcome email sent");
-            true
-        }
-        false => {
-            tracing::error!(
-                email = %email,
-                account = %account_id,
-                "portfolio sync: account provisioned but the WELCOME EMAIL FAILED"
-            );
-            false
-        }
+async fn send_welcome(state: &AppState, account_id: Uuid, name: &str, email: &str) -> bool {
+    // NEVER a password by email (David's rule, 2026-12-14; is63): the single-use "set your
+    // password" link is the only way into the provisioned account.
+    let sent = crate::account_claim::mint_and_mail(&state.db, account_id, email, name).await;
+    if sent {
+        tracing::info!(email = %email, account = %account_id, "portfolio sync: claim email sent");
+    } else {
+        tracing::error!(
+            email = %email,
+            account = %account_id,
+            "portfolio sync: account provisioned but the CLAIM EMAIL did not leave"
+        );
     }
+    sent
 }
 
 /// Adopt an existing account for a portfolio re-sync: refresh its name/slug/email and its company
@@ -586,7 +576,6 @@ async fn adopt_existing_company(
             }
             None => ProvisionOutcome {
                 user_created: false,
-                password: String::new(),
                 key_prefix: None,
                 key_minted: false,
             },
@@ -594,7 +583,6 @@ async fn adopt_existing_company(
     } else {
         ProvisionOutcome {
             user_created: false,
-            password: String::new(),
             key_prefix: None,
             key_minted: false,
         }
@@ -607,7 +595,7 @@ async fn adopt_existing_company(
     tx.commit().await?;
 
     let welcome_sent = if prov.user_created {
-        send_welcome(state, found.account_id, name, email, &prov.password).await
+        send_welcome(state, found.account_id, name, email).await
     } else {
         false
     };
@@ -753,14 +741,13 @@ pub async fn portfolio_sync_internal(
                 } else {
                     ProvisionOutcome {
                         user_created: false,
-                        password: String::new(),
                         key_prefix: None,
                         key_minted: false,
                     }
                 };
                 tx.commit().await?;
                 let welcome_sent = if prov.user_created {
-                    send_welcome(&state, parent_id, &name, &email, &prov.password).await
+                    send_welcome(&state, parent_id, &name, &email).await
                 } else {
                     false
                 };
@@ -844,14 +831,13 @@ pub async fn portfolio_sync_internal(
                     } else {
                         ProvisionOutcome {
                             user_created: false,
-                            password: String::new(),
                             key_prefix: None,
                             key_minted: false,
                         }
                     };
                     tx.commit().await?;
                     let welcome_sent = if prov.user_created {
-                        send_welcome(&state, parent_id, &name, &email, &prov.password).await
+                        send_welcome(&state, parent_id, &name, &email).await
                     } else {
                         false
                     };
@@ -893,14 +879,13 @@ pub async fn portfolio_sync_internal(
                 } else {
                     ProvisionOutcome {
                         user_created: false,
-                        password: String::new(),
                         key_prefix: None,
                         key_minted: false,
                     }
                 };
                 tx.commit().await?;
                 let welcome_sent = if prov.user_created {
-                    send_welcome(&state, aid, &name, &email, &prov.password).await
+                    send_welcome(&state, aid, &name, &email).await
                 } else {
                     false
                 };

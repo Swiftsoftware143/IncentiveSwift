@@ -92,7 +92,7 @@ body{font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,sans-serif
     <button type="submit" id="signup-btn" class="submit-btn">Create free account</button>
   </form>
 
-  <p class="terms">We'll email your login details to the address above. You can change your password any time in your profile settings.</p>
+  <p class="terms">We'll email you a single-use link to set your password at the address above. The link works once and expires in 7 days — no password is ever sent by email.</p>
 
   <p class="terms">By signing up, you agree to our <a href="/terms.html">Terms of Service</a> and <a href="/privacy.html">Privacy Policy</a>.</p>
   <p class="login-link">Already have an account? <a href="https://app.incentiveswift.com/">Sign In →</a></p>
@@ -167,11 +167,9 @@ async function handleSignup(e) {
   btn.innerHTML = '<span class="spinner"></span> Creating account...';
 
   try {
-    // No password is sent: the server generates the login credentials and emails them to this
-    // address (the SAME path the auto-created tag accounts use), so signup and auto-provisioning
-    // can never drift. The customer confirms their address by signing in with the emailed password
-    // — the mail is the proof the address is real, and the workspace they name is the account's
-    // first workspace.
+    // NAME + EMAIL + WORKSPACE only — no password field, no auto-login (David's rule, 2026-12-14).
+    // The server creates the account and emails a SINGLE-USE "set your password" link to this
+    // address: no link, no password, no account access.
     const res = await fetch('/api/v1/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -203,8 +201,8 @@ async function handleSignup(e) {
     }
 
     // Success — do NOT log them in. The button becomes "Check your email" and the message names
-    // the address the login details were sent to. No redirect: the emailed password is the only way
-    // in, which is the two-step address check.
+    // the address the single-use set-password link was sent to. No redirect: that link is the only
+    // way in, which is the address check.
     var safeEmail = email.replace(/[<>&]/g, '');
     var resetLink = '<a href="https://app.incentiveswift.com/forgot-password.html?email=' +
       encodeURIComponent(email) + '" style="color:var(--accent);font-weight:600">send yourself a reset code</a>';
@@ -220,22 +218,18 @@ async function handleSignup(e) {
         'and they make the switch for you.</div>'
       : '';
 
-    var emailed = !(data && data.credentials_emailed === false);
+    var emailed = !(data && (data.claim_email_sent === false || data.credentials_emailed === false));
     if (emailed) {
-      sucDiv.innerHTML = '<strong>Account created!</strong> Check your email \u2014 we sent your login details to ' +
-        safeEmail + '.' +
+      sucDiv.innerHTML = '<strong>Account created!</strong> Check your email \u2014 we sent a single-use link to set your password to ' +
+        safeEmail + '. Open it to choose your password; the link works once and expires in 7 days.' +
         '<div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(52,211,153,.3);font-size:13px">' +
         'Nothing in your inbox after a minute? Check your spam folder, then ' + resetLink + '.' +
         '</div>' +
         keptPlanNote;
     } else {
-      window.__signupToken = (data && data.token) || '';
-      sucDiv.innerHTML = '<strong>Account created \u2014 but we could not send your login details to ' +
+      sucDiv.innerHTML = '<strong>Account created \u2014 but we could not send your email to ' +
         safeEmail + '.</strong><br>So there is nothing waiting in your inbox, and we will not pretend otherwise. ' +
-        'Choose a password below and sign in with it - no email needed.' +
-        initialPwBoxHtml() +
-        '<div style="font-size:13px;margin-top:8px">Prefer a code? ' + resetLink +
-        ' (it uses the same email that just failed).</div>' +
+        'Check the address for a typo, then ' + resetLink + ' to get a fresh link.' +
         keptPlanNote +
         '<div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(52,211,153,.3);font-size:13px">' +
         'If that reset code does not arrive either, the mail service for this site is having trouble — ' +
@@ -256,34 +250,6 @@ async function handleSignup(e) {
   }
 }
 
-// The mail-independent way in (2026-10-29). `POST /api/v1/auth/initial-password` already exists for
-// exactly this state: it takes the SIGNUP session's own token, needs no email at all, and is gated in
-// SQL on `accounts.password_undelivered`, so it can never overwrite a password the customer already
-// knows. Offered on the honest-failure arm, so a customer whose mail never left can still get in.
-function initialPwBoxHtml() {
-  return '<div style="margin-top:12px;padding:12px;border:1px solid rgba(52,211,153,.35);background:rgba(16,185,129,.08);border-radius:8px;text-align:left">' +
-    '<strong style="font-size:14px">Set your password now</strong>' +
-    '<div style="font-size:13px;margin:6px 0">You are already signed up - choose the password you will sign in with:</div>' +
-    '<label for="initPw" style="display:block;font-size:12px;font-weight:600;color:#334155;margin-bottom:4px">Choose your password</label>'
-    + '<input id="initPw" type="password" minlength="8" aria-label="Choose your password" placeholder="At least 8 characters" style="width:100%;padding:9px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px">' +
-    '<button type="button" onclick="saveInitialPassword()" style="margin-top:8px;width:100%;padding:9px 10px;border:0;border-radius:6px;background:#0d9488;color:#fff;font-weight:600;cursor:pointer">Save password</button>' +
-    '<div id="initPwMsg" style="font-size:13px;margin-top:8px"></div>' +
-    '</div>';
-}
-async function saveInitialPassword() {
-  var box = document.getElementById('initPwMsg');
-  var pw = (document.getElementById('initPw') || {}).value || '';
-  if (pw.length < 8) { box.innerHTML = '<span style="color:#b91c1c">That is shorter than 8 characters - try again.</span>'; return; }
-  if (!window.__signupToken) { box.innerHTML = '<span style="color:#b91c1c">Your signup session has expired. Use the reset code above, or write to support.</span>'; return; }
-  try {
-    var r = await fetch('/api/v1/auth/initial-password', { method:'POST', headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer ' + window.__signupToken }, body: JSON.stringify({ password: pw }) });
-    var d = await r.json().catch(function(){ return {}; });
-    if (!r.ok) throw new Error(d.message || d.error || 'Could not save that password.');
-    box.innerHTML = '<span style="color:#15803d"><strong>Password saved.</strong> Sign in with it at the link below.</span>';
-  } catch (err) {
-    box.innerHTML = '<span style="color:#b91c1c">' + String(err.message).replace(/[<>&]/g, '') + '</span>';
-  }
-}
 </script>
 
 

@@ -610,7 +610,8 @@ pub async fn handle_provision(
     //        reset door uses, so a forwarded or archived mail cannot sign anybody in.
     //        Awaited (not spawned) so the send is ATTEMPTED before the response; a failure is
     //        logged, never fatal — the account and its token are already committed.
-    let claim_sent = mint_claim_and_mail(&state.db, account_id, &email, &name).await;
+    let claim_sent =
+        crate::account_claim::mint_and_mail(&state.db, account_id, &email, &name).await;
 
     Ok((
         StatusCode::CREATED,
@@ -624,74 +625,6 @@ pub async fn handle_provision(
         })),
     )
         .into_response())
-}
-
-/// Mint the account's SINGLE-USE setup token and mail the claim link.
-///
-/// Reuses `password_resets` — this app's one invite/reset token table — with the token stored as
-/// its SHA-256 digest (`security::reset_token::hash`), the raw value only in the mail. Any link the
-/// customer may still be holding is retired first, so exactly one claim link is live at a time and
-/// the reset door and the claim door cannot hand out two competing links.
-///
-/// Returns whether the mail was accepted by the sender. `false` covers both "the address is
-/// undeliverable" (the app withholds the send on purpose and records why in the Email panel) and
-/// a send failure; in both cases the account and the token exist and the caller can retry with the
-/// same event id only through a fresh provisioning event — never a second account.
-async fn mint_claim_and_mail(db: &PgPool, account_id: Uuid, email: &str, name: &str) -> bool {
-    let token = Uuid::new_v4().to_string();
-    let expires_at = chrono::Utc::now() + chrono::Duration::days(7);
-
-    if let Err(e) = sqlx::query(
-        "UPDATE password_resets SET used = true, used_at = now() \
-          WHERE account_id = $1 AND used = false",
-    )
-    .bind(account_id)
-    .execute(db)
-    .await
-    {
-        tracing::warn!(%account_id, error = ?e, "could not retire the account's older claim link");
-    }
-
-    if let Err(e) = sqlx::query(
-        "INSERT INTO password_resets (account_id, token, expires_at) VALUES ($1, $2, $3)",
-    )
-    .bind(account_id)
-    .bind(crate::security::reset_token::hash(&token))
-    .bind(expires_at)
-    .execute(db)
-    .await
-    {
-        tracing::error!(
-            %account_id,
-            error = ?e,
-            "claim token could not be written — the account exists but no claim mail can be sent"
-        );
-        return false;
-    }
-
-    // Decided BEFORE the attempt: a deliberately-withheld message reports `Ok(())`, so reading the
-    // flag afterwards would claim a mail left that never did.
-    let withheld = crate::email::recipient_is_undeliverable(email);
-    match crate::email::send_claim_email(db, account_id, email, name, &token).await {
-        Ok(()) if withheld => {
-            tracing::info!(
-                event = "affiliate_provision_claim_withheld",
-                %account_id,
-                "claim mail withheld: the address can never receive mail"
-            );
-            false
-        }
-        Ok(()) => true,
-        Err(e) => {
-            tracing::error!(
-                event = "affiliate_provision_claim_failed",
-                %account_id,
-                error = %e,
-                "claim mail failed — the account exists and its claim link is live in password_resets"
-            );
-            false
-        }
-    }
 }
 
 /// The attribution a charge must carry, read from the ACCOUNT at charge time (spec §4).

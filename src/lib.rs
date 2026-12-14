@@ -44,6 +44,7 @@ pub const SCHEMA: &integration_schema::AppSchema = &integration_schema::AppSchem
 };
 // The ONE mint of a self-serve signup unit (kanban t_3724204f): the signup door and the FunnelSwift
 // tag door both call `account_mint::mint_account`.
+pub mod account_claim;
 pub mod account_mint;
 // The FunnelSwift affiliate receiver and the upgrade event it pays (kanban t_0349df76,
 // /opt/swift/docs/affiliate-target-app-integration-20261211.md). Behind `account_mint` because a

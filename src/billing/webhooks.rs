@@ -426,26 +426,27 @@ async fn deliver_credentials(
                 }
             }
             _ => {
-                // Account exists but no password → generate temp password
-                let temp_password = generate_temp_password();
-                let hash = hash_password(&temp_password)?;
-                sqlx::query("UPDATE accounts SET password_hash = $1, name = $2 WHERE id = $3")
-                    .bind(&hash)
+                // Account exists but no password → the customer chooses one through a SINGLE-USE
+                // link (David's rule, 2026-12-14; migration is63). Never a generated password in
+                // an email, and no password set on the spot.
+                sqlx::query("UPDATE accounts SET name = $1 WHERE id = $2")
                     .bind(customer_name)
                     .bind(account_id)
                     .execute(&state.db)
                     .await?;
 
-                if let Err(e) = email::send_welcome_email(
+                if !crate::account_claim::mint_and_mail(
                     &state.db,
                     account_id,
                     &email,
                     &existing_name,
-                    &temp_password,
                 )
                 .await
                 {
-                    tracing::warn!("Failed to send welcome email to {}: {}", email, e);
+                    tracing::warn!(
+                        "checkout webhook: claim mail to {} did not leave (the account and link exist)",
+                        email
+                    );
                 }
             }
         }
@@ -543,11 +544,15 @@ async fn deliver_credentials(
                 .await?;
         }
 
-        if let Err(e) =
-            email::send_welcome_email(&state.db, account_id, &email, customer_name, &temp_password)
-                .await
+        // NEVER MAIL A PASSWORD (David's rule, 2026-12-14; migration is63): the generated password
+        // above stays in the database and is mailed to nobody. The new account is unverified and
+        // the single-use claim link is the only way in.
+        if !crate::account_claim::mint_and_mail(&state.db, account_id, &email, customer_name).await
         {
-            tracing::warn!("Failed to send welcome email to {}: {}", email, e);
+            tracing::warn!(
+                "checkout webhook: claim mail to {} did not leave (the account and link exist)",
+                email
+            );
         }
     }
 

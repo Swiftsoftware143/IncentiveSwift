@@ -38,11 +38,15 @@ pub const ACCOUNT_MAILS: &[(&str, &str)] = &[
     ("welcome", "Welcome email (self-signup)"),
     (
         "welcome_credentials",
-        "Welcome email with the generated password (checkout)",
+        "Welcome email with a generated password (retired — no sender; kept so existing rows stay editable)",
     ),
     (
         "purchase_confirmed",
         "Purchase confirmation (checkout / plan upgrade)",
+    ),
+    (
+        "account_claim",
+        "Account claim — the single-use 'set your password' link (signup, invites, admin-added members)",
     ),
     ("password_reset", "Password reset (forgot password)"),
     // The remaining account mails had inline arms in `send_inline` but were NOT in this list, so the

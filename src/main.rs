@@ -49,6 +49,7 @@ pub const SCHEMA: &integration_schema::AppSchema = &integration_schema::AppSchem
     ],
 };
 /// The ONE mint of a self-serve signup unit (kanban t_3724204f) — see `account_mint`.
+pub mod account_claim;
 pub mod account_mint;
 /// Generic action -> reward engine (kanban t_570d3193).
 mod actions;

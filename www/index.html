@@ -184,6 +184,16 @@ body{font-family:'Inter',system-ui,sans-serif;-webkit-font-smoothing:antialiased
         <p class="text-gray-400 text-sm leading-relaxed">Leaderboards, badges, streaks, challenges. Make engagement fun. Customers compete, share, and keep coming back to maintain their status.</p>
       </div>
       <div class="card-hover bg-[#232736] border border-gray-800 rounded-2xl p-8">
+        <div class="w-12 h-12 bg-pink-600/20 rounded-xl flex items-center justify-center mb-5 text-2xl">🔥</div>
+        <h3 class="text-lg font-semibold text-white mb-3">Viral Campaigns</h3>
+        <p class="text-gray-400 text-sm leading-relaxed">Referral links, bonus actions and milestone rewards that turn one customer into ten. Every entrant gets their own share link, and the app tracks who they brought in.</p>
+      </div>
+      <div class="card-hover bg-[#232736] border border-gray-800 rounded-2xl p-8">
+        <div class="w-12 h-12 bg-cyan-600/20 rounded-xl flex items-center justify-center mb-5 text-2xl">📱</div>
+        <h3 class="text-lg font-semibold text-white mb-3">In-Store Surfaces</h3>
+        <p class="text-gray-400 text-sm leading-relaxed">Put a tablet on the counter or the table. Customers play on your device, capture their details on the spot, and walk away with a result — no app to download, no QR code to scan.</p>
+      </div>
+      <div class="card-hover bg-[#232736] border border-gray-800 rounded-2xl p-8">
         <div class="w-12 h-12 bg-yellow-600/20 rounded-xl flex items-center justify-center mb-5 text-2xl">📊</div>
         <h3 class="text-lg font-semibold text-white mb-3">Real-Time Analytics</h3>
         <p class="text-gray-400 text-sm leading-relaxed">Track every referral, click, signup, and conversion. Measure ROI per campaign. See exactly which channels and customers drive the most revenue.</p>
@@ -408,8 +418,8 @@ async function handleRegister(e) {
   if (!res.ok) {
    throw new Error(data.error || data.message || 'Registration failed. Please try again.');
   }
-  // No auto-login: the account exists and the credentials were emailed. Show the two-step
-  // confirmation and stop — the visitor signs in with the password we sent (programme a).
+  // No auto-login: the account exists and a SINGLE-USE set-password link was emailed. Show the
+  // confirmation and stop — the visitor opens the link to choose their password (David's rule).
   // ── Did that mail actually LEAVE? (kanban t_41da58ca) ──────────────────────────────────────
   // The API answers `credentials_emailed`; false means the send failed or the address is one the
   // sender withholds. This modal used to claim the mail was sent either way — so a visitor whose
@@ -417,9 +427,9 @@ async function handleRegister(e) {
   // /signup.html, and the same shape FunnelSwift and ADASwift use.
   var safeEmail = String(email).replace(/[<>&"]/g, '');
   var resetLink = '<a href="https://app.incentiveswift.com/forgot-password.html?email=' + encodeURIComponent(email) + '" style="font-weight:600;color:#6366f1">send yourself a reset code</a>';
-  var emailed = !(data && data.credentials_emailed === false);
+  var emailed = !(data && (data.claim_email_sent === false || data.credentials_emailed === false));
   if (emailed) {
-   successEl.innerHTML = 'Account created! Check your email — we sent your login details to ' + safeEmail + '.'
+   successEl.innerHTML = 'Account created! Check your email — we sent a single-use link to set your password to ' + safeEmail + '. Open it to choose your password; the link works once and expires in 7 days.'
     + '<div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(0,0,0,.08);font-size:13px">'
     + 'Nothing in your inbox after a minute? Check your spam folder, then '
     + resetLink
@@ -427,16 +437,14 @@ async function handleRegister(e) {
     + '</div>';
    btn.innerHTML = 'Check your email';
   } else {
-   window.__signupToken = (data && data.token) || '';
-   successEl.innerHTML = '<strong>Account created — but we could not send your login details to ' + safeEmail + '.</strong>'
-    + ' So there is nothing waiting in your inbox, and we will not pretend otherwise. Choose a password below and sign in with it - no email needed.'
-    + initialPwBoxHtml()
-    + '<div style="font-size:13px;margin-top:8px">Prefer a code? ' + resetLink + ' (it uses the same email that just failed).</div>'
+   successEl.innerHTML = '<strong>Account created — but we could not send your email to ' + safeEmail + '.</strong>'
+    + ' So there is nothing waiting in your inbox, and we will not pretend otherwise. Check the address for a typo, then '
+    + resetLink + ' to get a fresh link.'
     + '<div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(0,0,0,.08);font-size:13px">'
     + 'If that reset code does not arrive either, the mail service for this site is having trouble — try again in a few minutes, '
     + 'or <a href="https://app.incentiveswift.com/contact.html" style="font-weight:600;color:#6366f1">send us a message here</a> and we will let you in by hand.'
     + '</div>';
-   btn.innerHTML = 'Set your password';
+   btn.innerHTML = 'Check your email';
   }
   successEl.style.display = 'block';
   btn.disabled = false;
@@ -448,33 +456,6 @@ async function handleRegister(e) {
  }
 }
 
-// The mail-independent way in (2026-10-29). `POST /api/v1/auth/initial-password` takes the signup
-// session's own token, needs no email, and is gated in SQL on `accounts.password_undelivered`, so it
-// can never overwrite a password the customer already knows. Same arm as /signup.html on this host.
-function initialPwBoxHtml() {
-  return '<div style="margin-top:12px;padding:12px;border:1px solid rgba(99,102,241,.35);background:rgba(99,102,241,.06);border-radius:8px;text-align:left">' +
-    '<strong style="font-size:14px">Set your password now</strong>' +
-    '<div style="font-size:13px;margin:6px 0">You are already signed up - choose the password you will sign in with:</div>' +
-    '<input id="initPw" type="password" minlength="8" placeholder="At least 8 characters" style="width:100%;padding:9px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:14px">' +
-    '<button type="button" onclick="saveInitialPassword()" style="margin-top:8px;width:100%;padding:9px 10px;border:0;border-radius:6px;background:#6366f1;color:#fff;font-weight:600;cursor:pointer">Save password</button>' +
-    '<div id="initPwMsg" style="font-size:13px;margin-top:8px"></div>' +
-    '</div>';
-}
-async function saveInitialPassword() {
-  var box = document.getElementById('initPwMsg');
-  var pw = (document.getElementById('initPw') || {}).value || '';
-  if (pw.length < 8) { box.innerHTML = '<span style="color:#b91c1c">That is shorter than 8 characters - try again.</span>'; return; }
-  if (!window.__signupToken) { box.innerHTML = '<span style="color:#b91c1c">Your signup session has expired. Use the reset code above, or write to support.</span>'; return; }
-  try {
-    var r = await fetch('/api/v1/auth/initial-password', { method:'POST', headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer ' + window.__signupToken }, body: JSON.stringify({ password: pw }) });
-    var d = await r.json().catch(function(){ return {}; });
-    if (!r.ok) throw new Error(d.message || d.error || 'Could not save that password.');
-    box.innerHTML = '<span style="color:#15803d"><strong>Password saved.</strong> Opening your dashboard...</span>';
-    setTimeout(function(){ window.location = (d.token ? 'https://app.incentiveswift.com/dashboard/#token=' + encodeURIComponent(d.token) : 'https://app.incentiveswift.com/login.html'); }, 900);
-  } catch (err) {
-    box.innerHTML = '<span style="color:#b91c1c">' + String(err.message).replace(/[<>&]/g, '') + '</span>';
-  }
-}
 </script>
 
 </html>

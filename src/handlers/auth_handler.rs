@@ -81,10 +81,10 @@ pub struct ResetPasswordInput {
 #[derive(Deserialize)]
 pub struct RegisterInput {
     pub email: String,
-    /// OPTIONAL since 2026-10-01. David's rule: *"users have a option to become an affiliate… the
-    /// system for all the software generates a password that works for each new user"* — a signup is
-    /// NAME + EMAIL and the credential is minted here and emailed, never asked for. A caller that still
-    /// supplies one (an API client, a test, a legacy form) keeps exactly that password.
+    /// SIGN-UP NEVER SETS A PASSWORD ON THE SPOT (David's rule, 2026-12-14; migration is63).
+    /// Kept in the struct only so a caller that still sends one gets an honest 400 instead of a
+    /// silently ignored field: the server mints the account with an unknowable password and mails
+    /// a single-use "set your password" link.
     #[serde(default)]
     pub password: String,
     pub name: Option<String>,
@@ -136,23 +136,19 @@ pub async fn register(
     // Harness attribution for the account this door is about to mint — the header arm names the
     // harness, the address arm derives it from the recipient's own harness/reserved domain.
     let probe_harness = crate::probe_harness::for_signup(&headers, &email);
-    // A supplied password is still honoured, but it is no longer required: the generated one below is
-    // what David's model asks for, and it is what the credential email binds.
-    if !body.password.is_empty() && body.password.len() < 6 {
+    // SIGN-UP NEVER SETS A PASSWORD ON THE SPOT (David's rule, 2026-12-14; bus seq 5597): the
+    // visitor gives name + email + workspace only. A supplied password is refused by name rather
+    // than silently dropped — the account is created with an unknowable random password and the
+    // single-use "set your password" link below is the only way in.
+    if !body.password.trim().is_empty() {
         return Err(AppError::BadRequest(
-            "Password must be at least 6 characters".to_string(),
+            "Sign-up does not take a password — we email you a single-use link to set one."
+                .to_string(),
         ));
     }
-    let generated_password: Option<String> = if body.password.is_empty() {
-        Some(crate::billing::webhooks::generate_temp_password())
-    } else {
-        None
-    };
-    // The one plaintext that will be hashed AND emailed — so the password a new user is sent is
-    // provably the password their account accepts.
-    let plaintext_password = generated_password
-        .clone()
-        .unwrap_or_else(|| body.password.clone());
+    // Unknowable: nobody (not even this app) can read it, and it is mailed to nobody. The customer
+    // chooses their own password through the claim link.
+    let plaintext_password = crate::billing::webhooks::generate_temp_password();
 
     // The account UNIT is minted by the app's ONE signup writer (`account_mint::mint_account`) —
     // the same function the FunnelSwift tag door calls — so the two doors cannot drift. It owns the
@@ -214,25 +210,9 @@ pub async fn register(
         );
     }
 
-    // Generate JWT. The token carries the new account's session version, so a later revoke is a
-    // counter bump and not a comparison of whole seconds (2026-11-01). One primary-key read: the
-    // column defaults to 1 and is written by this app only. Cast to bigint: the column is integer,
-    // and a typed decode of INT4 into i64 is a 500 on a path every signup walks.
-    let session_epoch = sqlx::query_scalar::<_, i64>(
-        "SELECT COALESCE(session_epoch, 1)::bigint FROM accounts WHERE id = $1",
-    )
-    .bind(account_id)
-    .fetch_optional(&state.db)
-    .await?
-    .unwrap_or(1);
-    let token = create_jwt(
-        &account_id.to_string(),
-        &email,
-        "company_admin",
-        &state.config.jwt_secret,
-        Some(session_epoch),
-        None,
-    )?;
+    // NO AUTO-LOGIN: this door used to mint a JWT and return it, which handed a session to whoever
+    // typed an address nobody had proved. The account is unverified (`email_verified_at IS NULL`)
+    // until the customer opens the single-use link we mailed; there is no token to return here.
 
     // Award referral bonus if referral_code provided
     if let Some(ref ref_code) = body.referral_code {
@@ -338,73 +318,13 @@ pub async fn register(
     // legacy account-as-contact CoreSwift push that lived here was removed. Captured
     // leads reach CoreSwift through the shared push in the entry / IQS paths.
 
-    // Send welcome email
-    // ── AWAITED, and its outcome REPORTED (kanban t_41da58ca) ─────────────────────────────────
-    // This used to be a detached `tokio::spawn`: the handler answered before the send had happened,
-    // so the response carried nothing about it and the signup page had to promise "check your
-    // email" whether or not any mail left. A send error (or a withheld recipient) then stranded a
-    // customer holding an account whose generated password nobody could read. The send is therefore
-    // awaited and its outcome becomes `credentials_emailed` in the response below.
-    //
-    // The cost is deliberate: signup latency now includes one provider round-trip. It buys a
-    // truthful answer, which is the whole point of the mail being the only way in. The account is
-    // already committed before this line, so a slow or failing provider can never undo it — the
-    // worst case is the page saying "the mail could not be sent", which is true.
-    //
-    // `welcome_credentials` is the only template that carries a Password line, so it is sent
-    // exactly when THIS handler minted the password — through the SAME shared writer the
-    // tag-provision door uses, so both doors mail one rendering of the credential. A caller
-    // that brought its own password keeps the plain `welcome` mail, because mailing a password
-    // the user chose seconds ago is the thing the fleet's other credential mails avoid.
-    let credentials_emailed = match generated_password.as_deref() {
-        Some(pw) => {
-            crate::account_mint::send_credentials_email(&state.db, account_id, &email, &name, pw)
-                .await
-        }
-        None => {
-            let vars = serde_json::json!({
-                "name": name,
-                "email": email,
-                "password": "",
-                "app_name": "IncentiveSwift",
-                "login_url": "https://app.incentiveswift.com"
-            });
-            // Same truth rule as the credentials arm: a withheld recipient answers `Ok` from the
-            // email choke point (nothing was attempted), so it must not be reported as sent.
-            let withheld = crate::email::recipient_is_undeliverable(&email);
-            match crate::email::send_template_email(
-                &state.db,
-                Some(account_id),
-                &email,
-                "welcome",
-                &vars,
-            )
-            .await
-            {
-                Ok(()) => !withheld,
-                Err(e) => {
-                    tracing::error!("Welcome email failed for {}: {}", email, e);
-                    false
-                }
-            }
-        }
-    };
-
-    // The state both the signup page and `POST /auth/initial-password` key on: this door MINTED the
-    // first password and the mail carrying it did not go out, so the customer holds an account whose
-    // password nobody has ever read. Only the minted arm can set this — a caller who brought their
-    // own password already knows it, whatever the welcome mail did.
-    if generated_password.is_some() && !credentials_emailed {
-        if let Err(e) = sqlx::query("UPDATE accounts SET password_undelivered = true WHERE id = $1")
-            .bind(account_id)
-            .execute(&state.db)
-            .await
-        {
-            // Best-effort: the account is already minted, and refusing the signup here would be
-            // worse than the state it describes — the customer can still use the sign-in page.
-            tracing::warn!("register: could not mark the undelivered credential for {email}: {e}");
-        }
-    }
+    // ── THE WAY IN: one single-use claim link — NEVER A PASSWORD ────────────────────────────────
+    // David's rule (2026-12-14; migration is63): the server creates the account and emails a
+    // single-use "set your password" link. The random password minted above stays in the database
+    // and is mailed to nobody. Awaited (not spawned) so the send is ATTEMPTED before the response;
+    // the account is already committed, so a failure never undoes it — the response says so.
+    let claim_email_sent =
+        crate::account_claim::mint_and_mail(&state.db, account_id, &email, &name).await;
 
     // The tier the visitor picked on the pricing page, kept as a WORKABLE request (cron 2026-10-23).
     // The card carries `?plan=pro` into the signup page and that page told them "You picked Pro", but
@@ -436,13 +356,12 @@ pub async fn register(
     };
 
     Ok(Json(json!({
-        // Did the login mail actually leave? `false` means this customer has an account and NO
-        // password in their inbox — a send failure, or an address the sender withholds. The signup
-        // page must say so instead of promising mail that was never sent (kanban t_41da58ca). The
-        // shape is copied from ADASwift's register and FunnelSwift's public signup, so every fleet
-        // door answers the same question the same way.
-        "credentials_emailed": credentials_emailed,
-        "token": token,
+        // Did the single-use "set your password" link actually leave? `false` means the account
+        // exists and NO way in reached the inbox — a send failure, or an address the sender
+        // withholds. The signup page must say so instead of promising mail that was never sent.
+        // `credentials_emailed` is kept as the fleet-wide alias the older pages read.
+        "claim_email_sent": claim_email_sent,
+        "credentials_emailed": claim_email_sent,
         "user": {
             "id": account_id,
             "email": email,
@@ -588,7 +507,9 @@ pub async fn login(
     }
     // Look up account by email
     let row = sqlx::query(
-        r#"SELECT id, email, password_hash, role, closed_at,
+        r#"-- `email_verified_at` (migration is63): NULL = the address was never proved by spending a
+           -- mailed single-use link, so this account is not a usable login (refused below, by name).
+           SELECT id, email, password_hash, role, closed_at, email_verified_at,
                   COALESCE(session_epoch, 1)::bigint AS session_epoch
            FROM accounts WHERE lower(email) = $1"#,
     )
@@ -609,6 +530,16 @@ pub async fn login(
         if closed.is_some() {
             return Err(AppError::Forbidden(
                 "This account has been closed. Contact support to reopen it.".to_string(),
+            ));
+        }
+        // AN UNVERIFIED ADDRESS CAN NEVER BE A USABLE LOGIN (David's rule, 2026-12-14; migration
+        // is63). `email_verified_at` is stamped only when a single-use link mailed to this address
+        // is spent (register's claim link, or a completed password reset). No link, no password,
+        // no account access — and the customer is told where to go instead of "wrong password".
+        let verified: Option<chrono::DateTime<chrono::Utc>> = row.get("email_verified_at");
+        if verified.is_none() {
+            return Err(AppError::Forbidden(
+                "This email address has not been verified yet. Open the single-use link we emailed you to set your password, or use \"Forgot password?\" to get a new one.".to_string(),
             ));
         }
     }
@@ -2206,6 +2137,7 @@ pub async fn reset_password(
     sqlx::query(
         "UPDATE accounts
             SET password_hash = $1,
+                email_verified_at = COALESCE(email_verified_at, NOW()),
                 sessions_valid_from = NOW(),
                 session_epoch = COALESCE(session_epoch, 1) + 1
           WHERE id = $2",

@@ -145,14 +145,17 @@ const BulkTenantDelete = () => {
   // operator can hand it over.
   const resendCredentials = async (row) => {
     const who = row.name || row.email || row.id;
-    if (!confirm('Issue a NEW password for "' + who + '" and email it to ' + (row.email || 'them') + '?\n\nTheir current password stops working immediately.')) return;
+    // ONE sign-up pattern (David's rule, 2026-12-14): this mints a SINGLE-USE set-password link,
+    // never a password — the mail carries the link, and when no mail can leave the operator gets
+    // the link to hand over (it works once and expires).
+    if (!confirm('Send a single-use "set your password" link to "' + who + '" at ' + (row.email || 'them') + '?')) return;
     setBusy(true);
     setResult(null);
     try {
       const r = await OPSAPI.post('/admin/tenants/' + encodeURIComponent(row.id) + '/resend-credentials', {});
-      setResult({ ok: true, body: r.handover_password
-        ? Object.assign({}, r, { note: 'No email could be sent, so hand this password to the customer: ' + r.handover_password })
-        : Object.assign({}, r, { note: 'New password emailed to ' + (row.email || 'the customer') + '.' }) });
+      setResult({ ok: true, body: r.claim_link
+        ? Object.assign({}, r, { note: 'No email could be sent, so hand this single-use link to the customer: ' + r.claim_link })
+        : Object.assign({}, r, { note: 'Password-set link emailed to ' + (row.email || 'the customer') + '.' }) });
       await load();
     } catch (e) {
       setResult({ ok: false, body: { error: String((e && e.message) || e) } });
