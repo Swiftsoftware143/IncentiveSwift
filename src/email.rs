@@ -850,6 +850,26 @@ pub async fn send_reset_email(
     send_template_email(pool, Some(account_id), to, "password_reset", &vars).await
 }
 
+/// The CLAIM mail a provisioned account receives (kanban t_6637b55f).
+///
+/// A referral-provisioned account is not given a password — nobody, not even this app, mails one
+/// (contract /opt/swift/docs/affiliate-target-side-contract-20261211.md §6). The mail carries a
+/// single-use setup token; the customer chooses their own password through the same form and the
+/// same token table the reset door uses.
+pub async fn send_claim_email(
+    pool: &sqlx::PgPool,
+    account_id: uuid::Uuid,
+    to: &str,
+    name: &str,
+    token: &str,
+) -> Result<(), String> {
+    let vars = json!({
+        "token": token,
+        "name": if name.trim().is_empty() { "there" } else { name.trim() },
+    });
+    send_template_email(pool, Some(account_id), to, "affiliate_account_claim", &vars).await
+}
+
 /// Tell a customer their own request moved (2026-10-19).
 ///
 /// Until this existed the loop ended silently: a workspace asked for a paid plan from the Plan &

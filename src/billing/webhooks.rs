@@ -636,11 +636,10 @@ async fn grant_plan_session(state: &AppState, provider_session_id: &str) -> Resu
     // handler. An unattributed account sends nothing (no id, no attribution, no commission). The
     // event id is derived from the provider's own session id, so it is identical on a re-delivery.
     crate::affiliate_provision::notify_user_upgraded(
-        &state.db,
+        state,
         account_id,
         &plan_slug,
         amount_cents,
-        crate::billing::checkout::CHECKOUT_CURRENCY,
         "stripe",
         provider_session_id,
     )

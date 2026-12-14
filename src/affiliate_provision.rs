@@ -468,7 +468,8 @@ pub async fn handle_provision(
         return Ok((
             StatusCode::OK,
             Json(json!({
-                "status": status.unwrap_or_else(|| "already_processed".to_string()),
+                "status": "already_processed",
+                "previous_status": status,
                 "account_id": account_id.map(|a| a.to_string()),
                 "created": false,
             })),
@@ -603,11 +604,13 @@ pub async fn handle_provision(
         "affiliate_provision: minted an attributed free account"
     );
 
-    // The credentials mail — the app's EXISTING template, the same one the signup door sends, so
-    // plan defaults and emails are unchanged. Awaited (not spawned) so the send is ATTEMPTED before
-    // the response; a failure is logged and swallowed inside the helper.
-    crate::account_mint::send_credentials_email(&state.db, account_id, &email, &name, &password)
-        .await;
+    // ── 7d. The way in: ONE single-use setup token and ONE claim mail — never a password ───────
+    //        The generated password above stays in the database and is mailed to nobody. The
+    //        customer chooses their own through the app's one token table and the same form the
+    //        reset door uses, so a forwarded or archived mail cannot sign anybody in.
+    //        Awaited (not spawned) so the send is ATTEMPTED before the response; a failure is
+    //        logged, never fatal — the account and its token are already committed.
+    let claim_sent = mint_claim_and_mail(&state.db, account_id, &email, &name).await;
 
     Ok((
         StatusCode::CREATED,
@@ -617,9 +620,78 @@ pub async fn handle_provision(
             "plan_slug": plan_slug,
             "login_email": email,
             "created": true,
+            "claim_email_sent": claim_sent,
         })),
     )
         .into_response())
+}
+
+/// Mint the account's SINGLE-USE setup token and mail the claim link.
+///
+/// Reuses `password_resets` — this app's one invite/reset token table — with the token stored as
+/// its SHA-256 digest (`security::reset_token::hash`), the raw value only in the mail. Any link the
+/// customer may still be holding is retired first, so exactly one claim link is live at a time and
+/// the reset door and the claim door cannot hand out two competing links.
+///
+/// Returns whether the mail was accepted by the sender. `false` covers both "the address is
+/// undeliverable" (the app withholds the send on purpose and records why in the Email panel) and
+/// a send failure; in both cases the account and the token exist and the caller can retry with the
+/// same event id only through a fresh provisioning event — never a second account.
+async fn mint_claim_and_mail(db: &PgPool, account_id: Uuid, email: &str, name: &str) -> bool {
+    let token = Uuid::new_v4().to_string();
+    let expires_at = chrono::Utc::now() + chrono::Duration::days(7);
+
+    if let Err(e) = sqlx::query(
+        "UPDATE password_resets SET used = true, used_at = now() \
+          WHERE account_id = $1 AND used = false",
+    )
+    .bind(account_id)
+    .execute(db)
+    .await
+    {
+        tracing::warn!(%account_id, error = ?e, "could not retire the account's older claim link");
+    }
+
+    if let Err(e) = sqlx::query(
+        "INSERT INTO password_resets (account_id, token, expires_at) VALUES ($1, $2, $3)",
+    )
+    .bind(account_id)
+    .bind(crate::security::reset_token::hash(&token))
+    .bind(expires_at)
+    .execute(db)
+    .await
+    {
+        tracing::error!(
+            %account_id,
+            error = ?e,
+            "claim token could not be written — the account exists but no claim mail can be sent"
+        );
+        return false;
+    }
+
+    // Decided BEFORE the attempt: a deliberately-withheld message reports `Ok(())`, so reading the
+    // flag afterwards would claim a mail left that never did.
+    let withheld = crate::email::recipient_is_undeliverable(email);
+    match crate::email::send_claim_email(db, account_id, email, name, &token).await {
+        Ok(()) if withheld => {
+            tracing::info!(
+                event = "affiliate_provision_claim_withheld",
+                %account_id,
+                "claim mail withheld: the address can never receive mail"
+            );
+            false
+        }
+        Ok(()) => true,
+        Err(e) => {
+            tracing::error!(
+                event = "affiliate_provision_claim_failed",
+                %account_id,
+                error = %e,
+                "claim mail failed — the account exists and its claim link is live in password_resets"
+            );
+            false
+        }
+    }
 }
 
 /// The attribution a charge must carry, read from the ACCOUNT at charge time (spec §4).
@@ -641,26 +713,32 @@ pub async fn attribution_for_checkout(
         .map(|affiliate| (affiliate.to_string(), APP_SLUG.to_string())))
 }
 
-/// Tell FunnelSwift the person PAID, so the affiliate's commission is recorded (spec §3).
+/// Tell FunnelSwift the person PAID, so the affiliate's commission is recorded and their dashboard
+/// badge flips (spec §3 + kanban t_0349df76).
 ///
 /// Called from the PAYMENT WEBHOOK (`billing::webhooks::grant_plan_session`), never from the
 /// checkout handler: the money has to have arrived. `provider_ref` is the provider's own session /
 /// payment id and the `event_id` is DERIVED from it, so a re-delivered webhook produces the same id
 /// and the flagship records one upgrade, not two.
 ///
-/// No attribution on the account => no event, and therefore no commission row anywhere. Status and
-/// money are separate on purpose: this is the money half; a flagship that is down must never fail
-/// the customer's upgrade, so every failure is logged and returns.
+/// TWO EVENTS, TWO CREDENTIALS, TWO ENDPOINTS — the flagship splits them on purpose:
+/// * STATUS (`POST /api/internal/events/user-upgraded`, HMAC `sha256=<hex>` over `timestamp.body`)
+///   carries EXACTLY the four fields the receiver reads — `{email, target_app_slug, affiliate_id,
+///   new_plan_tier}` — and flips the affiliate dashboard badge.
+/// * MONEY (`POST /api/v1/internal/affiliate/upgrade-event`, `x-internal-key`) credits the
+///   commission ledger, with `event_id` as the idempotency key.
+///
+/// No attribution on the account => no event, and therefore no commission row anywhere. A flagship
+/// that is down must never fail the customer's upgrade, so every failure is logged and returns.
 pub async fn notify_user_upgraded(
-    db: &PgPool,
+    state: &AppState,
     account_id: Uuid,
     plan_slug: &str,
     amount_cents: i64,
-    currency: &str,
     provider: &str,
     provider_ref: &str,
 ) {
-    let attribution = match attribution_for_checkout(db, account_id).await {
+    let attribution = match attribution_for_checkout(&state.db, account_id).await {
         Ok(v) => v,
         Err(e) => {
             tracing::warn!(event = "affiliate_user_upgraded_lookup_failed", %account_id, error = ?e);
@@ -673,93 +751,143 @@ pub async fn notify_user_upgraded(
 
     let email: Option<String> = sqlx::query_scalar("SELECT email FROM accounts WHERE id = $1")
         .bind(account_id)
-        .fetch_optional(db)
+        .fetch_optional(&state.db)
         .await
         .unwrap_or(None);
+    let Some(email) = email else {
+        tracing::warn!(event = "affiliate_user_upgraded_no_email", %account_id);
+        return;
+    };
+    let email = email.as_str();
 
-    let secret = shared_secret(db).await;
-    if secret.is_empty() {
+    // The plan NAME the flagship's product resolver matches on (`slug` is for the badge flip).
+    let plan_name: String = sqlx::query_scalar("SELECT name FROM plan_tiers WHERE slug = $1")
+        .bind(plan_slug)
+        .fetch_optional(&state.db)
+        .await
+        .unwrap_or(None)
+        .unwrap_or_else(|| plan_slug.to_string());
+
+    let funnelswift_url = state
+        .config
+        .funnelswift_url
+        .trim_end_matches('/')
+        .to_string();
+    if funnelswift_url.is_empty() {
         tracing::warn!(
             event = "affiliate_user_upgraded_skipped",
-            reason = "secret_not_configured",
-            "AFFILIATE_HMAC_SECRET is unset; FunnelSwift could not verify an upgrade event"
+            reason = "funnelswift_url_unset",
+            "FUNNELSWIFT_URL is unset; FunnelSwift cannot be reached"
         );
         return;
     }
 
-    let url = std::env::var("FUNNELSWIFT_AFFILIATE_EVENTS_URL")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .or_else(|| {
-            std::env::var("FUNNELSWIFT_URL").ok().map(|u| {
-                format!(
-                    "{}/api/internal/events/user-upgraded",
-                    u.trim_end_matches('/')
-                )
-            })
-        })
-        .unwrap_or_else(|| {
-            "https://app.funnelswift.net/api/internal/events/user-upgraded".to_string()
-        });
-
-    let event_id = stable_event_id(&format!(
-        "{APP_SLUG}:user-upgraded:{provider}:{provider_ref}"
-    ));
-    let body = json!({
-        "event_id": event_id.to_string(),
-        "account_id": account_id.to_string(),
-        "email": email,
-        "affiliate_id": affiliate,
-        "product_slug": APP_SLUG,
-        "plan_slug": plan_slug,
-        "amount_cents": amount_cents,
-        "currency": currency,
-        "provider": provider,
-        "provider_ref": provider_ref,
-        "occurred_at": chrono::Utc::now().to_rfc3339(),
-    })
-    .to_string();
-
-    let Some((timestamp, signature)) = sign(&secret, body.as_bytes()) else {
+    // ── STATUS: the badge flip, signed with the SAME secret the provisioning door shares ────────
+    let secret = shared_secret(&state.db).await;
+    if secret.is_empty() {
         tracing::warn!(
             event = "affiliate_user_upgraded_skipped",
-            reason = "signing_failed"
+            reason = "secret_not_configured",
+            "AFFILIATE_HMAC_SECRET is unset; FunnelSwift could not verify the status event"
         );
-        return;
-    };
+    } else {
+        let body = json!({
+            "email": email,
+            "target_app_slug": APP_SLUG,
+            "affiliate_id": affiliate,
+            "new_plan_tier": plan_slug,
+        })
+        .to_string();
+        match sign(&secret, body.as_bytes()) {
+            Some((timestamp, signature)) => {
+                let url = format!("{funnelswift_url}/api/internal/events/user-upgraded");
+                match state
+                    .http_client
+                    .post(&url)
+                    .header("Content-Type", "application/json")
+                    .header("X-Timestamp", &timestamp)
+                    .header("X-Signature", &signature)
+                    .body(body)
+                    .send()
+                    .await
+                {
+                    Ok(resp) if resp.status().is_success() => tracing::info!(
+                        event = "affiliate_user_upgraded_status_sent",
+                        %account_id,
+                        plan = %plan_slug,
+                        status = resp.status().as_u16()
+                    ),
+                    Ok(resp) => tracing::warn!(
+                        event = "affiliate_user_upgraded_status_refused",
+                        %account_id,
+                        status = resp.status().as_u16(),
+                        "FunnelSwift refused the status event"
+                    ),
+                    Err(e) => tracing::warn!(
+                        event = "affiliate_user_upgraded_status_unreachable",
+                        %account_id,
+                        error = ?e,
+                        "FunnelSwift could not be reached for the status event"
+                    ),
+                }
+            }
+            None => tracing::warn!(
+                event = "affiliate_user_upgraded_skipped",
+                reason = "signing_failed"
+            ),
+        }
+    }
 
-    match reqwest::Client::new()
-        .post(&url)
-        .header("Content-Type", "application/json")
-        .header("X-Timestamp", &timestamp)
-        .header("X-Signature", &signature)
-        .header("X-Event-Signature", &signature)
-        .body(body)
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
-        .await
-    {
-        Ok(resp) if resp.status().is_success() => tracing::info!(
-            event = "affiliate_user_upgraded_sent",
-            %account_id,
-            %event_id,
-            plan = %plan_slug,
-            status = resp.status().as_u16()
-        ),
-        Ok(resp) => tracing::warn!(
-            event = "affiliate_user_upgraded_refused",
-            %account_id,
-            %event_id,
-            status = resp.status().as_u16(),
-            "FunnelSwift refused the upgrade event"
-        ),
-        Err(e) => tracing::warn!(
-            event = "affiliate_user_upgraded_unreachable",
-            %account_id,
-            %event_id,
-            error = ?e,
-            "FunnelSwift could not be reached for the upgrade event"
-        ),
+    // ── MONEY: the commission, keyed with the fleet's shared internal sync key ──────────────────
+    let internal_key = state.config.internal_sync_key.clone();
+    if internal_key.is_empty() {
+        tracing::warn!(
+            event = "affiliate_user_upgraded_skipped",
+            reason = "internal_sync_key_unset",
+            "INTERNAL_SYNC_KEY is unset; FunnelSwift could not verify the money event"
+        );
+    } else {
+        let event_id = stable_event_id(&format!(
+            "{APP_SLUG}:user-upgraded:{provider}:{provider_ref}"
+        ));
+        let body = json!({
+            "source_app": APP_SLUG,
+            "email": email,
+            "plan_name": plan_name,
+            "plan_price": (amount_cents as f64) / 100.0,
+            "event_id": event_id.to_string(),
+        });
+        let url = format!("{funnelswift_url}/api/v1/internal/affiliate/upgrade-event");
+        match state
+            .http_client
+            .post(&url)
+            .header("x-internal-key", &internal_key)
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => tracing::info!(
+                event = "affiliate_user_upgraded_money_sent",
+                %account_id,
+                %event_id,
+                plan = %plan_slug,
+                status = resp.status().as_u16()
+            ),
+            Ok(resp) => tracing::warn!(
+                event = "affiliate_user_upgraded_money_refused",
+                %account_id,
+                %event_id,
+                status = resp.status().as_u16(),
+                "FunnelSwift refused the money event"
+            ),
+            Err(e) => tracing::warn!(
+                event = "affiliate_user_upgraded_money_unreachable",
+                %account_id,
+                %event_id,
+                error = ?e,
+                "FunnelSwift could not be reached for the money event"
+            ),
+        }
     }
 }
 

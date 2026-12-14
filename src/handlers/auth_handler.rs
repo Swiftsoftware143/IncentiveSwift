@@ -2215,7 +2215,7 @@ pub async fn reset_password(
     .execute(&state.db)
     .await?;
 
-    sqlx::query("UPDATE password_resets SET used = true WHERE token = $1")
+    sqlx::query("UPDATE password_resets SET used = true, used_at = now() WHERE token = $1")
         .bind(&token_digest)
         .execute(&state.db)
         .await?;
