@@ -107,9 +107,11 @@
   var api = window.location.origin + '/api/v1';
   var pollTimer = null;
   var campaignPath = (function () {
-    var m = window.location.pathname.match(/^\/s\/(.+)$/);
+    // The tablet opens either /s/<path> (the customer kiosk folder) or /surface/<path> (the
+    // canonical tablet address); both carry the campaign path as their single trailing segment.
+    var m = window.location.pathname.match(/^\/(?:s|surface)\/(.+)$/);
     if (m) { return decodeURIComponent(m[1]); }
-    // On the SURFACE host the campaign path is the bare path (e.g. /fitness), not /s/<path>.
+    // Legacy: on the old -surface host the campaign path was the bare path (e.g. /fitness).
     var p = window.location.pathname.replace(/^\/+/, '');
     return p ? decodeURIComponent(p) : '';
   })();

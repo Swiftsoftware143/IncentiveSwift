@@ -395,13 +395,25 @@ async fn public_fallback(
     if crate::subdomains::is_platform_host(&host) {
         return axum::http::StatusCode::NOT_FOUND.into_response();
     }
-    // A SURFACE host serves the kiosk shell at the bare campaign path: the tablet opens
-    // `https://<label>-surface.<base>/<campaign-path>`. Only a single-segment path names a campaign;
-    // anything else on a surface host falls through to the dead-path redirect below.
-    if crate::subdomains::surface_base_label(&host).is_some() {
+    // A SURFACE host (`<label>-surface.<base>`) is now an ALIAS for the canonical tablet address:
+    // it 301s to `https://<label>.<base>/surface/<campaign-path>` (the query string rides along).
+    // One canonical address means a tablet bookmarked against the old host follows the redirect and
+    // keeps working, and there is never a second copy of the page that could drift. Only a
+    // single-segment path names a campaign; anything else falls through to the dead-path redirect.
+    if let Some(label) = crate::subdomains::surface_base_label(&host) {
         let slug = path.trim_matches('/').to_string();
         if !slug.is_empty() && !slug.contains('/') {
-            return crate::kiosk::surface_shell(&state, &host, &slug, &path).await;
+            let mut target = format!(
+                "https://{}.{}/surface/{}",
+                label,
+                crate::subdomains::base_domain(),
+                slug
+            );
+            if let Some(query) = req.uri().query() {
+                target.push('?');
+                target.push_str(query);
+            }
+            return crate::workspace_redirect::moved(&target);
         }
     }
     match crate::subdomains::resolve_host(&state.db, &host).await {
@@ -1278,6 +1290,10 @@ fn build_router(state: state::AppState) -> Router {
         // The KIOSK shell on a workspace host (kanban t_3afd8d6a). Same campaign, different mode:
         // attract screen + pairing, and the play itself is the ordinary player in `?kiosk=1` mode.
         .route("/s/:slug", get(crate::kiosk::kiosk_page))
+        // The SURFACE (kiosk) address — the workspace host (or a custom domain) plus `/surface/`
+        // plus the campaign path. This is the canonical tablet address; `/s/` keeps serving the
+        // same shell, and the `-surface` host 301s here (see `public_fallback`).
+        .route("/surface/:slug", get(crate::kiosk::surface_page))
         // The tablet's own two calls, anonymous by necessity (a paired tablet holds a device token,
         // never an account session): register mints a pairing code, config answers "what am I
         // showing, and is it playable". Both are in `route_policy::PUBLIC_ROUTES`.

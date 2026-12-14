@@ -1782,7 +1782,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <p>A <strong>tablet</strong> plays one campaign on the <em>business's own</em> device — a counter, a table, a desk. Customers never sign in and never touch their phone. The tablet fills the screen with an attract screen and the campaign itself; the same campaign's results land in the same ledger as every other surface.</p>
     <h3>Connecting a tablet</h3>
     <ul>
-      <li>Open the campaign's tablet address on the tablet: <code>https://&lt;your-word&gt;-surface.incentiveswift.com/&lt;campaign-path&gt;</code> — the tablet's own subdomain, separate from the customer link. The Tablets screen lists the exact address for each campaign.</li>
+      <li>Open the campaign's tablet address on the tablet: <code>https://&lt;your-word&gt;.incentiveswift.com/surface/&lt;campaign-path&gt;</code> — the <code>/surface/</code> folder on your own address. If you have your own domain attached, the same tablet address is <code>https://&lt;your-domain&gt;/surface/&lt;campaign-path&gt;</code>. The Tablets screen lists the exact address (and your domain's) for each campaign.</li>
       <li>The tablet shows a <strong>six-character code</strong>. In the console open <strong>Tablets</strong>, type that code, choose the campaign and press <strong>Connect this tablet</strong>. The tablet picks the campaign up within a few seconds.</li>
       <li>The tablet holds a <strong>device token</strong>, never an account key: it can register itself, ask what it should show, and submit plays to its own campaign — nothing else. The token is stored only as a hash, and the code expires in 30 minutes.</li>
     </ul>

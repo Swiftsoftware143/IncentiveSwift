@@ -5,7 +5,8 @@
 //! David's product: a restaurant, dealership or estate office puts a tablet on the counter. The
 //! customer plays on the BUSINESS'S device, so the experience, the address and the security model
 //! are all different from a link on someone's phone. It is NOT a second engine and NOT a native
-//! app: it is this app's own campaign, served at `/s/<campaign-path>` on the workspace's address,
+//! app: it is this app's own campaign, served at `/surface/<campaign-path>` on the workspace's
+//! address — the canonical tablet address — with `/s/<campaign-path>` keeping the same shell,
 //! played through the SAME public submission doors a phone uses (so a kiosk entry is the same row,
 //! tagged the same way, delivered to the same CRM), plus a pairing ceremony so the tablet carries
 //! no shared credential.
@@ -771,13 +772,27 @@ pub async fn list_kiosk_campaigns(
     let workspace_id =
         crate::handlers::campaigns::active_workspace(&state, &user, account_id).await?;
 
-    // The workspace label drives the SURFACE host the tablet opens (`<label>-surface.<base>/<path>`).
-    let label: Option<String> =
-        sqlx::query_scalar("SELECT subdomain FROM workspaces WHERE id = $1")
+    // The workspace host carries the SURFACE page as a folder: `https://<label>.<base>/surface/<path>`.
+    // A verified custom domain gets the SAME folder (`https://<domain>/surface/<path>`), so the
+    // tablet address is one shape on whichever host the business uses.
+    let (label, tenant_id): (Option<String>, Uuid) =
+        sqlx::query_as("SELECT subdomain, tenant_id FROM workspaces WHERE id = $1")
             .bind(workspace_id)
-            .fetch_optional(&state.db)
-            .await?
-            .flatten();
+            .fetch_one(&state.db)
+            .await?;
+
+    let custom_domain: Option<String> = sqlx::query_scalar(
+        "SELECT domain FROM custom_domains
+          WHERE is_active AND verified_at IS NOT NULL
+            AND (workspace_id = $1 OR (workspace_id IS NULL AND tenant_id = $2))
+          ORDER BY created_at ASC
+          LIMIT 1",
+    )
+    .bind(workspace_id)
+    .bind(tenant_id)
+    .fetch_optional(&state.db)
+    .await?
+    .flatten();
 
     let rows: Vec<(Uuid, String, String, String, String, bool)> = sqlx::query_as(
         "SELECT id, name, slug, path, status, kiosk_enabled FROM campaigns
@@ -798,13 +813,14 @@ pub async fn list_kiosk_campaigns(
                 path.clone()
             };
             let surface_url = label.as_deref().map(|l| {
-                format!(
-                    "https://{}-surface.{}/{}",
-                    l,
-                    crate::subdomains::base_domain(),
-                    path_eff.trim_matches('/')
+                crate::subdomains::surface_address(
+                    &format!("{}.{}", l, crate::subdomains::base_domain()),
+                    &path_eff,
                 )
             });
+            let custom_surface_url = custom_domain
+                .as_deref()
+                .map(|d| crate::subdomains::surface_address(d, &path_eff));
             json!({
                 "id": id,
                 "name": name,
@@ -814,6 +830,8 @@ pub async fn list_kiosk_campaigns(
                 "kiosk_enabled": kiosk_enabled,
                 "subdomain": label,
                 "surface_url": surface_url,
+                "custom_domain": custom_domain,
+                "custom_surface_url": custom_surface_url,
             })
         })
         .collect();
@@ -1008,30 +1026,40 @@ pub async fn kiosk_page(
     render_shell(&state, &served, &host, &slug, uri.path(), "/s/").await
 }
 
-/// The SURFACE host's own page: `https://<label>-surface.<base>/<campaign-path>`. The bare path IS
-/// the surface address — no `/s/` folder on the surface host — so a tablet opens one stable address
-/// on its own subdomain. Called from the router fallback ONLY when the host is a surface host, so
-/// every other door keeps answering exactly as before.
-pub async fn surface_shell(state: &AppState, host: &str, slug: &str, uri_path: &str) -> Response {
-    match crate::subdomains::resolve_host(&state.db, host).await {
-        Ok(Some(served)) if served.is_surface => {
-            match render_shell(state, &served, host, slug, uri_path, "/").await {
-                Ok(resp) => resp,
-                Err(_) => (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Html("<!doctype html><meta charset=\"utf-8\"><title>Error</title>".to_string()),
-                )
-                    .into_response(),
-            }
+/// `GET /surface/:slug` — the canonical tablet (surface) address: the workspace host (or a verified
+/// custom domain) plus `/surface/` plus the campaign path. The same shell and the same campaign as
+/// `/s/<path>`; this is the address the console prints and a tablet bookmarks.
+pub async fn surface_page(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
+) -> Result<Response, AppError> {
+    let host = crate::subdomains::request_host(&headers);
+
+    if crate::subdomains::is_platform_host(&host) {
+        if let Some((label, path)) = canonical_path_for(&state, &slug).await? {
+            return Ok(redirect(&format!(
+                "https://{}.{}/surface/{}",
+                label,
+                crate::subdomains::base_domain(),
+                path.trim_matches('/')
+            )));
         }
-        _ => not_found(),
+        return Ok(not_found());
     }
+
+    let Some(served) = crate::subdomains::resolve_host(&state.db, &host).await? else {
+        return Ok(not_found());
+    };
+
+    render_shell(&state, &served, &host, &slug, uri.path(), "/surface/").await
 }
 
-/// The ONE shell renderer behind `/s/<slug>` (workspace host) and the surface host's bare path:
-/// resolve the campaign at `slug` in `served`'s workspace and return the kiosk page, or apply the
-/// dead-path redirect (302) when the workspace has no such campaign. `prefix` is the path folder
-/// the canonical link lives under — `/s/` on the workspace host, `` on the surface host.
+/// The ONE shell renderer behind `/s/<slug>` and `/surface/<slug>`: resolve the campaign at `slug`
+/// in `served`'s workspace and return the kiosk page, or apply the dead-path redirect (302) when
+/// the workspace has no such campaign. `prefix` is the path folder the canonical link lives under
+/// — `/s/` or `/surface/`.
 async fn render_shell(
     state: &AppState,
     served: &crate::subdomains::ServedWorkspace,

@@ -291,6 +291,26 @@ pub fn found(target: &str) -> Response {
     response
 }
 
+/// A `301` with the destination in `Location`; never cached, because it is a permanent ALIAS that
+/// the client should follow (and may re-bookmark), not an answer that can itself go stale.
+pub fn moved(target: &str) -> Response {
+    let mut response = StatusCode::MOVED_PERMANENTLY.into_response();
+    match HeaderValue::from_str(target) {
+        Ok(value) => {
+            response.headers_mut().insert(header::LOCATION, value);
+        }
+        Err(_) => {
+            if let Ok(value) = HeaderValue::from_str(MARKETING_URL) {
+                response.headers_mut().insert(header::LOCATION, value);
+            }
+        }
+    }
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

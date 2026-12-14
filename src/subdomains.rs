@@ -170,14 +170,30 @@ pub fn campaign_url(label: &str, path: &str) -> String {
     )
 }
 
-/// The suffix that turns a workspace address into its SURFACE (kiosk) host. The tablet opens
-/// `https://<label>-surface.<base>/<campaign-path>` — the same workspace, the same campaign, the
-/// kiosk mode, on its own subdomain (the way the loyalty program has its own).
+/// The suffix of the surface ALIAS host. The canonical tablet address is the workspace host's own
+/// `/surface/` folder (`https://<label>.<base>/surface/<campaign-path>`); the `-surface` host still
+/// answers and redirects there, so a tablet already pointed at it does not break.
 pub const SURFACE_SUFFIX: &str = "-surface";
 
-/// The live URL of a workspace's SURFACE host (kiosk mode).
+/// The path folder the SURFACE (kiosk) page lives under on a workspace host or a custom domain:
+/// `https://<host>/surface/<campaign-path>`. One shape on every host, so the tablet address is the
+/// same whichever address the business uses.
+pub const SURFACE_FOLDER: &str = "surface";
+
+/// The ALIAS host of a workspace's surface (kiosk mode). Deprecated as a canonical address: it
+/// answers and 301s to the `/surface/` folder on the workspace host (see `public_fallback`).
 pub fn surface_url_for(label: &str) -> String {
     format!("https://{}{}.{}", label, SURFACE_SUFFIX, base_domain())
+}
+
+/// The canonical tablet address of a campaign on a given host: `https://<host>/surface/<path>`.
+/// `host` is the workspace host or a verified custom domain (no scheme, no trailing slash).
+pub fn surface_address(host: &str, path: &str) -> String {
+    format!(
+        "https://{}/surface/{}",
+        host.trim_end_matches('.').trim_matches('/'),
+        path.trim_matches('/')
+    )
 }
 
 /// The workspace label a surface host answers for, when `host` is exactly

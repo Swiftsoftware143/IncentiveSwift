@@ -109,7 +109,7 @@ const KioskView = () => {
     return html`<span class="text-xs px-2 py-0.5 rounded-full ${map[s] || 'bg-gray-100 text-gray-600'}">${s === 'active' ? 'Active' : s === 'paused' ? 'Paused' : 'Draft'}</span>`;
   };
 
-  const deviceUrl = (camp) => camp.surface_url || ('https://app.incentiveswift.com/s/' + camp.path);
+  const deviceUrl = (camp) => camp.surface_url || ('https://app.incentiveswift.com/surface/' + camp.path);
 
   return html`<div>
     <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
@@ -160,6 +160,7 @@ const KioskView = () => {
             <div class="min-w-0">
               <div class="font-medium truncate">${c.name} ${pill(c.status)}</div>
               <a class="text-xs underline text-gray-500 truncate" href=${deviceUrl(c)} target="_blank" rel="noopener">${deviceUrl(c)}</a>
+              ${c.custom_surface_url && c.custom_surface_url !== c.surface_url ? html`<div class="text-xs text-gray-400 truncate">on your domain: <a class="underline" href=${c.custom_surface_url} target="_blank" rel="noopener">${c.custom_surface_url}</a></div>` : null}
             </div>
             <div class="flex items-center gap-2">
               <span class="text-xs ${c.kiosk_enabled ? 'text-green-700' : 'text-gray-500'}">Tablets ${c.kiosk_enabled ? 'on' : 'off'}</span>
