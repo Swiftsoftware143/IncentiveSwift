@@ -467,8 +467,14 @@ pub async fn handle_provision(
         );
         return Ok((
             StatusCode::OK,
+            // A REPLAY of an event id answers the contract's word for it — `already_processed`,
+            // always — while `previous_status` reports what the first delivery actually did
+            // (provisioned / already_exists / already_attributed). The two are different facts:
+            // the caller's question here is "did you already handle THIS event", not "what was the
+            // outcome for that address".
             Json(json!({
-                "status": status.unwrap_or_else(|| "already_processed".to_string()),
+                "status": "already_processed",
+                "previous_status": status,
                 "account_id": account_id.map(|a| a.to_string()),
                 "created": false,
             })),
