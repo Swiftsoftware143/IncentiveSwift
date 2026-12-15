@@ -297,7 +297,9 @@ pub async fn list_terms(
     Extension(claims): Extension<Claims>,
 ) -> ApiResult<Json<Value>> {
     let account_id = claims.account_uuid()?;
-    Ok(Json(json!({ "terms": legal_library(&state.db, account_id).await })))
+    Ok(Json(
+        json!({ "terms": legal_library(&state.db, account_id).await }),
+    ))
 }
 
 /// The account's legal library, one entry per reward type: the resolved text, the sample it

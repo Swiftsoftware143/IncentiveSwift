@@ -93,6 +93,7 @@ pub mod iqs_validation;
 /// The kiosk surface (kanban t_3afd8d6a): a tablet in a shop plays one campaign, pairs with a
 /// 6-character code, and carries a device token instead of an account credential.
 pub mod kiosk;
+pub mod library;
 /// The MCP door (10 read-only tools over the customer's own data, scoped to the account that owns
 /// the key). Declared here as well as in `lib.rs` so the lib and bin carry the same module tree.
 mod mcp;
@@ -127,7 +128,6 @@ mod quiz_player;
 mod referral_engine;
 pub mod referral_vesting;
 pub mod rewards;
-pub mod library;
 mod secret_box;
 pub mod security;
 mod smtp;

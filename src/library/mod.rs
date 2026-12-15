@@ -6,14 +6,14 @@
 //! campaigns, rewards or workspaces:
 //!
 //! * `questions`     — reusable quiz questions WITH their scoring (options carry points + tags)
-//! * `media`         — reward art, logos, banners; bytes live in the database (`reward_images`
-//!                     precedent, is68) and one item can be swapped in one place
-//! * `messages`      — reward messages, email subjects, SMS wording
-//! * `destinations`  — named destination URLs (redirect, claim, review, booking)
-//! * `legal`         — the account's legal text stored ONCE per doc kind + acknowledgement line
+//! * `media` — reward art, logos, banners; bytes live in the database (`reward_images`
+//!   precedent, is68) and one item can be swapped in one place
+//! * `messages` — reward messages, email subjects, SMS wording
+//! * `destinations` — named destination URLs (redirect, claim, review, booking)
+//! * `legal` — the account's legal text stored ONCE per doc kind + acknowledgement line
 //! * sender identity — the company name / colour / logo every email + certificate carries; it reads
-//!                     and writes the SAME `email_branding` document the Settings screen owns
-//!                     (`crate::branding`), so there is one identity, not two.
+//!   and writes the SAME `email_branding` document the Settings screen owns
+//!   (`crate::branding`), so there is one identity, not two.
 //!
 //! ONE implementation serves every door: the REST routes below, the MCP tools (`src/mcp.rs`) and
 //! the console screen (`www-admin/console/modules/libraries.js`) all call the `*_for` functions.
@@ -64,7 +64,10 @@ pub const LEGAL_KEYS: [&str; 3] = crate::rewards::terms::REWARD_TYPES;
 /// OUTSIDE this router, beside the reward image, so the claims middleware cannot 401 a mail client.
 pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
-        .route("/sender-identity", get(get_sender_identity).put(put_sender_identity))
+        .route(
+            "/sender-identity",
+            get(get_sender_identity).put(put_sender_identity),
+        )
         .route("/media-upload", axum::routing::post(upload_media))
         .route("/media/:id/image", put(replace_media_image))
         .route("/:bank", get(list_bank_route).post(save_bank_route))
@@ -274,46 +277,43 @@ fn bank_name(raw: &str) -> Result<String, AppError> {
 /// List one bank for the account. Media lists METADATA only (bytes are never listed).
 pub async fn list_bank(pool: &PgPool, account: Uuid, bank: &str) -> Result<Value, AppError> {
     let bank = bank_name(bank)?;
-    let rows: Vec<PgRow> = match bank.as_str() {
-        "questions" => {
-            sqlx::query(
+    let rows: Vec<PgRow> =
+        match bank.as_str() {
+            "questions" => sqlx::query(
                 "SELECT id, label, question_text, question_type, options, created_at, updated_at \
                    FROM library_questions WHERE account_id = $1 \
                   ORDER BY lower(label), created_at",
             )
             .bind(account)
             .fetch_all(pool)
-            .await?
-        }
-        "media" => {
-            sqlx::query(
+            .await?,
+            "media" => sqlx::query(
                 "SELECT id, name, kind, alt_text, content_type, byte_size, created_at, updated_at \
                    FROM library_media WHERE account_id = $1 ORDER BY kind, lower(name)",
             )
             .bind(account)
             .fetch_all(pool)
-            .await?
-        }
-        "messages" => {
-            sqlx::query(
-                "SELECT id, name, kind, subject, body, created_at, updated_at \
+            .await?,
+            "messages" => {
+                sqlx::query(
+                    "SELECT id, name, kind, subject, body, created_at, updated_at \
                    FROM library_messages WHERE account_id = $1 ORDER BY kind, lower(name)",
-            )
-            .bind(account)
-            .fetch_all(pool)
-            .await?
-        }
-        "destinations" => {
-            sqlx::query(
-                "SELECT id, name, kind, url, notes, created_at, updated_at \
+                )
+                .bind(account)
+                .fetch_all(pool)
+                .await?
+            }
+            "destinations" => {
+                sqlx::query(
+                    "SELECT id, name, kind, url, notes, created_at, updated_at \
                    FROM library_destinations WHERE account_id = $1 ORDER BY lower(name)",
-            )
-            .bind(account)
-            .fetch_all(pool)
-            .await?
-        }
-        _ => Vec::new(),
-    };
+                )
+                .bind(account)
+                .fetch_all(pool)
+                .await?
+            }
+            _ => Vec::new(),
+        };
     if bank == "legal" {
         // The account's legal defaults, resolved through the is69 resolver (same list the Reward
         // Terms & FAQ screen reads): one entry per reward type, with the sample it falls back to.
@@ -355,8 +355,7 @@ pub async fn save_item(
             v.as_str()
                 .ok_or_else(|| AppError::BadRequest("id must be a uuid string".into()))
                 .and_then(|s| {
-                    Uuid::parse_str(s)
-                        .map_err(|_| AppError::BadRequest("id must be a uuid".into()))
+                    Uuid::parse_str(s).map_err(|_| AppError::BadRequest("id must be a uuid".into()))
                 })?,
         ),
     };
@@ -580,32 +579,36 @@ async fn save_message(
         ));
     }
     let row = match id {
-        Some(id) => sqlx::query(
-            "UPDATE library_messages SET name = $3, kind = $4, subject = $5, body = $6, \
+        Some(id) => {
+            sqlx::query(
+                "UPDATE library_messages SET name = $3, kind = $4, subject = $5, body = $6, \
                     updated_at = now() \
               WHERE id = $1 AND account_id = $2 \
              RETURNING id, name, kind, subject, body, created_at, updated_at",
-        )
-        .bind(id)
-        .bind(account)
-        .bind(&name)
-        .bind(&kind)
-        .bind(&subject)
-        .bind(&text)
-        .fetch_one(pool)
-        .await?,
-        None => sqlx::query(
-            "INSERT INTO library_messages (account_id, name, kind, subject, body) \
+            )
+            .bind(id)
+            .bind(account)
+            .bind(&name)
+            .bind(&kind)
+            .bind(&subject)
+            .bind(&text)
+            .fetch_one(pool)
+            .await?
+        }
+        None => {
+            sqlx::query(
+                "INSERT INTO library_messages (account_id, name, kind, subject, body) \
              VALUES ($1, $2, $3, $4, $5) \
              RETURNING id, name, kind, subject, body, created_at, updated_at",
-        )
-        .bind(account)
-        .bind(&name)
-        .bind(&kind)
-        .bind(&subject)
-        .bind(&text)
-        .fetch_one(pool)
-        .await?,
+            )
+            .bind(account)
+            .bind(&name)
+            .bind(&kind)
+            .bind(&subject)
+            .bind(&text)
+            .fetch_one(pool)
+            .await?
+        }
     };
     Ok(row_json("messages", &row))
 }
@@ -660,32 +663,36 @@ async fn save_destination(
             .unwrap_or_default(),
     };
     let row = match id {
-        Some(id) => sqlx::query(
-            "UPDATE library_destinations SET name = $3, kind = $4, url = $5, notes = $6, \
+        Some(id) => {
+            sqlx::query(
+                "UPDATE library_destinations SET name = $3, kind = $4, url = $5, notes = $6, \
                     updated_at = now() \
               WHERE id = $1 AND account_id = $2 \
              RETURNING id, name, kind, url, notes, created_at, updated_at",
-        )
-        .bind(id)
-        .bind(account)
-        .bind(&name)
-        .bind(&kind)
-        .bind(&url)
-        .bind(&notes)
-        .fetch_one(pool)
-        .await?,
-        None => sqlx::query(
-            "INSERT INTO library_destinations (account_id, name, kind, url, notes) \
+            )
+            .bind(id)
+            .bind(account)
+            .bind(&name)
+            .bind(&kind)
+            .bind(&url)
+            .bind(&notes)
+            .fetch_one(pool)
+            .await?
+        }
+        None => {
+            sqlx::query(
+                "INSERT INTO library_destinations (account_id, name, kind, url, notes) \
              VALUES ($1, $2, $3, $4, $5) \
              RETURNING id, name, kind, url, notes, created_at, updated_at",
-        )
-        .bind(account)
-        .bind(&name)
-        .bind(&kind)
-        .bind(&url)
-        .bind(&notes)
-        .fetch_one(pool)
-        .await?,
+            )
+            .bind(account)
+            .bind(&name)
+            .bind(&kind)
+            .bind(&url)
+            .bind(&notes)
+            .fetch_one(pool)
+            .await?
+        }
     };
     Ok(row_json("destinations", &row))
 }
@@ -778,7 +785,6 @@ pub async fn set_media_image(
     .ok_or_else(|| AppError::NotFound("Image not found in your media bank".into()))?;
     Ok(row_json("media", &row))
 }
-
 
 // ---------------------------------------------------------------------------
 // SENDER IDENTITY — the ONE email_branding document (company name / colour / logo)
@@ -1014,7 +1020,9 @@ pub async fn put_sender_identity(
             "brand_color is too long (maximum 16 characters)".into(),
         ));
     }
-    Ok(Json(set_sender_identity(&state.db, tid, &name, &color).await?))
+    Ok(Json(
+        set_sender_identity(&state.db, tid, &name, &color).await?,
+    ))
 }
 
 // ---------------------------------------------------------------------------
