@@ -115,18 +115,17 @@ impl Terms {
     }
 }
 
-const TERMS_COLUMNS: &str = "reward_type, title, short_block, fee_line, fee_amount, full_terms, \
-     acknowledgement, requires_acknowledgement, is_active";
+const TERMS_SELECT_SQL: &str = "SELECT reward_type, title, short_block, fee_line, fee_amount, \
+     full_terms, acknowledgement, requires_acknowledgement, is_active \
+     FROM reward_terms WHERE reward_type = $1 AND is_active = true";
 
 pub async fn load_terms(pool: &sqlx::PgPool, reward_type: &str) -> Option<Terms> {
-    let row = sqlx::query(&format!(
-        "SELECT {TERMS_COLUMNS} FROM reward_terms WHERE reward_type = $1 AND is_active = true"
-    ))
-    .bind(reward_type)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()?;
+    let row = sqlx::query(TERMS_SELECT_SQL)
+        .bind(reward_type)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()?;
     Some(Terms::from_row(&row))
 }
 
