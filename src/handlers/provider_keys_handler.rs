@@ -426,6 +426,42 @@ pub async fn list_available_providers(
     Ok(Json(json!({ "items": items, "count": items.len() })))
 }
 
+/// GET /api/v1/integration-catalogue
+///
+/// The Integration Center catalogue — the providers this app actually spends credentials against
+/// (owner ruling: no placeholder cards). Rows live in `integration_catalogue` (seeded by migration
+/// `zzzz…_is66_integration_catalogue.sql`); this route only returns the static card data
+/// (key, name, category, sign-up link, connect screen). Each card's CONNECTED state is read by the
+/// console from that provider's own config endpoint, so a catalogue row can never invent a
+/// connection.
+pub async fn integration_catalogue(
+    State(state): State<AppState>,
+    _auth: AuthenticatedUser,
+) -> Result<Json<Value>, AppError> {
+    let rows = sqlx::query(
+        "SELECT key, name, category, signup_url, connect_screen, admin_only \
+           FROM integration_catalogue ORDER BY sort_order, name",
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "key": row.get::<String, _>("key"),
+                "name": row.get::<String, _>("name"),
+                "category": row.get::<Option<String>, _>("category"),
+                "signup_url": row.get::<Option<String>, _>("signup_url"),
+                "connect_screen": row.get::<Option<String>, _>("connect_screen"),
+                "admin_only": row.get::<bool, _>("admin_only"),
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({ "items": items, "count": items.len() })))
+}
+
 // ---- Input types ----
 
 #[derive(Deserialize)]

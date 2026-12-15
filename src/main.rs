@@ -2092,6 +2092,10 @@ fn build_router(state: state::AppState) -> Router {
             get(handlers::provider_keys_handler::list_available_providers),
         )
         .route(
+            "/api/v1/integration-catalogue",
+            get(handlers::provider_keys_handler::integration_catalogue),
+        )
+        .route(
             "/api/v1/integrations/coreswift/lists",
             get(handlers::provider_keys_handler::coreswift_lists),
         )

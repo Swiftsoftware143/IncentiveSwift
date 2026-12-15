@@ -120,7 +120,7 @@ window.fetch = function (url, opts) {
 };
 
 
-const S = { view: 'dashboard', loading: false, error: null, sessionEnded: false, views: {}, loadError: null };
+const S = { view: 'dashboard', mode: null, avatarOpen: false, openGroups: {}, loading: false, error: null, sessionEnded: false, views: {}, loadError: null };
 // Wrap API to catch 402 upgrade prompts
 
 const _get = API.get, _post = API.post, _put = API.put, _del = API.del;
@@ -234,6 +234,92 @@ export const register = (m) => {
 };
 const registeredNav = () => REG.nav.slice().sort((a, b) => (a.order || 0) - (b.order || 0));
 
+/* ── Navigation structure (owner's mode-switcher + accordion layout) ────────────────────────────
+   The sidebar has TWO modes:
+     • "My Workspace" — 13 user screens in three labelled sections (subtle headers, no accordion).
+       Regular users live here and never see the mode switcher.
+     • "Admin" — an accordion of six pillars for operators. Admins toggle between the two modes.
+   Every id below is a REGISTERED nav id. `profile` is deliberately ABSENT from both maps: it moved
+   to the top-right avatar menu (owner's rule), so AVATAR_ONLY documents that it is intentionally
+   unlisted rather than forgotten. An id in neither map and not in AVATAR_ONLY is caught by
+   assertNavIntegrity(), so a new screen cannot silently fall off the menu. */
+
+const AVATAR_ONLY = ['profile'];
+
+const USER_SECTIONS = [
+  { id: 'overview', label: 'Overview', items: ['dashboard', 'inbox', 'activity', 'loyalty-summary'] },
+  { id: 'workspace-brand', label: 'Workspace & Brand', items: ['workspaces', 'address', 'branding', 'page-badge'] },
+  { id: 'developer-account', label: 'Developer & Account', items: ['my-plan', 'api-keys', 'mcp', 'compliance', 'support-tickets'] },
+];
+
+const ADMIN_GROUPS = [
+  { id: 'overview-ops', label: 'Overview & Ops', items: [
+    { id: 'dashboard' }, { id: 'analytics' }, { id: 'provisioning' }, { id: 'impersonation' }, { id: 'ops' },
+  ]},
+  { id: 'campaigns-engagement', label: 'Campaigns & Engagement', items: [
+    { id: 'campaigns' }, { id: 'quizbuilder' }, { id: 'quizvers' }, { id: 'rules' }, { id: 'gallery' }, { id: 'kiosk' },
+  ]},
+  { id: 'loyalty-rewards', label: 'Loyalty & Rewards', items: [
+    { sub: 'Rewards' }, { id: 'viral' }, { id: 'promo-codes' }, { id: 'loyalty-secret-codes' }, { id: 'reward-bank' }, { id: 'prizes' }, { id: 'wins' }, { id: 'entries' }, { id: 'offers' },
+    { id: 'loyalty' }, { id: 'vip-tiers' }, { id: 'points-and-rewards' },
+    { sub: 'Referrals' }, { id: 'growth' }, { id: 'badges' }, { id: 'referral-ladder' }, { id: 'referral-credits' }, { id: 'referral-fraud' },
+  ]},
+  { id: 'audience-comms', label: 'Audience & Comms', items: [
+    { id: 'leads' }, { id: 'contacts' }, { id: 'tags' }, { id: 'reviews' }, { id: 'calendar' }, { id: 'call-logs' }, { id: 'deals' }, { id: 'email-templates' }, { id: 'mail-compliance' }, { id: 'knowledge-base' },
+  ]},
+  { id: 'tenants-billing', label: 'Tenants & Billing', items: [
+    { id: 'portfolio' }, { id: 'workspaces' }, { id: 'my-plan' }, { id: 'plans' }, { id: 'plan-tiers' }, { id: 'domains' }, { id: 'surfaces' },
+  ]},
+  { id: 'system-support', label: 'System & Support', items: [
+    { id: 'integration' }, { id: 'marketing-boost' }, { id: 'payment-providers' }, { id: 'email-provider' }, { id: 'api-keys' }, { id: 'mcp' }, { id: 'site-config' }, { id: 'settings' }, { id: 'feedback' }, { id: 'support-tickets' },
+  ]},
+];
+
+// The user-mode items that have no admin-console view — they are the USER DASHBOARD's own cards,
+// so the sidebar links out to them instead of painting a dead screen. The anchor targets match the
+// card sections in www-app/dashboard/index.html.
+const USER_EXTERNAL = {
+  inbox: '/dashboard/#inbox-card',
+  activity: '/dashboard/#activity-card',
+  'loyalty-summary': '/dashboard/#loyalty-card',
+  address: '/dashboard/#address-card',
+  branding: '/dashboard/#branding-card',
+  'page-badge': '/dashboard/#page-badge-card',
+  compliance: '/dashboard/#compliance-card',
+};
+
+// Label + icon for the user-mode items that are NOT registered console views (the seven external
+// user-dashboard cards). Registered views read their label/icon from the registry instead.
+const USER_ITEM_META = {
+  inbox: { label: 'Inbox', icon: '📬' },
+  activity: { label: 'Activity', icon: '🕐' },
+  'loyalty-summary': { label: 'Loyalty summary', icon: '⭐' },
+  address: { label: 'Address', icon: '📍' },
+  branding: { label: 'Branding', icon: '🎨' },
+  'page-badge': { label: 'Page badge', icon: '🏷️' },
+  compliance: { label: 'Compliance', icon: '🛡️' },
+};
+
+const navById = () => { const m = {}; REG.nav.forEach(n => { m[n.id] = n; }); return m; };
+
+// Boot assertion (owner's "no duplicate menu entries"): nav ids must be unique, and every
+// registered id must sit in exactly one menu map (or be deliberately avatar-only). A duplicate id
+// or an unmapped screen logs an error at boot instead of silently double-rendering or vanishing.
+const assertNavIntegrity = () => {
+  const seen = {};
+  const dupes = [];
+  REG.nav.forEach(n => {
+    if (!n.id) return;
+    if (seen[n.id]) dupes.push(n.id); else seen[n.id] = 1;
+  });
+  if (dupes.length) console.error('[console] DUPLICATE NAV ID(s): ' + dupes.join(', '));
+  const mapped = new Set(AVATAR_ONLY);
+  USER_SECTIONS.forEach(s => s.items.forEach(i => mapped.add(i)));
+  ADMIN_GROUPS.forEach(g => g.items.forEach(i => { if (i.id) mapped.add(i.id); }));
+  const unmapped = REG.nav.filter(n => n.id && !mapped.has(n.id)).map(n => n.id);
+  if (unmapped.length) console.error('[console] NAV IDS NOT IN ANY MENU GROUP: ' + unmapped.join(', '));
+};
+
 
 const App = () => {
   // kanban t_0b60f14d — NO SESSION MEANS THE SIGN-IN DOOR, NOT THE SHELL.
@@ -255,9 +341,76 @@ const App = () => {
   // Operator-only nav lines (`adminOnly`) are hidden for a tenant session. `isAdmin` was the
   // monolith's own local; in the shell it is derived from the ONE role rule above.
   const isAdmin = isOperatorSession();
-  const nav = registeredNav().filter(item => !item.adminOnly || isAdmin);
+  // Operators see a mode switcher and may flip to "My Workspace" (their own user-facing screens);
+  // a regular user never sees the toggle and always gets the accordion, with operator-only items
+  // hidden. (The 13 "My Workspace" items are the user dashboard's own cards — a tenant already
+  // lives there at /dashboard/, so the accordion is the menu that carries their campaign tools.)
+  const mode = isAdmin ? (S.mode || 'admin') : 'admin';
+  const byId = navById();
+
+  // A non-operator must never SEE an admin screen, even via a deep link: if the hash named one,
+  // fall back to the dashboard. The server still refuses the admin routes themselves (403), so this
+  // client guard only keeps the shell from painting a screen full of refusals.
+  const isAdminView = !!(byId[S.view] && byId[S.view].adminOnly);
+  const effectiveView = (!isAdmin && isAdminView) ? 'dashboard' : S.view;
   const views = REG.views;
-  const CurrentView = views[S.view] || views['dashboard'] || (() => null);
+  const CurrentView = views[effectiveView] || views['dashboard'] || (() => null);
+
+  const go = (id) => { S.view = id; S.avatarOpen = false; setViewHash(id); renderApp(); };
+
+  const modeSwitchStyle = (on) => 'flex:1;padding:6px 10px;border-radius:8px;font-size:12px;font-weight:600;border:none;cursor:pointer;' + (on ? 'background:#fff;color:#1e293b;box-shadow:0 1px 2px rgba(0,0,0,.08)' : 'background:0 0;color:#64748b');
+
+  const plansBadge = (n) => (n.id === 'plans' && (S.buyRequestsWaiting || 0) > 0)
+    ? html`<span class="badge badge-yellow" data-buy-requests=${S.buyRequestsWaiting} style="margin-left:auto" title=${plural(S.buyRequestsWaiting, 'customer is', 'customers are') + ' waiting for a plan to be activated'}>${S.buyRequestsWaiting}</span>`
+    : null;
+
+  const navButton = (n) => html`<button type="button" class="nav-item ${effectiveView === n.id ? 'active' : ''}" onClick=${() => go(n.id)} aria-label=${n.label} data-nav-item=${n.id}>
+    <span>${n.icon}</span><span class="nav-text">${n.label}</span>
+    ${plansBadge(n)}
+  </button>`;
+
+  const userItem = (id) => {
+    const n = byId[id];
+    if (n && n.adminOnly && !isAdmin) return null;
+    const meta = n ? { id: id, label: n.label, icon: n.icon } : { id: id, label: (USER_ITEM_META[id] || {}).label || id, icon: (USER_ITEM_META[id] || {}).icon || '' };
+    if (USER_EXTERNAL[id]) {
+      return html`<a class="nav-item ${effectiveView === id ? 'active' : ''}" href=${USER_EXTERNAL[id]} data-nav-item=${id} style="text-decoration:none"><span>${meta.icon}</span><span class="nav-text">${meta.label}</span></a>`;
+    }
+    return navButton(meta);
+  };
+
+  const userNav = USER_SECTIONS.map(sec => {
+    const items = sec.items.map(userItem).filter(Boolean);
+    if (!items.length) return null;
+    return html`<div data-section=${sec.label} style="margin-bottom:14px">
+      <div class="nav-sub" style="font-size:10px;letter-spacing:.08em;color:#94a3b8;font-weight:700;padding:4px 10px;text-transform:uppercase">${sec.label}</div>
+      ${items}
+    </div>`;
+  });
+
+  const groupOpen = (g) => S.openGroups[g.id] !== undefined ? S.openGroups[g.id] : g.items.some(it => it.id && it.id === effectiveView);
+  const toggleGroup = (g) => { S.openGroups[g.id] = !groupOpen(g); renderApp(); };
+
+  const adminItem = (it) => {
+    if (it.sub) return html`<div class="nav-sub" style="font-size:10px;letter-spacing:.08em;color:#94a3b8;font-weight:700;padding:8px 10px 2px;text-transform:uppercase">${it.sub}</div>`;
+    const n = byId[it.id];
+    if (!n) return null;
+    if (n.adminOnly && !isAdmin) return null;
+    return navButton(n);
+  };
+
+  const adminNav = ADMIN_GROUPS.map(g => {
+    const visible = g.items.filter(it => it.sub || (byId[it.id] && (!byId[it.id].adminOnly || isAdmin)));
+    if (!visible.length) return null;
+    const open = groupOpen(g);
+    return html`<div class="nav-group" data-group=${g.id} style="margin-bottom:4px">
+      <button type="button" class="nav-item nav-group-head" onClick=${() => toggleGroup(g)} aria-expanded=${open ? 'true' : 'false'} style="width:100%;justify-content:flex-start;font-weight:600">
+        <span style="font-size:10px;color:#94a3b8;width:14px;display:inline-block">${open ? '▾' : '▸'}</span>
+        <span class="nav-text">${g.label}</span>
+      </button>
+      ${open ? html`<div class="nav-group-items">${visible.map(adminItem)}</div>` : null}
+    </div>`;
+  });
 
   // kanban t_4fcbe895 — the account's own face and TIER, where the FunnelSwift console shows them.
   // `S.me` is the ONE source: the boot refresh below and the Profile screen both fill it from
@@ -275,31 +428,19 @@ const App = () => {
     : (typeof me.plan === 'string' ? me.plan : (me.plan && me.plan.name));
   const mePlan = mePlanRaw == null ? '' : String(mePlanRaw).trim();
 
-  return html`<div class="flex w-full">
+  return html`<div class="flex w-full min-h-screen">
     <div class="sidebar w-56 bg-white border-r border-gray-200 min-h-screen p-3 flex flex-col" style="flex-shrink:0">
       <div class="flex items-center gap-2 px-3 py-4 mb-2">
         <span class="text-2xl">🎯</span>
         <span class="nav-text font-bold text-gray-800">IncentiveSwift</span>
       </div>
-      <div class="flex items-center gap-2 px-3 pb-3 mb-2" style="border-bottom:1px solid #f1f5f9">
-        ${me.avatar_url
-          ? html`<img class="uav" src=${me.avatar_url} alt="" />`
-          : html`<span class="uav-ph">${meInitial}</span>`}
-        <div style="min-width:0">
-          <div class="nav-text" style="font-size:13px;font-weight:600;color:#1e293b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title=${meName}>${meName}</div>
-          <div class="nav-text" style="margin-top:3px">${mePlan
-            ? html`<span class="badge badge-blue">${mePlan}</span>`
-            : html`<span class="badge" style="color:#94a3b8">\u2014</span>`}</div>
-        </div>
-      </div>
+      ${isAdmin ? html`<div class="mode-switch" data-mode-switch="1" style="display:flex;gap:4px;padding:4px;background:#f1f5f9;border-radius:10px;margin:0 4px 12px">
+        <button type="button" data-mode="workspace" style=${modeSwitchStyle(mode === 'workspace')} onClick=${() => { S.mode = 'workspace'; S.view = 'dashboard'; S.avatarOpen = false; setViewHash('dashboard'); renderApp(); }}>My Workspace</button>
+        <button type="button" data-mode="admin" style=${modeSwitchStyle(mode === 'admin')} onClick=${() => { S.mode = 'admin'; S.view = 'dashboard'; S.avatarOpen = false; setViewHash('dashboard'); renderApp(); }}>Admin</button>
+      </div>` : null}
       ${REG.sidebar ? REG.sidebar() : null}
-      <div class="flex-1 space-y-1">
-        ${nav.map(n => html`<button type="button" class="nav-item ${S.view === n.id ? 'active' : ''}" onClick=${() => { S.view = n.id; setViewHash(n.id); renderApp(); }} aria-label=${n.label + (n.id === 'plans' && (S.buyRequestsWaiting || 0) > 0 ? ', ' + plural(S.buyRequestsWaiting, 'customer is', 'customers are') + ' waiting to be activated' : '')}>
-          <span>${n.icon}</span><span class="nav-text">${n.label}</span>
-          ${n.id === 'plans' && (S.buyRequestsWaiting || 0) > 0
-            ? html`<span class="badge badge-yellow" data-buy-requests=${S.buyRequestsWaiting} style="margin-left:auto" title=${plural(S.buyRequestsWaiting, 'customer is', 'customers are') + ' waiting for a plan to be activated'}>${S.buyRequestsWaiting}</span>`
-            : null}
-        </button>`)}
+      <div class="flex-1 space-y-1" style="overflow-y:auto">
+        ${mode === 'admin' ? adminNav : userNav}
       </div>
       ${/* Admin Guide entry point (kanban t_15f0bf7d, fleet standard t_c504d969, t_2ec2fdf9): the admin
             guide is served on THIS console's own origin at /admin-guide.html and the operator needs a
@@ -320,17 +461,32 @@ const App = () => {
         <a class="nav-item" href="https://swiftsoftware.net/incentiveswift-roadmap" target="_blank" rel="noopener" style="text-decoration:none" title="SwiftSoftware Roadmap">🗺 <span class="nav-text">Roadmap</span></a>
         <a class="nav-item" href="https://swiftsoftware.net/incentiveswift-feedback" target="_blank" rel="noopener" style="text-decoration:none" title="SwiftSoftware Feedback">💬 <span class="nav-text">Feedback</span></a>
       </div>`}
-      <button type="button" class="nav-item text-red-500 mt-auto" onClick=${() => { API.logout(); S.view = 'dashboard'; renderApp(); }} aria-label="Logout">
-        <span>🚪</span><span class="nav-text">Logout</span>
-      </button>
     </div>
-    <div class="main flex-1 p-6 overflow-auto">
-      ${S.loadError && html`<div data-load-error="1" style="margin-bottom:12px;padding:10px 14px;border:1px solid #fecaca;background:#fef2f2;color:#991b1b;border-radius:10px;font-size:13px;display:flex;gap:10px;align-items:flex-start">
-        <span style="flex:1"><strong>This screen could not load.</strong> The panel was not told what is on it, so any empty list below may be empty because the request failed, not because you have no records. (${S.loadError})</span>
-        <button type="button" style="background:#fff;border:1px solid #fecaca;border-radius:8px;padding:2px 10px;color:#991b1b;cursor:pointer" onClick=${() => { S.loadError = null; renderApp(); }}>Dismiss</button>
-      </div>`}
-      ${REG.banner ? REG.banner() : null}
-      <${CurrentView} />
+    <div class="flex-1 flex flex-col min-w-0">
+      <div class="flex items-center justify-end gap-3" style="padding:10px 24px;border-bottom:1px solid #e2e8f0;flex-shrink:0">
+        <div style="position:relative">
+          <button type="button" class="avatar-menu-btn" aria-label="Account menu" aria-haspopup="true" onClick=${() => { S.avatarOpen = !S.avatarOpen; renderApp(); }} style="display:flex;align-items:center;gap:10px;background:0 0;border:none;cursor:pointer;padding:4px 8px;border-radius:8px">
+            ${me.avatar_url
+              ? html`<img class="uav" src=${me.avatar_url} alt="" />`
+              : html`<span class="uav-ph">${meInitial}</span>`}
+            <span class="nav-text" style="font-size:13px;font-weight:600;color:#1e293b">${meName}</span>
+            ${mePlan ? html`<span class="badge badge-blue">${mePlan}</span>` : null}
+            <span style="font-size:11px;color:#94a3b8">▾</span>
+          </button>
+          ${S.avatarOpen ? html`<div class="avatar-menu" data-avatar-menu="1" style="position:absolute;right:0;top:calc(100% + 6px);min-width:180px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.12);padding:6px;z-index:50">
+            <button type="button" style="display:block;width:100%;text-align:left;background:0 0;border:none;cursor:pointer;padding:8px 10px;border-radius:8px;font-size:13px" onClick=${() => go('profile')}>👤 <span class="nav-text">Profile</span></button>
+            <button type="button" style="display:block;width:100%;text-align:left;background:0 0;border:none;cursor:pointer;padding:8px 10px;border-radius:8px;font-size:13px;color:#dc2626" onClick=${() => { API.logout(); S.view = 'dashboard'; S.avatarOpen = false; renderApp(); }}>🚪 <span class="nav-text">Logout</span></button>
+          </div>` : null}
+        </div>
+      </div>
+      <div class="main flex-1 p-6 overflow-auto">
+        ${S.loadError && html`<div data-load-error="1" style="margin-bottom:12px;padding:10px 14px;border:1px solid #fecaca;background:#fef2f2;color:#991b1b;border-radius:10px;font-size:13px;display:flex;gap:10px;align-items:flex-start">
+          <span style="flex:1"><strong>This screen could not load.</strong> The panel was not told what is on it, so any empty list below may be empty because the request failed, not because you have no records. (${S.loadError})</span>
+          <button type="button" style="background:#fff;border:1px solid #fecaca;border-radius:8px;padding:2px 10px;color:#991b1b;cursor:pointer" onClick=${() => { S.loadError = null; renderApp(); }}>Dismiss</button>
+        </div>`}
+        ${REG.banner ? REG.banner() : null}
+        <${CurrentView} />
+      </div>
     </div>
   </div>`;
 };
@@ -372,9 +528,20 @@ const adoptGuideFooter = () => {
   slot.appendChild(GUIDE_FOOTER_NODE);
 };
 
+let lastNavKey = null;
 const renderApp = () => {
   render(html`<${App} />`, document.getElementById('app'));
   adoptGuideFooter();
+  // Owner's rule: a tab change lands at the TOP of the content, never mid-panel or at the bottom.
+  // The `.main` element keeps its scroll position across re-renders (Preact reuses the node), so
+  // reset it exactly when the screen or the mode changes — not on every re-render, which would yank
+  // the operator mid-panel on an in-screen refresh.
+  const navKey = (S.view || '') + '|' + (S.mode || '');
+  if (navKey !== lastNavKey) {
+    lastNavKey = navKey;
+    const mainEl = document.querySelector('#app .main');
+    if (mainEl) mainEl.scrollTop = 0;
+  }
   // kanban t_0b60f14d — the Feedback bubble is console chrome and it is dead before sign-in
   // (openFeedbackModal refuses with "Sign in to send feedback"). It is created once at module eval
   // and lives in document.body, outside #app, so the sign-in branch in App cannot remove it: drive
@@ -430,6 +597,7 @@ if (wsAdopting) { try { document.documentElement.style.visibility = 'hidden'; } 
    session hand-off that used to run at module evaluation. Called once by app.js, after
    every module has registered its screens. */
 export function boot() {
+assertNavIntegrity();
 renderApp();
 /* kanban t_4fcbe895 — ONE refresh behind GET /api/v1/auth/me on every boot.
    The console used to paint the sidebar from the sessionStorage copy of the user captured at

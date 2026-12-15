@@ -4,7 +4,7 @@
  * Deleting this file and its import line in ../app.js removes exactly these screens,
  * their state and the API calls they make — and nothing else.
  */
-import { API, S, html, renderApp, viewState, register } from '../core.js';
+import { API, S, html, renderApp, viewState, register, isOperatorSession } from '../core.js';
 import { TagModal } from './accounts.js';
 
 const MCP_ENDPOINT = 'https://hooks.swiftsoftware.net/mcp';
@@ -716,42 +716,248 @@ const EmailProvider = () => {
 
 
 const IntegrationCenter = () => {
-  const st = viewState('integration', { list: [], showModal: false, editItem: null, search: '' });
-  const load = async () => { try { const data = await API.get('/integration-targets'); st.list = Array.isArray(data) ? data : (data.targets || []); renderApp(); } catch(e) { console.error(e); } };
-  if (!st._loaded) { st._loaded = true; load(); }
+  const st = viewState('integration', {
+    catalogue: null, loaded: false, err: null,
+    connected: {}, statusLoaded: false,
+    active: null, filter: 'All',
+    form: {}, mbCfg: null, busy: false, testing: false, msg: null, testMsg: null,
+    list: [], showModal: false, editItem: null, search: '',
+  });
+
+  const admin = isOperatorSession();
+
+  const loadCatalogue = async () => {
+    try {
+      const d = await API.get('/integration-catalogue');
+      st.catalogue = Array.isArray(d) ? d : (d.items || []);
+      st.err = null;
+    } catch (e) { st.catalogue = []; st.err = (e && e.message) || 'Could not load the catalogue'; }
+    st.loaded = true; renderApp();
+  };
+  const loadTargets = async () => { try { const data = await API.get('/integration-targets'); st.list = Array.isArray(data) ? data : (data.targets || []); renderApp(); } catch (e) { console.error(e); } };
+  if (!st._loaded) { st._loaded = true; loadCatalogue(); loadTargets(); refreshStatus(); }
+
+  // Each card's CONNECTED state comes from that provider's own config endpoint — never invented.
+  const refreshStatus = async () => {
+    const set = (k, connected, detail) => { st.connected[k] = { connected: !!connected, detail: detail || '' }; renderApp(); };
+    const read = async (k, fn) => { try { const v = await fn(); set(k, v.connected, v.detail); } catch (e) { set(k, false, ''); } };
+    await Promise.all([
+      read('marketing_boost', async () => { const c = await API.get('/marketing-boost/config'); return { connected: !!(c && c.key_set), detail: (c && c.key_hint) || '' }; }),
+      read('stripe', async () => { const d = await API.get('/payment-providers'); const items = (d && d.items) || []; return { connected: items.length > 0, detail: items.map(i => i.provider_type).filter(Boolean).join(', ') }; }),
+      read('email', async () => { const d = await API.get('/admin/email-settings'); return { connected: !!(d && (d.configured || d.credential_present)), detail: (d && d.provider) || '' }; }),
+      read('coreswift', async () => { const s = await API.get('/integrations/coreswift/status'); return { connected: !!(s && s.connected), detail: (s && s.base_url) || '' }; }),
+      read('funnelswift', async () => { const s = await API.get('/admin/provisioning-config'); return { connected: !!(s && (s.enabled === true)), detail: '' }; }),
+    ]);
+    st.statusLoaded = true; renderApp();
+  };
+
+  const items = st.catalogue || [];
+  const connectedCount = items.filter(p => st.connected[p.key] && st.connected[p.key].connected).length;
+  const categories = ['All'].concat(Array.from(new Set(items.map(p => p.category).filter(Boolean))));
+  const shown = items.filter(p => st.filter === 'All' || p.category === st.filter);
+
+  const openConnect = async (p) => {
+    st.active = p.key; st.form = {}; st.msg = null; st.testMsg = null; st.mbCfg = null; renderApp();
+    if (p.key === 'marketing_boost') { try { st.mbCfg = await API.get('/marketing-boost/config'); renderApp(); } catch (e) {} }
+    if (p.key === 'funnelswift') { try { const s = await API.get('/admin/provisioning-config'); st.form.enabled = !!(s && s.enabled); st.form.entry_plan_slug = (s && s.entry_plan_slug) || ''; renderApp(); } catch (e) {} }
+  };
+  const closeConnect = () => { st.active = null; st.form = {}; st.msg = null; st.testMsg = null; renderApp(); };
+
+  const inp = (k, label, opts) => {
+    const o = opts || {};
+    return html`<div>
+      <label class="block text-xs font-medium mb-1 text-gray-500">${label}</label>
+      ${o.readOnly
+        ? html`<div class="text-sm font-semibold">${o.value || ''}</div>`
+        : html`<input class="input" type=${o.type || 'text'} placeholder=${o.placeholder || ''} value=${st.form[k] || ''} onInput=${e => { st.form[k] = e.target.value; }} />`}
+    </div>`;
+  };
+
+  const connectForm = () => {
+    const k = st.active;
+    const p = items.find(x => x.key === k) || {};
+    const heading = p.name || 'Connect';
+    const category = p.category || '';
+    const signup = p.signup_url;
+    const desc = 'Connect your ' + heading + ' account to sync contacts, fire tags, and trigger workflows. Enter the values from your ' + heading + ' dashboard below.';
+    const mbSender = (st.mbCfg && st.mbCfg.sender) || '3822-4706';
+    const mbLabel = (st.mbCfg && st.mbCfg.business_label) || 'this account';
+    const canTest = k === 'marketing_boost' || k === 'stripe' || k === 'email' || k === 'coreswift';
+
+    const save = async () => {
+      st.busy = true; st.msg = null; renderApp();
+      try {
+        if (k === 'marketing_boost') {
+          const body = {};
+          const a = (st.form.api_key || '').trim(); if (a) body.api_key = a;
+          const bn = (st.form.business_number || '').trim(); if (bn) body.business_number = bn;
+          await API.put('/marketing-boost/config', body);
+          st.msg = 'Saved.';
+        } else if (k === 'stripe') {
+          const body = { provider_type: 'stripe', is_active: true };
+          if ((st.form.api_key || '').trim()) body.api_key = st.form.api_key.trim();
+          if ((st.form.webhook_secret || '').trim()) body.webhook_secret = st.form.webhook_secret.trim();
+          await API.post('/payment-providers', body);
+          st.msg = 'Saved the stripe configuration.';
+        } else if (k === 'email') {
+          const body = {};
+          ['smtp_host', 'smtp_port', 'smtp_username', 'from_address', 'from_name', 'domain'].forEach(f => { if ((st.form[f] || '').trim()) body[f] = st.form[f].trim(); });
+          if ((st.form.smtp_password || '').trim()) body.smtp_password = st.form.smtp_password;
+          body.provider = (st.form.provider || 'smtp');
+          await API.put('/admin/email-settings', body);
+          st.msg = 'Saved — sends from now on use this provider.';
+        } else if (k === 'coreswift') {
+          const body = { provider: 'coreswift' };
+          if ((st.form.api_key || '').trim()) body.api_key = st.form.api_key.trim();
+          if ((st.form.base_url || '').trim()) body.base_url = st.form.base_url.trim();
+          await API.post('/provider-keys', body);
+          st.msg = 'Saved the CoreSwift key.';
+        } else if (k === 'funnelswift') {
+          const body = { enabled: !!st.form.enabled };
+          if ((st.form.entry_plan_slug || '').trim()) body.entry_plan_slug = st.form.entry_plan_slug.trim();
+          await API.put('/admin/provisioning-config', body);
+          st.msg = 'Saved the FunnelSwift tag provisioning.';
+        }
+        await refreshStatus();
+      } catch (e) { st.msg = 'Not saved: ' + ((e && e.message) || e); }
+      st.busy = false; renderApp();
+    };
+
+    const test = async () => {
+      st.testing = true; st.testMsg = null; renderApp();
+      try {
+        if (k === 'marketing_boost') {
+          const r = await API.post('/marketing-boost/config/test', {});
+          st.testMsg = (r && r.message) || 'Test complete.';
+        } else if (k === 'stripe') {
+          const res = await fetch(window.location.origin + '/api/v1/payment-providers/stripe/test', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, API.token ? { 'Authorization': 'Bearer ' + API.token } : {}), body: JSON.stringify({ api_key: (st.form.api_key || '').trim() }) });
+          let j = {}; try { j = await res.json(); } catch (e) {}
+          st.testMsg = (j.message || (res.ok ? 'Key accepted' : 'The test could not run'));
+        } else if (k === 'email') {
+          const r = await API.post('/admin/email-settings/test');
+          st.testMsg = (r && r.success) ? 'Sent — ' + (r.detail || '') : 'Not sent — ' + ((r && r.detail) || '');
+        } else if (k === 'coreswift') {
+          const s = await API.get('/integrations/coreswift/status');
+          st.testMsg = (s && s.connected) ? 'Connected to ' + (s.base_url || 'CoreSwift') : 'Not connected';
+        }
+      } catch (e) { st.testMsg = 'Test failed: ' + ((e && e.message) || e); }
+      st.testing = false; renderApp();
+    };
+
+    let fields = null;
+    if (k === 'marketing_boost') {
+      fields = html`<div class="space-y-3">
+        ${inp('api_key', 'Api Key', { type: 'password', placeholder: 'Paste the Marketing Boost API key' })}
+        <div>
+          <label class="block text-xs font-medium mb-1 text-gray-500">Sender</label>
+          <div class="text-sm font-semibold" data-mb-sender="1">${mbSender}</div>
+          <div class="text-xs text-gray-400">read-only — same for every account</div>
+        </div>
+        <div style="display:flex;gap:10px;align-items:flex-end">
+          <div style="flex:1">${inp('business_number', 'Business number', { placeholder: '6111' })}</div>
+          <div class="text-sm text-gray-500" style="padding-bottom:6px" data-mb-business-label="1">${mbLabel}</div>
+        </div>
+      </div>`;
+    } else if (k === 'stripe') {
+      fields = html`<div class="space-y-3">
+        ${inp('api_key', 'Stripe secret key', { type: 'password', placeholder: 'sk_live_…' })}
+        ${inp('webhook_secret', 'Webhook signing secret', { type: 'password', placeholder: 'whsec_…' })}
+      </div>`;
+    } else if (k === 'email') {
+      fields = html`<div class="space-y-3">
+        ${inp('smtp_host', 'SMTP host', { placeholder: 'smtp.mailgun.org' })}
+        ${inp('smtp_port', 'SMTP port', { placeholder: '587' })}
+        ${inp('smtp_username', 'SMTP username', {})}
+        ${inp('smtp_password', 'SMTP password', { type: 'password' })}
+        ${inp('from_address', 'From address', {})}
+      </div>`;
+    } else if (k === 'coreswift') {
+      fields = html`<div class="space-y-3">
+        ${inp('api_key', 'CoreSwift API key', { type: 'password', placeholder: 'Paste the CoreSwift API key' })}
+        ${inp('base_url', 'Base URL', { placeholder: 'http://127.0.0.1:8084' })}
+      </div>`;
+    } else if (k === 'funnelswift') {
+      fields = html`<div class="space-y-3">
+        <label class="flex items-center gap-2 text-sm"><input type="checkbox" checked=${!!st.form.enabled} onChange=${e => { st.form.enabled = e.target.checked; renderApp(); }} /> Turn tag provisioning on (a FunnelSwift tag that names this app mints a free account)</label>
+        ${inp('entry_plan_slug', 'Entry plan slug', { placeholder: 'free' })}
+      </div>`;
+    }
+
+    return html`<div style="max-width:720px">
+      <div style="font-size:12px;color:#94a3b8;margin-bottom:6px">Integrations › ${heading}</div>
+      <h2 class="text-xl font-bold mb-1" data-connect-heading="1">${heading}</h2>
+      ${category ? html`<div class="badge badge-blue" style="margin-bottom:10px" data-connect-category="1">${category}</div>` : null}
+      <p class="text-sm text-gray-500 mb-5" data-connect-desc="1">${desc}</p>
+      <div class="card" style="margin-bottom:16px">${fields}</div>
+      <div style="display:flex;gap:10px;margin-bottom:16px">
+        <button class="btn" onClick=${save} disabled=${st.busy}>${st.busy ? 'Saving…' : 'Save'}</button>
+        <button class="btn" onClick=${closeConnect} style="background:0 0;border:1px solid #cbd5e1;color:#475569">Cancel</button>
+        ${canTest ? html`<button class="btn" onClick=${test} disabled=${st.testing} style="background:0 0;border:1px solid #cbd5e1;color:#475569">${st.testing ? 'Testing…' : 'Test'}</button>` : null}
+      </div>
+      ${st.msg ? html`<div style="margin-bottom:12px;padding:10px 14px;border:1px solid #cbd5e1;background:#f8fafc;color:#1e293b;border-radius:8px;font-size:13px">${st.msg}</div>` : null}
+      ${st.testMsg ? html`<div style="margin-bottom:12px;padding:10px 14px;border:1px solid #cbd5e1;background:#f8fafc;color:#1e293b;border-radius:8px;font-size:13px">${st.testMsg}</div>` : null}
+      ${signup ? html`<p class="text-sm text-gray-500">Sign up at <a href=${signup} target="_blank" rel="noopener">${signup.replace(/^https?:\/\/(www\.)?/, '')}</a></p>` : null}
+    </div>`;
+  };
+
   const show = (item) => { st.editItem = item || {}; st.formSeeded = false; st.showModal = true; renderApp(); };
   const hide = () => { st.showModal = false; renderApp(); };
-  const save = async (data) => {
-    try {
-      if (st.editItem && st.editItem.id) {
-        await API.put('/integration-targets/' + st.editItem.id, data);
-      } else {
-        await API.post('/integration-targets', data);
-      }
-      hide(); load();
-    } catch(e) { alert('Error: ' + e.message); }
-  };
-  const remove = async (id) => { if(!confirm('Delete this integration?')) return; await API.del('/integration-targets/' + id); load(); };
-  const filtered = st.list.filter(it => !st.search || (it.name||'').toLowerCase().includes(st.search.toLowerCase()) || (it.software_type||'').toLowerCase().includes(st.search.toLowerCase()));
+  const saveTarget = async (data) => { try { if (st.editItem && st.editItem.id) { await API.put('/integration-targets/' + st.editItem.id, data); } else { await API.post('/integration-targets', data); } hide(); loadTargets(); } catch (e) { alert('Error: ' + e.message); } };
+  const removeTarget = async (id) => { if (!confirm('Delete this integration?')) return; await API.del('/integration-targets/' + id); loadTargets(); };
+  const filteredTargets = st.list.filter(it => !st.search || (it.name || '').toLowerCase().includes(st.search.toLowerCase()) || (it.provider || '').toLowerCase().includes(st.search.toLowerCase()));
+
+  if (st.active) return connectForm();
+
   return html`<div>
-    <div class="flex items-center justify-between mb-4">
-      <div><h2 class="text-xl font-bold">Integration Center</h2><p class="text-sm text-gray-500">Connect third-party services with your API keys</p></div>
-      <input class="input" style="width:190px" placeholder="Search..." value=${st.search} onInput=${e => { st.search = e.target.value; renderApp(); }} />
+    <div style="margin-bottom:16px">
+      <h2 class="text-xl font-bold" data-integration-center="1">Integrations</h2>
+      <p class="text-sm text-gray-500">Connect IncentiveSwift to ${items.length} apps and services across ${categories.length - 1} categories.</p>
+      <div class="text-sm text-gray-600" data-connected-count=${connectedCount} style="margin-top:4px">${connectedCount} Connected</div>
     </div>
-    <button class="btn mb-4" onClick=${() => show()}>+ Add Integration</button>
-    <div class="space-y-3">
-      ${filtered.length === 0 ? html`<div class="card text-center text-gray-500 py-8">No integrations yet. Press <strong>+ Add Integration</strong> to create a webhook target — IncentiveSwift then posts this account's campaign events to it.</div>` : filtered.map(item => html`<div class="card p-3 flex items-center justify-between">
-        <div>
-          <div class="font-medium">${item.name||'Unnamed'}</div>
-          <div class="text-xs text-gray-500">${item.provider||'Unknown'} ${item.api_key ? '\u2022 API Key: ' + item.api_key.substring(0,8) + '...' : ''}</div>
-        </div>
-        <div class="flex gap-2">
-          <button class="text-blue-600 text-sm" onClick=${() => show(item)}>Edit</button>
-          <button class="text-red-600 text-sm" onClick=${() => remove(item.id)}>Delete</button>
-        </div>
-      </div>`)}
+    ${st.err ? html`<div style="margin-bottom:12px;padding:10px 14px;border:1px solid #fecaca;background:#fef2f2;color:#991b1b;border-radius:8px;font-size:13px">${st.err}</div>` : null}
+    <div class="flex gap-2 mb-4" data-category-filter="1">
+      ${categories.map(c => html`<button class="btn btn-sm ${st.filter === c ? '' : 'btn-outline'}" onClick=${() => { st.filter = c; renderApp(); }} data-category=${c}>${c}</button>`)}
     </div>
-    ${st.showModal ? IntegrationModal({ st, show, hide, save }) : null}
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px">
+      ${shown.map(p => {
+        const conn = st.connected[p.key];
+        const isConn = conn && conn.connected;
+        const operatorOnly = p.admin_only && !admin;
+        return html`<div class="card" data-provider-card=${p.key} style="padding:16px;display:flex;flex-direction:column;gap:10px">
+          <div>
+            <div class="font-semibold" data-provider-name=${p.key}>${p.name}</div>
+            <div class="text-xs text-gray-500">${p.category || ''}</div>
+          </div>
+          <div class="text-xs ${isConn ? 'text-green-700' : 'text-gray-400'}" data-connected=${p.key}>${isConn ? 'Connected' + (conn.detail ? ' · ' + conn.detail : '') : 'Not connected'}</div>
+          <div class="flex items-center gap-3" style="margin-top:auto">
+            ${p.signup_url ? html`<a class="text-xs text-blue-600" href=${p.signup_url} target="_blank" rel="noopener">Sign up at ${p.signup_url.replace(/^https?:\/\/(www\.)?/, '')}</a>` : null}
+            ${operatorOnly
+              ? html`<span class="text-xs text-gray-400" data-operator-only=${p.key}>Operator only</span>`
+              : html`<button class="btn btn-sm" data-connect=${p.key} onClick=${() => openConnect(p)}>Connect</button>`}
+          </div>
+        </div>`;
+      })}
+    </div>
+    <div style="margin-top:28px;border-top:1px solid #e2e8f0;padding-top:20px">
+      <div class="flex items-center justify-between mb-3">
+        <div><h3 class="font-semibold">Delivery webhooks</h3><p class="text-sm text-gray-500">Webhook targets this account's campaign events post to.</p></div>
+        <input class="input" style="width:190px" placeholder="Search..." value=${st.search} onInput=${e => { st.search = e.target.value; renderApp(); }} />
+      </div>
+      <button class="btn mb-3" onClick=${() => show()}>+ Add webhook target</button>
+      <div class="space-y-3">
+        ${filteredTargets.length === 0 ? html`<div class="card text-center text-gray-500 py-6">No webhook targets yet.</div>` : filteredTargets.map(item => html`<div class="card p-3 flex items-center justify-between">
+          <div>
+            <div class="font-medium">${item.name || 'Unnamed'}</div>
+            <div class="text-xs text-gray-500">${item.provider || 'Unknown'} ${item.api_key ? '· API Key: ' + item.api_key.substring(0, 8) + '...' : ''}</div>
+          </div>
+          <div class="flex gap-2">
+            <button class="text-blue-600 text-sm" onClick=${() => show(item)}>Edit</button>
+            <button class="text-red-600 text-sm" onClick=${() => removeTarget(item.id)}>Delete</button>
+          </div>
+        </div>`)}
+      </div>
+    </div>
+    ${st.showModal ? IntegrationModal({ st, show, hide, save: saveTarget }) : null}
   </div>`;
 };
 

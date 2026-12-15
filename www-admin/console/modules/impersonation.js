@@ -456,6 +456,15 @@ const ImpersonateAccounts = () => {
   </div>`;
 };
 
+// Dedicated nav door for the picker (owner's "Overview & Ops" pillar): the picker also lives
+// inside the Operator Console, but a support session must be reachable from the menu directly.
+const ImpersonationView = () => html`<div>
+  <div style="font-size:12px;color:#94a3b8;margin-bottom:6px">IncentiveSwift › Impersonation</div>
+  <h2 class="text-xl font-bold mb-1">Impersonation</h2>
+  <p class="text-sm text-gray-500 mb-5">Open a support session as another account. You stay signed in as yourself — the banner at the top of the screen names the session, and Stop impersonating ends it.</p>
+  <${ImpersonateAccounts} />
+</div>`;
+
 // ---- FEEDBACK (kanban B209, t_2b4e36f9) ----
 // The operator's read of what customers told us: idea / bug / complaint, with the account, person,
 // app and screen it came from. Admin-only in the nav AND gated server-side (403 for a non-operator),
@@ -468,8 +477,16 @@ const ImpersonateAccounts = () => {
 // every row here prints its own state with the button that flips it.
 
 register({
-  nav: [],
-  views: {  },
+  nav: [
+  {
+    "order": 0.5,
+    "id": "impersonation",
+    "label": "Impersonation",
+    "icon": "\ud83c\udfad",
+    "adminOnly": true
+  }
+],
+  views: { 'impersonation': ImpersonationView },
   banner: impersonationBanner,
 });
 
