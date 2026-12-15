@@ -823,6 +823,37 @@ pub async fn attribution_for_checkout(
         .map(|affiliate| (affiliate.to_string(), APP_SLUG.to_string())))
 }
 
+/// The exact MONEY-event body, pure so a test can pin every field.
+///
+/// `affiliate_id` travels INLINE (CEO ruling, bus seq 6066): the receiver credits from the payload
+/// alone, and a replay must reproduce the same result from the payload alone. `None` still ships the
+/// key as `null` — never omitted — so the receiver can tell "unattributed" from "malformed". The
+/// other five fields are the settled shape this sender has always sent, kept byte-for-byte.
+pub fn money_event_body(
+    email: &str,
+    affiliate_id: Option<&str>,
+    plan_name: &str,
+    plan_price: f64,
+    event_id: &str,
+) -> serde_json::Value {
+    json!({
+        "source_app": APP_SLUG,
+        "email": email,
+        "affiliate_id": affiliate_id,
+        "plan_name": plan_name,
+        "plan_price": plan_price,
+        "event_id": event_id,
+    })
+}
+
+/// The MONEY event's idempotency key: DERIVED from the provider reference, so a re-delivered webhook
+/// produces the same id and the flagship records one upgrade, not two.
+pub fn money_event_id(provider: &str, provider_ref: &str) -> Uuid {
+    stable_event_id(&format!(
+        "{APP_SLUG}:user-upgraded:{provider}:{provider_ref}"
+    ))
+}
+
 /// Tell FunnelSwift the person PAID, so the affiliate's commission is recorded and their dashboard
 /// badge flips (spec §3 + kanban t_0349df76).
 ///
@@ -836,10 +867,13 @@ pub async fn attribution_for_checkout(
 ///   carries EXACTLY the four fields the receiver reads — `{email, target_app_slug, affiliate_id,
 ///   new_plan_tier}` — and flips the affiliate dashboard badge.
 /// * MONEY (`POST /api/v1/internal/affiliate/upgrade-event`, `x-internal-key`) credits the
-///   commission ledger, with `event_id` as the idempotency key.
+///   commission ledger, with `event_id` as the idempotency key. Its body is [`money_event_body`],
+///   so `affiliate_id` travels INLINE (CEO ruling, bus seq 6066).
 ///
-/// No attribution on the account => no event, and therefore no commission row anywhere. A flagship
-/// that is down must never fail the customer's upgrade, so every failure is logged and returns.
+/// An unattributed account still ships the MONEY event, with `affiliate_id: null` — the key is never
+/// omitted. The STATUS badge flip needs a real affiliate, so it is skipped when there is none. A
+/// flagship that is down must never fail the customer's upgrade, so every failure is logged and
+/// returns.
 pub async fn notify_user_upgraded(
     state: &AppState,
     account_id: Uuid,
@@ -855,9 +889,10 @@ pub async fn notify_user_upgraded(
             return;
         }
     };
-    let Some((affiliate, _slug)) = attribution else {
-        return; // Unattributed account: no id, no attribution, no commission.
-    };
+    // CEO ruling (bus seq 6066): the MONEY event carries `affiliate_id` INLINE. An unattributed
+    // account still ships the event, with `affiliate_id: null`; the STATUS badge flip needs a real
+    // affiliate and stays gated on `Some` below.
+    let affiliate = attribution.map(|(affiliate, _slug)| affiliate);
 
     let email: Option<String> = sqlx::query_scalar("SELECT email FROM accounts WHERE id = $1")
         .bind(account_id)
@@ -900,7 +935,7 @@ pub async fn notify_user_upgraded(
             reason = "secret_not_configured",
             "AFFILIATE_HMAC_SECRET is unset; FunnelSwift could not verify the status event"
         );
-    } else {
+    } else if let Some(affiliate) = &affiliate {
         let body = json!({
             "email": email,
             "target_app_slug": APP_SLUG,
@@ -957,16 +992,14 @@ pub async fn notify_user_upgraded(
             "INTERNAL_SYNC_KEY is unset; FunnelSwift could not verify the money event"
         );
     } else {
-        let event_id = stable_event_id(&format!(
-            "{APP_SLUG}:user-upgraded:{provider}:{provider_ref}"
-        ));
-        let body = json!({
-            "source_app": APP_SLUG,
-            "email": email,
-            "plan_name": plan_name,
-            "plan_price": (amount_cents as f64) / 100.0,
-            "event_id": event_id.to_string(),
-        });
+        let event_id = money_event_id(provider, provider_ref);
+        let body = money_event_body(
+            email,
+            affiliate.as_deref(),
+            &plan_name,
+            (amount_cents as f64) / 100.0,
+            &event_id.to_string(),
+        );
         let url = format!("{funnelswift_url}/api/v1/internal/affiliate/upgrade-event");
         match state
             .http_client
@@ -1089,5 +1122,70 @@ mod tests {
         // An unknown slug is refused rather than stored (no silent split of a product's rows).
         assert!(resolve_product(Some("incentive-swift")).is_err());
         assert!(resolve_product(Some("not_an_app")).is_err());
+    }
+
+    #[test]
+    fn money_event_body_carries_the_attributed_affiliate_inline() {
+        let affiliate = "11111111-1111-4111-8111-111111111111";
+        let body = money_event_body(
+            "probe-attributed@example.invalid",
+            Some(affiliate),
+            "Pro",
+            49.0,
+            "00000000-0000-4000-8000-000000000000",
+        );
+        // The affiliate id travels INLINE and is exactly the one this product attributed.
+        assert_eq!(body["affiliate_id"], affiliate);
+        // The rest of the settled shape is unchanged.
+        assert_eq!(body["source_app"], "incentiveswift");
+        assert_eq!(body["email"], "probe-attributed@example.invalid");
+        assert_eq!(body["plan_name"], "Pro");
+        assert_eq!(body["plan_price"], 49.0);
+        assert_eq!(body["event_id"], "00000000-0000-4000-8000-000000000000");
+        // Exactly the six settled keys — no other affiliate, no extra field.
+        let expected_keys = vec![
+            "source_app",
+            "email",
+            "affiliate_id",
+            "plan_name",
+            "plan_price",
+            "event_id",
+        ];
+        let json_obj = body.as_object().unwrap();
+        assert_eq!(json_obj.len(), expected_keys.len());
+        for key in json_obj.keys() {
+            assert!(
+                expected_keys.contains(&key.as_str()),
+                "Unexpected key: {}",
+                key
+            );
+        }
+    }
+
+    #[test]
+    fn money_event_body_carries_affiliate_id_null_when_unattributed() {
+        let body = money_event_body(
+            "probe-unattributed@example.invalid",
+            None,
+            "Pro",
+            49.0,
+            "00000000-0000-4000-8000-000000000000",
+        );
+        // The key is PRESENT and null — never omitted — so the receiver can distinguish
+        // "unattributed" from a malformed sender.
+        assert!(body.as_object().unwrap().contains_key("affiliate_id"));
+        assert!(body["affiliate_id"].is_null());
+    }
+
+    #[test]
+    fn money_event_id_is_stable_for_the_same_provider_ref() {
+        let a = money_event_id("stripe", "cs_test_1");
+        let b = money_event_id("stripe", "cs_test_1");
+        let c = money_event_id("stripe", "cs_test_2");
+        assert_eq!(
+            a, b,
+            "same provider ref must produce the same idempotency key"
+        );
+        assert_ne!(a, c, "a different purchase must produce a different id");
     }
 }
