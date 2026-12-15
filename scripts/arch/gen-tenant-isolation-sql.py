@@ -182,6 +182,7 @@ GLOBAL = {
     "admin_settings": "platform configuration",
     "available_providers": "provider catalogue",
     "integration_provider_presets": "provider catalogue",
+    "integration_catalogue": "the Integration Center's provider catalogue — the five connectable providers, platform-wide",
     "features": "feature catalogue",
     "tier_features": "plan catalogue join",
     "plans": "public price list",
