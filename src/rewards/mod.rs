@@ -124,6 +124,7 @@ fn reward_json(r: &sqlx::postgres::PgRow) -> Value {
         "delivery_template_id": r.get::<Option<Uuid>, _>("delivery_template_id"),
         "delivery_subject": r.get::<Option<String>, _>("delivery_subject"),
         "delivery_body": r.get::<Option<String>, _>("delivery_body"),
+        "fee_amount": r.get::<Option<String>, _>("fee_amount"),
         "claim_link_path": r.get::<Option<String>, _>("claim_link_path"),
         "inventory_cap": r.get::<Option<i32>, _>("inventory_cap"),
         "inventory_used": r.get::<i32, _>("inventory_used"),
@@ -147,7 +148,7 @@ async fn reward_row(
     sqlx::query(
         "SELECT r.id, r.account_id, r.name, r.kind, r.value_cents, r.points_price, r.delivery_kind, \
          r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
-         r.delivery_subject, r.delivery_body, r.claim_link_path, r.inventory_cap, r.inventory_used, \
+         r.delivery_subject, r.delivery_body, r.fee_amount, r.claim_link_path, r.inventory_cap, r.inventory_used, \
          r.auto_deliver, r.is_active, r.created_at, \
          (ri.reward_id IS NOT NULL) AS has_image \
          FROM rewards r \
@@ -184,7 +185,7 @@ pub async fn list_rewards(
     let rows = sqlx::query(
         "SELECT r.id, r.account_id, r.name, r.kind, r.value_cents, r.points_price, r.delivery_kind, \
          r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
-         r.delivery_subject, r.delivery_body, r.claim_link_path, r.inventory_cap, r.inventory_used, \
+         r.delivery_subject, r.delivery_body, r.fee_amount, r.claim_link_path, r.inventory_cap, r.inventory_used, \
          r.auto_deliver, r.is_active, r.created_at, \
          (ri.reward_id IS NOT NULL) AS has_image \
          FROM rewards r \
@@ -340,6 +341,10 @@ pub struct RewardInput {
     pub delivery_template_id: Option<String>,
     pub delivery_subject: Option<String>,
     pub delivery_body: Option<String>,
+    /// The exact fee/taxes amount this reward charges, as the customer-facing text it should show
+    /// at redemption (e.g. "Taxes and Fees"). NULL = no fee shown. The RULE lives in the
+    /// terms; the EXACT number lives here, per reward (owner 2026-12-15).
+    pub fee_amount: Option<String>,
     pub claim_link_path: Option<String>,
     pub inventory_cap: Option<i64>,
     /// Points a member spends to redeem this reward. `None` = not redeemable for points.
@@ -485,8 +490,8 @@ pub async fn create_reward(
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO rewards (tenant_id, account_id, name, kind, value_cents, delivery_kind, \
              delivery_integration_id, delivery_template_id, delivery_subject, delivery_body, \
-             claim_link_path, inventory_cap, auto_deliver, points_price) \
-         VALUES ($1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id",
+             claim_link_path, inventory_cap, auto_deliver, points_price, fee_amount) \
+         VALUES ($1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id",
     )
     .bind(tid)
     .bind(&name)
@@ -501,6 +506,7 @@ pub async fn create_reward(
     .bind(body.inventory_cap.map(|v| v as i32))
     .bind(body.auto_deliver.unwrap_or(true))
     .bind(points_price)
+    .bind(blank_to_none(&body.fee_amount))
     .fetch_one(&state.db)
     .await?;
 
@@ -548,12 +554,20 @@ pub async fn update_reward(
         None => current.get::<Option<i32>, _>("points_price"),
     };
 
+    // Fee amount: absent leaves the stored value alone; an explicit value (even empty) wins, so the
+    // editor can clear a fee to nothing.
+    let fee_amount = match &body.fee_amount {
+        Some(s) => blank_to_none(&Some(s.clone())),
+        None => current.get::<Option<String>, _>("fee_amount"),
+    };
+
     sqlx::query(
         "UPDATE rewards SET name = $2, kind = $3, value_cents = $4, delivery_kind = $5, \
              delivery_integration_id = $6, delivery_template_id = $7, delivery_subject = $8, \
              delivery_body = $9, claim_link_path = $10, inventory_cap = $11, \
-             auto_deliver = $12, is_active = $13, points_price = $14, updated_at = now() \
-         WHERE id = $1 AND tenant_id = $15",
+             auto_deliver = $12, is_active = $13, points_price = $14, fee_amount = $15, \
+             updated_at = now() \
+         WHERE id = $1 AND tenant_id = $16",
     )
     .bind(id)
     .bind(blank_to_none(&body.name).unwrap_or_else(|| current.get::<String, _>("name")))
@@ -597,6 +611,7 @@ pub async fn update_reward(
             .unwrap_or_else(|| current.get::<bool, _>("is_active")),
     )
     .bind(points_price)
+    .bind(fee_amount)
     .bind(tid)
     .execute(&state.db)
     .await?;

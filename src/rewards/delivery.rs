@@ -770,6 +770,19 @@ async fn append_terms(
             block.push('\n');
         }
     }
+    // The exact fee/taxes amount is PER-REWARD data (owner 2026-12-15), never a constant — the
+    // email carries this reward's own number beside the rule in words.
+    let exact_fee: Option<String> =
+        sqlx::query_scalar("SELECT fee_amount FROM rewards WHERE id = $1")
+            .bind(job.reward_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
+    if let Some(f) = exact_fee.filter(|s| !s.trim().is_empty()) {
+        block.push_str(f.trim());
+        block.push('\n');
+    }
     if block.trim().is_empty() {
         return (subject, body, html);
     }

@@ -51,7 +51,7 @@ INSERT INTO reward_terms (reward_type, title, short_block, fee_line, fee_amount,
   'Vacation Incentive Terms',
   $short$There are NO timeshare presentations required to use this vacation incentive. Simply activate online by prepaying the hotel taxes and fees associated with your destination, then log in and search for your preferred participating resort or hotel and travel dates.$short$,
   $fee$Check the box ONLY if you wish to pay the activation fee for your client which covers the Government Taxes and/or booking fees. (Note: Resort fees at check in may still apply in some hotel destinations)$fee$,
-  'Taxes and Fees: $167.08',
+  '',
   $terms$RedeemVacations.com Terms and Conditions
 
 There are NO timeshare presentations required to use this vacation incentive or any other hoops you will need to jump to redeem. Simply activate online by prepaying the hotel taxes and fees associated with the destination. After activation, login online and search for your preferred participating resort/hotel and preferred travel dates.
@@ -92,13 +92,13 @@ INSERT INTO reward_terms (reward_type, title, short_block, fee_line, fee_amount,
   'dining_voucher',
   'Dining Voucher Terms',
   $short$Dining Advantage gives you discounts on dining across the USA and Canada — over 100,000 offers, up to 50% off. Your certificate is sent on behalf of the company that awarded it to you.$short$,
-  $fee$Activation fee: $9.50 per $100 in dining vouchers, paid by you (or prepaid by the business that gave you the certificate).$fee$,
-  '$9.50 per $100 in dining vouchers',
+  $fee$An activation fee applies to your dining vouchers, based on the voucher value. It is paid by you, or prepaid by the business that gave you the certificate.$fee$,
+  '',
   $terms$About Dining Advantage vouchers
 
 Dining Advantage vouchers give you discounts on dining across the USA and Canada — over 100,000 offers, up to 50% off.
 
-Activation fee: $9.50 per $100 in dining vouchers. The fee is paid by the end user, or prepaid by the business that issued the certificate.
+An activation fee applies, based on the voucher value. The fee is paid by the end user, or prepaid by the business that issued the certificate.
 
 How to use your voucher:
 - Browse offers by ZIP code at diningadvantage.com

@@ -1079,7 +1079,7 @@ const RewardBank = () => {
   const blank = () => ({
     id: '', name: '', kind: 'certificate', value: '', delivery_kind: 'none',
     delivery_integration_id: '', delivery_subject: '', delivery_body: '',
-    inventory_cap: '', points_price: '', auto_deliver: true, image_url: ''
+    inventory_cap: '', points_price: '', auto_deliver: true, image_url: '', fee_amount: ''
   });
 
   const edit = (r) => {
@@ -1089,7 +1089,7 @@ const RewardBank = () => {
       delivery_subject: r.delivery_subject || '', delivery_body: r.delivery_body || '',
       inventory_cap: r.inventory_cap == null ? '' : String(r.inventory_cap),
       points_price: r.points_price == null ? '' : String(r.points_price),
-      auto_deliver: !!r.auto_deliver, image_url: r.image_url || ''
+      auto_deliver: !!r.auto_deliver, image_url: r.image_url || '', fee_amount: r.fee_amount || ''
     } : blank();
     st.msg = ''; st.err = ''; renderApp();
   };
@@ -1106,6 +1106,7 @@ const RewardBank = () => {
       delivery_integration_id: needsIntegration ? (d.delivery_integration_id || '') : '',
       delivery_subject: d.delivery_subject || '',
       delivery_body: d.delivery_body || '',
+      fee_amount: d.fee_amount || '',
       auto_deliver: !!d.auto_deliver,
       inventory_cap: d.inventory_cap === '' ? null : Number(d.inventory_cap),
       points_price: d.points_price === '' ? null : Number(d.points_price)
@@ -1324,6 +1325,10 @@ const RewardBank = () => {
           <label class="text-xs font-medium block mb-1 text-gray-500">Message (optional)</label>
           <textarea class="input" rows="3" value=${st.draft.delivery_body} onInput=${e => { st.draft.delivery_body = e.target.value; }}></textarea>
         </div>
+        <div>
+          <label class="text-xs font-medium block mb-1 text-gray-500">Fee / taxes amount (this reward's own number, shown at redemption — leave blank for none)</label>
+          <input class="input" placeholder="Exact fee text shown at redemption, e.g. Taxes and Fees" value=${st.draft.fee_amount} onInput=${e => { st.draft.fee_amount = e.target.value; }} />
+        </div>
       </div>
       ${st.draft.id && html`<div class="mt-3" style="border-top:1px solid #f1f5f9;padding-top:12px">
         <label class="text-xs font-medium block mb-1 text-gray-500">Reward image — shown on the reward card and the win page</label>
@@ -1514,12 +1519,8 @@ const RewardTerms = () => {
             <input class="input" value=${a.terms.title} onInput=${e => { a.terms.title = e.target.value; }} />
           </div>
           <div>
-            <label class="text-xs font-medium block mb-1 text-gray-500">Activation-fee line (empty = no fee)</label>
+            <label class="text-xs font-medium block mb-1 text-gray-500">Activation-fee rule (in words — never a fixed number)</label>
             <input class="input" value=${a.terms.fee_line} onInput=${e => { a.terms.fee_line = e.target.value; }} />
-          </div>
-          <div>
-            <label class="text-xs font-medium block mb-1 text-gray-500">Fee amount (e.g. $167.08)</label>
-            <input class="input" value=${a.terms.fee_amount} onInput=${e => { a.terms.fee_amount = e.target.value; }} />
           </div>
         </div>
         <div class="grid gap-3 mt-3">

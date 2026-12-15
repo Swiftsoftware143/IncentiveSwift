@@ -232,24 +232,26 @@ pub async fn reward_surface(
     // The account this reward belongs to, and the flag that chooses how the terms are presented
     // (portfolio/admin link to the served legal page; every other account opens a modal). Both are
     // read from the row, never from a list of names — a new portfolio account picks it up for free.
-    let account_row: Option<(Uuid, bool)> = sqlx::query_as(
-        "SELECT a.id, a.is_portfolio FROM rewards r JOIN accounts a ON a.id = r.account_id \
-         WHERE r.id = $1",
+    let account_row: Option<(Uuid, bool, Option<String>)> = sqlx::query_as(
+        "SELECT a.id, a.is_portfolio, r.fee_amount \
+           FROM rewards r JOIN accounts a ON a.id = r.account_id \
+          WHERE r.id = $1",
     )
     .bind(reward_id)
     .fetch_optional(pool)
     .await
     .ok()
     .flatten();
-    let (account_id, is_portfolio) = match account_row {
-        Some((aid, p)) => (Some(aid), p),
-        None => (None, false),
+    let (account_id, is_portfolio, fee_amount) = match account_row {
+        Some((aid, p, f)) => (Some(aid), p, f),
+        None => (None, false, None),
     };
     let mut out = json!({
         "reward_type": reward_type,
         "custom_message": delivery_body.filter(|s| !s.trim().is_empty()),
         "image_url": null,
         "is_portfolio": is_portfolio,
+        "fee_amount": fee_amount.filter(|s| !s.trim().is_empty()),
         "terms": null,
         "faqs": [],
     });
@@ -546,6 +548,7 @@ pub async fn get_claim(
         "custom_message": surface.get("custom_message").cloned().unwrap_or(Value::Null),
         "image_url": surface.get("image_url").cloned().unwrap_or(Value::Null),
         "is_portfolio": surface.get("is_portfolio").cloned().unwrap_or(json!(false)),
+        "fee_amount": surface.get("fee_amount").cloned().unwrap_or(Value::Null),
         "terms": surface.get("terms").cloned().unwrap_or(Value::Null),
         "faqs": surface.get("faqs").cloned().unwrap_or_else(|| json!([])),
     })))

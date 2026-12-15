@@ -882,6 +882,9 @@ label.opt:hover{border-color:var(--brand)}
           html += '</div></details>';
         }
         html += '<div id="claimZone" style="margin-top:10px;border-top:1px dashed #cbd5e1;padding-top:10px">';
+        if (rb.fee_amount) {
+          html += '<div style="font-size:13px;color:#334155;margin-bottom:6px">Amount due at redemption: <strong>' + escapeHtml(rb.fee_amount) + '</strong></div>';
+        }
         if (rterms.requires_acknowledgement && rterms.acknowledgement) {
           html += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;color:#334155;margin-bottom:6px"><input type="checkbox" id="ackBox" style="margin-top:2px"> <span>' + escapeHtml(rterms.acknowledgement) + '</span></label>';
         }
