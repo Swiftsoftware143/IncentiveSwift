@@ -102,10 +102,16 @@ BEGIN
         EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', t);
         EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON public.%I', t);
+        -- The fleet policy, byte-for-byte as scripts/arch/gen-tenant-isolation-sql.py emits it:
+        -- the tenant arm scopes a customer request, the app.service arm lets the declared
+        -- service-scope doors (the public image read, the MCP door, the platform-admin console)
+        -- see the rows. Without the service arm those doors read ZERO rows (fail closed).
         EXECUTE format(
             'CREATE POLICY tenant_isolation ON public.%I FOR ALL
-               USING (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid)
-               WITH CHECK (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid)', t);
+               USING (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid
+                                       OR current_setting(''app.service'', true) = ''on'')
+               WITH CHECK (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid
+                                       OR current_setting(''app.service'', true) = ''on'')', t);
     END LOOP;
 END $$;
 
