@@ -849,6 +849,14 @@ label.opt:hover{border-color:var(--brand)}
       var rcode = rb.code || (data.redemption_code || '');
       var rterms = rb.terms || null;
       html += '<div style="margin-top:16px;padding:14px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;text-align:left">';
+      // Sender identity (kanban t_86868d36): the company name + logo every email and certificate
+      // carries — set once on the Sender identity screen, shown here on the reward certificate.
+      if (rb.sender_name || rb.sender_logo_url) {
+        html += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #e2e8f0">';
+        if (rb.sender_logo_url) { html += '<img src="' + escapeHtml(rb.sender_logo_url) + '" alt="" style="height:28px;max-width:120px;object-fit:contain">'; }
+        if (rb.sender_name) { html += '<span style="font-size:13px;font-weight:700;color:#0f172a">' + escapeHtml(rb.sender_name) + '</span>'; }
+        html += '</div>';
+      }
       html += '<div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">';
       if (rb.image_url) {
         html += '<img src="' + escapeHtml(rb.image_url) + '" alt="' + escapeHtml(rb.reward_name || 'reward') + '" style="height:64px;width:64px;object-fit:cover;border-radius:10px;border:1px solid #e2e8f0">';

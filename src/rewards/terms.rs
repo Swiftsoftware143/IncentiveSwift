@@ -265,6 +265,57 @@ pub async fn reward_surface(
         }
         out["faqs"] = json!(load_faqs(pool, reward_type).await);
     }
+    // The account's OWN reward terms from the Legal library (kanban t_86868d36): stored once for
+    // the account and shown at the point of use (the pop-up, or the shared page for portfolio /
+    // admin accounts). When the account has written none, the platform copy above stands.
+    let account_id: Option<Uuid> = sqlx::query_scalar("SELECT account_id FROM rewards WHERE id = $1")
+        .bind(reward_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+    if let Some(aid) = account_id {
+        // The account's SENDER IDENTITY (company name + logo) rides on the same surface: the
+        // certificate / result page is one of the places it must appear (kanban t_86868d36).
+        if let Ok(idn) = crate::library::sender_identity_value(pool, aid).await {
+            if let Some(name) = idn.get("brand_name").and_then(|v| v.as_str()) {
+                if !name.trim().is_empty() {
+                    out["sender_name"] = json!(name);
+                }
+            }
+            if let Some(logo) = idn.get("logo_absolute_url").and_then(|v| v.as_str()) {
+                if !logo.trim().is_empty() {
+                    out["sender_logo_url"] = json!(logo);
+                }
+            }
+        }
+        if let Some((title, body, ack, version)) =
+            crate::library::account_legal_doc(pool, aid, "reward_terms").await
+        {
+            if !body.trim().is_empty() {
+                let mut t = out["terms"].clone();
+                if !t.is_object() {
+                    t = json!({
+                        "reward_type": reward_type, "title": "", "short_block": "", "fee_line": "",
+                        "fee_amount": "", "full_terms": "", "acknowledgement": "",
+                        "requires_acknowledgement": false, "is_active": true
+                    });
+                }
+                if let Some(o) = t.as_object_mut() {
+                    if !title.trim().is_empty() {
+                        o.insert("title".into(), json!(title));
+                    }
+                    o.insert("full_terms".into(), json!(body));
+                    o.insert("account_version".into(), json!(version));
+                    if !ack.trim().is_empty() {
+                        o.insert("acknowledgement".into(), json!(ack));
+                        o.insert("requires_acknowledgement".into(), json!(true));
+                    }
+                }
+                out["terms"] = t;
+            }
+        }
+    }
     out
 }
 

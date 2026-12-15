@@ -8360,6 +8360,157 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
             },
         );
     }
+    // ── The account-level LIBRARY BANKS (kanban t_86868d36, David 2026-12-15) ───────────────────
+    // Five doors over the SAME functions the library screen and the REST routes call
+    // (`crate::library::list_bank` / `save_item` / `delete_item`, and the sender identity pair), so
+    // the console and an integration can never see a different library.
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_list_library",
+                "List one account-level library bank: questions (reusable quiz questions with their scoring), media (reward art, logos, banners), messages (reward messages, email subjects, SMS wording), destinations (named URLs) or legal (the account's legal documents, one per doc kind). Stored once for the whole account and picked wherever needed.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "bank": { "type": "string", "enum": crate::library::BANKS } },
+                "required": ["bank"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let bank = ctx.str_arg(&args, "bank")?;
+                    crate::library::list_bank(&pool, account, bank)
+                        .await
+                        .map_err(tool_err)
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_save_library_item",
+                "Add or edit ONE item in an account-level library bank. 'bank' names the bank (questions | media | messages | destinations | legal). Without an 'id' the item is created; with an 'id' only the fields sent are changed. questions: label, question_text, question_type (single|multi|text), options [{label, points, tags}]. media: name, kind (reward_art|logo|banner|general), alt_text — the image bytes are uploaded on the console. messages: name, kind (reward_message|email_subject|email_body|sms|general), subject, body. destinations: name, kind (url|redirect|claim|review|booking), url, notes. legal: doc_key (campaign_rules|privacy_policy|reward_terms|acknowledgement), title, body, ack_line.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "bank": { "type": "string", "enum": crate::library::BANKS },
+                    "id": { "type": "string" },
+                    "name": { "type": "string" },
+                    "label": { "type": "string" },
+                    "question_text": { "type": "string" },
+                    "question_type": { "type": "string", "enum": crate::library::QUESTION_TYPES },
+                    "options": { "type": "array", "items": { "type": "object" } },
+                    "kind": { "type": "string" },
+                    "alt_text": { "type": "string" },
+                    "subject": { "type": "string" },
+                    "body": { "type": "string" },
+                    "url": { "type": "string" },
+                    "notes": { "type": "string" },
+                    "doc_key": { "type": "string", "enum": crate::library::LEGAL_KEYS },
+                    "title": { "type": "string" },
+                    "ack_line": { "type": "string" }
+                },
+                "required": ["bank"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let bank = ctx.str_arg(&args, "bank")?;
+                    let item = crate::library::save_item(&pool, account, bank, &args)
+                        .await
+                        .map_err(tool_err)?;
+                    Ok(json!({ "status": "ok", "bank": bank, "item": item }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_delete_library_item",
+                "Remove ONE item from an account-level library bank (questions | media | messages | destinations), by its id. Legal documents are edited in place one per doc kind and are not deleted. A quiz or reward that already picked an item keeps its own copy.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "bank": { "type": "string", "enum": crate::library::BANKS },
+                    "id": { "type": "string" }
+                },
+                "required": ["bank", "id"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let bank = ctx.str_arg(&args, "bank")?;
+                    let raw_id = ctx.str_arg(&args, "id")?;
+                    let id = Uuid::parse_str(raw_id)
+                        .map_err(|_| ToolError::Invalid("id must be a uuid".into()))?;
+                    let removed = crate::library::delete_item(&pool, account, bank, id)
+                        .await
+                        .map_err(tool_err)?;
+                    Ok(json!({ "status": "ok", "removed": removed }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_sender_identity",
+                "The account's sender identity: the company name, colour and logo every email and certificate carries (the same email-branding document the Settings screen edits).",
+            ),
+            move |ctx, _args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    crate::library::sender_identity_value(&pool, account)
+                        .await
+                        .map_err(tool_err)
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_set_sender_identity",
+                "Set the account's sender identity — the company name (and optional hex colour) every email and certificate carries. The logo is uploaded on the console's Sender identity screen and is preserved by this call.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "brand_name": { "type": "string" },
+                    "brand_color": { "type": "string" }
+                },
+                "required": ["brand_name"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let name = ctx.str_arg(&args, "brand_name")?;
+                    let color = opt_str(&args, "brand_color").unwrap_or("");
+                    crate::library::set_sender_identity(&pool, account, name, color)
+                        .await
+                        .map_err(tool_err)
+                })
+            },
+        );
+    }
     reg
 }
 

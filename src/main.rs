@@ -127,6 +127,7 @@ mod quiz_player;
 mod referral_engine;
 pub mod referral_vesting;
 pub mod rewards;
+pub mod library;
 mod secret_box;
 pub mod security;
 mod smtp;
@@ -461,6 +462,10 @@ fn build_router(state: state::AppState) -> Router {
         // Rewards defined ONCE per workspace (value, stock, destination, message) and referenced by
         // campaigns; the ONE outbox worker in `rewards::delivery` sends every win from that config.
         .nest("/api/v1/rewards", crate::rewards::router(state.clone()))
+        // ── The account-level LIBRARY BANKS (kanban t_86868d36, David 2026-12-15) ───────────
+        // Questions, media, messages, destinations, legal documents and the sender identity —
+        // stored ONCE per account and PICKED wherever a campaign, reward or quiz needs one.
+        .nest("/api/v1/library", crate::library::router(state.clone()))
         .nest("/api/v1/feedback", crate::feedback::router(state.clone()))
         .nest(
             "/api/v1/private-email",
@@ -676,6 +681,13 @@ fn build_router(state: state::AppState) -> Router {
         .route(
             "/api/v1/reward-claim/:code",
             get(crate::rewards::terms::get_claim).post(crate::rewards::terms::post_claim),
+        )
+        // A media-bank image, PUBLIC by design (kanban t_86868d36): an email `<img>`, a result page
+        // or a certificate renders it with no credential, keyed by an unguessable uuid. Lives
+        // OUTSIDE the `/api/v1/library` nest so the claims middleware cannot 401 it.
+        .route(
+            "/api/v1/library-media/:id",
+            get(crate::library::media_image),
         )
         // The served legal page for reward terms (owner 2026-12-15): portfolio/admin accounts link
         // their result page's "Terms" here; every other account opens the same DB text in a modal.

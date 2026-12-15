@@ -1,0 +1,1069 @@
+//! `library` — the account-level LIBRARY BANKS (kanban t_86868d36, David 2026-12-15).
+//!
+//! "anything typed more than once lives in an account-level bank and is PICKED, not retyped."
+//! Five stores, all keyed on the ACCOUNT (`accounts.id`) exactly like the reward bank (is61), so a
+//! workspace inside the account draws from the account's library and nothing is copy-pasted between
+//! campaigns, rewards or workspaces:
+//!
+//! * `questions`     — reusable quiz questions WITH their scoring (options carry points + tags)
+//! * `media`         — reward art, logos, banners; bytes live in the database (`reward_images`
+//!                     precedent, is68) and one item can be swapped in one place
+//! * `messages`      — reward messages, email subjects, SMS wording
+//! * `destinations`  — named destination URLs (redirect, claim, review, booking)
+//! * `legal`         — the account's legal text stored ONCE per doc kind + acknowledgement line
+//! * sender identity — the company name / colour / logo every email + certificate carries; it reads
+//!                     and writes the SAME `email_branding` document the Settings screen owns
+//!                     (`crate::branding`), so there is one identity, not two.
+//!
+//! ONE implementation serves every door: the REST routes below, the MCP tools (`src/mcp.rs`) and
+//! the console screen (`www-admin/console/modules/libraries.js`) all call the `*_for` functions.
+//! Every read/write is scoped to the caller's own account; the media bytes are served PUBLICLY by
+//! an unguessable uuid (`GET /api/v1/library-media/:id`), the same rule as the reward image.
+
+use axum::{
+    extract::{Extension, Path, Query, Request, State},
+    http::HeaderMap,
+    middleware,
+    response::Response,
+    routing::{get, put},
+    Json, Router,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::postgres::PgRow;
+use sqlx::{PgPool, Row};
+use uuid::Uuid;
+
+use crate::access::claims::{claims_middleware, Claims};
+use crate::error::AppError;
+use crate::state::AppState;
+
+/// Route prefix of the authenticated library surface.
+pub const PREFIX: &str = "/api/v1/library";
+
+/// The five banks behind the one REST shape.
+pub const BANKS: [&str; 5] = ["questions", "media", "messages", "destinations", "legal"];
+
+/// The known kinds per bank. Kinds are text (no enum migration for a new one) but the write door
+/// refuses anything outside this list in words, so a typo cannot create an unpickable row.
+pub const QUESTION_TYPES: [&str; 3] = ["single", "multi", "text"];
+pub const MEDIA_KINDS: [&str; 4] = ["reward_art", "logo", "banner", "general"];
+pub const MESSAGE_KINDS: [&str; 5] = [
+    "reward_message",
+    "email_subject",
+    "email_body",
+    "sms",
+    "general",
+];
+pub const DESTINATION_KINDS: [&str; 5] = ["url", "redirect", "claim", "review", "booking"];
+pub const LEGAL_KEYS: [&str; 4] = [
+    "campaign_rules",
+    "privacy_policy",
+    "reward_terms",
+    "acknowledgement",
+];
+
+/// Every authenticated library route. The one public read (media bytes) is mounted in `main.rs`
+/// OUTSIDE this router, beside the reward image, so the claims middleware cannot 401 a mail client.
+pub fn router(state: AppState) -> Router<AppState> {
+    Router::new()
+        .route("/sender-identity", get(get_sender_identity).put(put_sender_identity))
+        .route("/media-upload", axum::routing::post(upload_media))
+        .route("/media/:id/image", put(replace_media_image))
+        .route("/:bank", get(list_bank_route).post(save_bank_route))
+        .route("/:bank/:id", axum::routing::delete(delete_bank_route))
+        .layer(middleware::from_fn_with_state(state, claims_middleware))
+}
+
+// ---------------------------------------------------------------------------
+// Small shared validators
+// ---------------------------------------------------------------------------
+
+/// Trim and bound a text field. `None` stays `None` so a PATCH-style save only edits what it names.
+fn opt_text(v: Option<&Value>, field: &str, max: usize) -> Result<Option<String>, AppError> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(val) => {
+            let s = val.as_str().unwrap_or("").trim().to_string();
+            if s.chars().count() > max {
+                return Err(AppError::UnprocessableEntity(format!(
+                    "{field} is too long (maximum {max} characters)"
+                )));
+            }
+            Ok(Some(s))
+        }
+    }
+}
+
+fn required_text(v: Option<&Value>, field: &str, max: usize) -> Result<String, AppError> {
+    let s = opt_text(v, field, max)?.unwrap_or_default();
+    if s.is_empty() {
+        return Err(AppError::BadRequest(format!("{field} is required")));
+    }
+    Ok(s)
+}
+
+fn one_of(value: &str, allowed: &[&str], field: &str) -> Result<String, AppError> {
+    if allowed.contains(&value) {
+        Ok(value.to_string())
+    } else {
+        Err(AppError::BadRequest(format!(
+            "{field} must be one of: {}",
+            allowed.join(", ")
+        )))
+    }
+}
+
+/// A destination URL is stored on the account and later handed to a redirect or a button, so the
+/// scheme is checked at the write door: http(s) only (or a same-site absolute path). The same
+/// refusals the workspace Redirect URL route answers — never `javascript:`, `data:` or a bare word.
+pub fn validate_destination_url(raw: &str) -> Result<String, AppError> {
+    let url = raw.trim();
+    if url.is_empty() {
+        return Err(AppError::BadRequest("url is required".into()));
+    }
+    if url.chars().count() > 2000 {
+        return Err(AppError::UnprocessableEntity(
+            "url is too long (maximum 2000 characters)".into(),
+        ));
+    }
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        let rest = url.split("://").nth(1).unwrap_or("");
+        if rest.is_empty() || rest.starts_with('/') {
+            return Err(AppError::BadRequest(
+                "url needs a host after https://".into(),
+            ));
+        }
+        if url.contains(char::is_whitespace) {
+            return Err(AppError::BadRequest("url cannot contain spaces".into()));
+        }
+        return Ok(url.to_string());
+    }
+    if url.starts_with('/') && !url.starts_with("//") {
+        return Ok(url.to_string());
+    }
+    Err(AppError::BadRequest(
+        "url must start with https:// (or a / path on this site)".into(),
+    ))
+}
+
+/// Normalise the option list of a bank question: at most 12 answers (the quiz builder's own
+/// ceiling), each label trimmed, points 0..=1000, tags trimmed and de-duplicated. Returns
+/// `[{ "label", "points", "tags": [...] }]` — the quiz builder's option shape minus the per-quiz
+/// routing (`next`) and ids, which belong to the copy inside a quiz.
+pub fn clean_options(opts: &[Value]) -> Result<Value, AppError> {
+    if opts.len() > 12 {
+        return Err(AppError::BadRequest(
+            "A question can hold at most 12 answers.".into(),
+        ));
+    }
+    let mut out = Vec::new();
+    for o in opts {
+        let label = o
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if label.chars().count() > 300 {
+            return Err(AppError::UnprocessableEntity(
+                "an answer label is too long (maximum 300 characters)".into(),
+            ));
+        }
+        let points = o.get("points").and_then(Value::as_i64).unwrap_or(0);
+        if !(0..=1000).contains(&points) {
+            return Err(AppError::BadRequest(
+                "points must be between 0 and 1000".into(),
+            ));
+        }
+        let mut tags: Vec<String> = Vec::new();
+        if let Some(arr) = o.get("tags").and_then(Value::as_array) {
+            for t in arr {
+                let t = t.as_str().unwrap_or("").trim().to_string();
+                if !t.is_empty() && !tags.contains(&t) && t.chars().count() <= 80 {
+                    tags.push(t);
+                }
+            }
+        }
+        out.push(json!({ "label": label, "points": points, "tags": tags }));
+    }
+    Ok(Value::Array(out))
+}
+
+// ---------------------------------------------------------------------------
+// Row -> JSON
+// ---------------------------------------------------------------------------
+
+/// The public URL one media item is served from (version-stamped so a swapped image is a new URL).
+pub fn media_url(id: Uuid, updated_at: chrono::DateTime<chrono::Utc>) -> String {
+    format!("/api/v1/library-media/{}?v={}", id, updated_at.timestamp())
+}
+
+fn media_json(r: &PgRow) -> Value {
+    let id: Uuid = r.get("id");
+    let updated_at: chrono::DateTime<chrono::Utc> = r.get("updated_at");
+    json!({
+        "id": id,
+        "name": r.get::<String, _>("name"),
+        "kind": r.get::<String, _>("kind"),
+        "alt_text": r.get::<String, _>("alt_text"),
+        "content_type": r.get::<String, _>("content_type"),
+        "byte_size": r.get::<i32, _>("byte_size"),
+        "url": media_url(id, updated_at),
+        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        "updated_at": updated_at,
+    })
+}
+
+fn row_json(bank: &str, r: &PgRow) -> Value {
+    match bank {
+        "questions" => json!({
+            "id": r.get::<Uuid, _>("id"),
+            "label": r.get::<String, _>("label"),
+            "question_text": r.get::<String, _>("question_text"),
+            "question_type": r.get::<String, _>("question_type"),
+            "options": r.get::<Value, _>("options"),
+            "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+            "updated_at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+        }),
+        "media" => media_json(r),
+        "messages" => json!({
+            "id": r.get::<Uuid, _>("id"),
+            "name": r.get::<String, _>("name"),
+            "kind": r.get::<String, _>("kind"),
+            "subject": r.get::<String, _>("subject"),
+            "body": r.get::<String, _>("body"),
+            "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+            "updated_at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+        }),
+        "destinations" => json!({
+            "id": r.get::<Uuid, _>("id"),
+            "name": r.get::<String, _>("name"),
+            "kind": r.get::<String, _>("kind"),
+            "url": r.get::<String, _>("url"),
+            "notes": r.get::<String, _>("notes"),
+            "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+            "updated_at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+        }),
+        "legal" => json!({
+            "doc_key": r.get::<String, _>("doc_key"),
+            "title": r.get::<String, _>("title"),
+            "body": r.get::<String, _>("body"),
+            "ack_line": r.get::<String, _>("ack_line"),
+            "version": r.get::<i32, _>("version"),
+            "updated_at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+        }),
+        _ => json!({}),
+    }
+}
+
+fn bank_name(raw: &str) -> Result<String, AppError> {
+    let b = raw.trim().to_ascii_lowercase();
+    if BANKS.contains(&b.as_str()) {
+        Ok(b)
+    } else {
+        Err(AppError::NotFound(format!(
+            "Unknown library bank. Use one of: {}",
+            BANKS.join(", ")
+        )))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// THE ONE implementation, per bank — REST handlers and MCP tools both call these
+// ---------------------------------------------------------------------------
+
+/// List one bank for the account. Media lists METADATA only (bytes are never listed).
+pub async fn list_bank(pool: &PgPool, account: Uuid, bank: &str) -> Result<Value, AppError> {
+    let bank = bank_name(bank)?;
+    let rows: Vec<PgRow> = match bank.as_str() {
+        "questions" => {
+            sqlx::query(
+                "SELECT id, label, question_text, question_type, options, created_at, updated_at \
+                   FROM library_questions WHERE account_id = $1 \
+                  ORDER BY lower(label), created_at",
+            )
+            .bind(account)
+            .fetch_all(pool)
+            .await?
+        }
+        "media" => {
+            sqlx::query(
+                "SELECT id, name, kind, alt_text, content_type, byte_size, created_at, updated_at \
+                   FROM library_media WHERE account_id = $1 ORDER BY kind, lower(name)",
+            )
+            .bind(account)
+            .fetch_all(pool)
+            .await?
+        }
+        "messages" => {
+            sqlx::query(
+                "SELECT id, name, kind, subject, body, created_at, updated_at \
+                   FROM library_messages WHERE account_id = $1 ORDER BY kind, lower(name)",
+            )
+            .bind(account)
+            .fetch_all(pool)
+            .await?
+        }
+        "destinations" => {
+            sqlx::query(
+                "SELECT id, name, kind, url, notes, created_at, updated_at \
+                   FROM library_destinations WHERE account_id = $1 ORDER BY lower(name)",
+            )
+            .bind(account)
+            .fetch_all(pool)
+            .await?
+        }
+        _ => {
+            sqlx::query(
+                "SELECT doc_key, title, body, ack_line, version, updated_at \
+                   FROM legal_documents WHERE account_id = $1 ORDER BY doc_key",
+            )
+            .bind(account)
+            .fetch_all(pool)
+            .await?
+        }
+    };
+    let items: Vec<Value> = rows.iter().map(|r| row_json(&bank, r)).collect();
+    Ok(json!({ "bank": bank, "count": items.len(), "items": items }))
+}
+
+/// Create (no `id`) or update (`id` present) ONE item in a bank. Every field is optional: an
+/// update edits only what the body names; a create requires that bank's required fields. Returns
+/// the stored item as the screen reads it.
+pub async fn save_item(
+    pool: &PgPool,
+    account: Uuid,
+    bank: &str,
+    body: &Value,
+) -> Result<Value, AppError> {
+    let bank = bank_name(bank)?;
+    let id = match body.get("id") {
+        None | Some(Value::Null) => None,
+        Some(v) if v.as_str().map(|s| s.trim().is_empty()).unwrap_or(false) => None,
+        Some(v) => Some(
+            v.as_str()
+                .ok_or_else(|| AppError::BadRequest("id must be a uuid string".into()))
+                .and_then(|s| {
+                    Uuid::parse_str(s)
+                        .map_err(|_| AppError::BadRequest("id must be a uuid".into()))
+                })?,
+        ),
+    };
+
+    match bank.as_str() {
+        "questions" => save_question(pool, account, id, body).await,
+        "media" => save_media(pool, account, id, body).await,
+        "messages" => save_message(pool, account, id, body).await,
+        "destinations" => save_destination(pool, account, id, body).await,
+        _ => save_legal(pool, account, body).await,
+    }
+}
+
+async fn save_question(
+    pool: &PgPool,
+    account: Uuid,
+    id: Option<Uuid>,
+    body: &Value,
+) -> Result<Value, AppError> {
+    let current = match id {
+        Some(id) => Some(
+            sqlx::query(
+                "SELECT id, label, question_text, question_type, options, created_at, updated_at \
+                   FROM library_questions WHERE id = $1 AND account_id = $2",
+            )
+            .bind(id)
+            .bind(account)
+            .fetch_optional(pool)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Question not found in your question bank".into()))?,
+        ),
+        None => None,
+    };
+    let label = match opt_text(body.get("label"), "label", 160)? {
+        Some(v) => v,
+        None => current
+            .as_ref()
+            .map(|r| r.get::<String, _>("label"))
+            .unwrap_or_default(),
+    };
+    let text = match opt_text(body.get("question_text"), "question_text", 2000)? {
+        Some(v) if !v.is_empty() => v,
+        Some(_) => return Err(AppError::BadRequest("question_text is required".into())),
+        None => match &current {
+            Some(r) => r.get::<String, _>("question_text"),
+            None => return Err(AppError::BadRequest("question_text is required".into())),
+        },
+    };
+    let qtype = match opt_text(body.get("question_type"), "question_type", 20)? {
+        Some(v) if !v.is_empty() => one_of(&v, &QUESTION_TYPES, "question_type")?,
+        _ => current
+            .as_ref()
+            .map(|r| r.get::<String, _>("question_type"))
+            .unwrap_or_else(|| "single".to_string()),
+    };
+    let options = match body.get("options").and_then(Value::as_array) {
+        Some(arr) => clean_options(arr)?,
+        None => current
+            .as_ref()
+            .map(|r| r.get::<Value, _>("options"))
+            .unwrap_or_else(|| json!([])),
+    };
+    if qtype != "text" && options.as_array().map(|a| a.is_empty()).unwrap_or(true) {
+        return Err(AppError::BadRequest(
+            "Add at least one answer to this question (or use the Free text type).".into(),
+        ));
+    }
+    let row = match id {
+        Some(id) => sqlx::query(
+            "UPDATE library_questions SET label = $3, question_text = $4, question_type = $5, \
+                    options = $6, updated_at = now() \
+              WHERE id = $1 AND account_id = $2 \
+             RETURNING id, label, question_text, question_type, options, created_at, updated_at",
+        )
+        .bind(id)
+        .bind(account)
+        .bind(&label)
+        .bind(&text)
+        .bind(&qtype)
+        .bind(&options)
+        .fetch_one(pool)
+        .await?,
+        None => sqlx::query(
+            "INSERT INTO library_questions (account_id, label, question_text, question_type, options) \
+             VALUES ($1, $2, $3, $4, $5) \
+             RETURNING id, label, question_text, question_type, options, created_at, updated_at",
+        )
+        .bind(account)
+        .bind(&label)
+        .bind(&text)
+        .bind(&qtype)
+        .bind(&options)
+        .fetch_one(pool)
+        .await?,
+    };
+    Ok(row_json("questions", &row))
+}
+
+async fn save_media(
+    pool: &PgPool,
+    account: Uuid,
+    id: Option<Uuid>,
+    body: &Value,
+) -> Result<Value, AppError> {
+    let current = match id {
+        Some(id) => Some(
+            sqlx::query(
+                "SELECT id, name, kind, alt_text, content_type, byte_size, created_at, updated_at \
+                   FROM library_media WHERE id = $1 AND account_id = $2",
+            )
+            .bind(id)
+            .bind(account)
+            .fetch_optional(pool)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Image not found in your media bank".into()))?,
+        ),
+        None => None,
+    };
+    let name = match opt_text(body.get("name"), "name", 160)? {
+        Some(v) if !v.is_empty() => v,
+        Some(_) => return Err(AppError::BadRequest("name is required".into())),
+        None => match &current {
+            Some(r) => r.get::<String, _>("name"),
+            None => return Err(AppError::BadRequest("name is required".into())),
+        },
+    };
+    let kind = match opt_text(body.get("kind"), "kind", 40)? {
+        Some(v) if !v.is_empty() => one_of(&v, &MEDIA_KINDS, "kind")?,
+        _ => current
+            .as_ref()
+            .map(|r| r.get::<String, _>("kind"))
+            .unwrap_or_else(|| "general".to_string()),
+    };
+    let alt = match opt_text(body.get("alt_text"), "alt_text", 300)? {
+        Some(v) => v,
+        None => current
+            .as_ref()
+            .map(|r| r.get::<String, _>("alt_text"))
+            .unwrap_or_default(),
+    };
+    let row = match id {
+        Some(id) => sqlx::query(
+            "UPDATE library_media SET name = $3, kind = $4, alt_text = $5, updated_at = now() \
+              WHERE id = $1 AND account_id = $2 \
+             RETURNING id, name, kind, alt_text, content_type, byte_size, created_at, updated_at",
+        )
+        .bind(id)
+        .bind(account)
+        .bind(&name)
+        .bind(&kind)
+        .bind(&alt)
+        .fetch_one(pool)
+        .await?,
+        None => sqlx::query(
+            "INSERT INTO library_media (account_id, name, kind, alt_text, content_type, bytes, byte_size) \
+             VALUES ($1, $2, $3, $4, '', ''::bytea, 0) \
+             RETURNING id, name, kind, alt_text, content_type, byte_size, created_at, updated_at",
+        )
+        .bind(account)
+        .bind(&name)
+        .bind(&kind)
+        .bind(&alt)
+        .fetch_one(pool)
+        .await?,
+    };
+    Ok(row_json("media", &row))
+}
+
+async fn save_message(
+    pool: &PgPool,
+    account: Uuid,
+    id: Option<Uuid>,
+    body: &Value,
+) -> Result<Value, AppError> {
+    let current = match id {
+        Some(id) => Some(
+            sqlx::query(
+                "SELECT id, name, kind, subject, body, created_at, updated_at \
+                   FROM library_messages WHERE id = $1 AND account_id = $2",
+            )
+            .bind(id)
+            .bind(account)
+            .fetch_optional(pool)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Message not found in your message bank".into()))?,
+        ),
+        None => None,
+    };
+    let name = match opt_text(body.get("name"), "name", 160)? {
+        Some(v) if !v.is_empty() => v,
+        Some(_) => return Err(AppError::BadRequest("name is required".into())),
+        None => match &current {
+            Some(r) => r.get::<String, _>("name"),
+            None => return Err(AppError::BadRequest("name is required".into())),
+        },
+    };
+    let kind = match opt_text(body.get("kind"), "kind", 40)? {
+        Some(v) if !v.is_empty() => one_of(&v, &MESSAGE_KINDS, "kind")?,
+        _ => current
+            .as_ref()
+            .map(|r| r.get::<String, _>("kind"))
+            .unwrap_or_else(|| "general".to_string()),
+    };
+    let subject = match opt_text(body.get("subject"), "subject", 400)? {
+        Some(v) => v,
+        None => current
+            .as_ref()
+            .map(|r| r.get::<String, _>("subject"))
+            .unwrap_or_default(),
+    };
+    let text = match opt_text(body.get("body"), "body", 20000)? {
+        Some(v) => v,
+        None => current
+            .as_ref()
+            .map(|r| r.get::<String, _>("body"))
+            .unwrap_or_default(),
+    };
+    if subject.is_empty() && text.is_empty() {
+        return Err(AppError::BadRequest(
+            "A message needs a subject or a body".into(),
+        ));
+    }
+    let row = match id {
+        Some(id) => sqlx::query(
+            "UPDATE library_messages SET name = $3, kind = $4, subject = $5, body = $6, \
+                    updated_at = now() \
+              WHERE id = $1 AND account_id = $2 \
+             RETURNING id, name, kind, subject, body, created_at, updated_at",
+        )
+        .bind(id)
+        .bind(account)
+        .bind(&name)
+        .bind(&kind)
+        .bind(&subject)
+        .bind(&text)
+        .fetch_one(pool)
+        .await?,
+        None => sqlx::query(
+            "INSERT INTO library_messages (account_id, name, kind, subject, body) \
+             VALUES ($1, $2, $3, $4, $5) \
+             RETURNING id, name, kind, subject, body, created_at, updated_at",
+        )
+        .bind(account)
+        .bind(&name)
+        .bind(&kind)
+        .bind(&subject)
+        .bind(&text)
+        .fetch_one(pool)
+        .await?,
+    };
+    Ok(row_json("messages", &row))
+}
+
+async fn save_destination(
+    pool: &PgPool,
+    account: Uuid,
+    id: Option<Uuid>,
+    body: &Value,
+) -> Result<Value, AppError> {
+    let current = match id {
+        Some(id) => Some(
+            sqlx::query(
+                "SELECT id, name, kind, url, notes, created_at, updated_at \
+                   FROM library_destinations WHERE id = $1 AND account_id = $2",
+            )
+            .bind(id)
+            .bind(account)
+            .fetch_optional(pool)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Destination not found in your library".into()))?,
+        ),
+        None => None,
+    };
+    let name = match opt_text(body.get("name"), "name", 160)? {
+        Some(v) if !v.is_empty() => v,
+        Some(_) => return Err(AppError::BadRequest("name is required".into())),
+        None => match &current {
+            Some(r) => r.get::<String, _>("name"),
+            None => return Err(AppError::BadRequest("name is required".into())),
+        },
+    };
+    let kind = match opt_text(body.get("kind"), "kind", 40)? {
+        Some(v) if !v.is_empty() => one_of(&v, &DESTINATION_KINDS, "kind")?,
+        _ => current
+            .as_ref()
+            .map(|r| r.get::<String, _>("kind"))
+            .unwrap_or_else(|| "url".to_string()),
+    };
+    let url = match body.get("url") {
+        Some(v) if !v.is_null() => validate_destination_url(v.as_str().unwrap_or(""))?,
+        _ => match &current {
+            Some(r) => r.get::<String, _>("url"),
+            None => return Err(AppError::BadRequest("url is required".into())),
+        },
+    };
+    let notes = match opt_text(body.get("notes"), "notes", 500)? {
+        Some(v) => v,
+        None => current
+            .as_ref()
+            .map(|r| r.get::<String, _>("notes"))
+            .unwrap_or_default(),
+    };
+    let row = match id {
+        Some(id) => sqlx::query(
+            "UPDATE library_destinations SET name = $3, kind = $4, url = $5, notes = $6, \
+                    updated_at = now() \
+              WHERE id = $1 AND account_id = $2 \
+             RETURNING id, name, kind, url, notes, created_at, updated_at",
+        )
+        .bind(id)
+        .bind(account)
+        .bind(&name)
+        .bind(&kind)
+        .bind(&url)
+        .bind(&notes)
+        .fetch_one(pool)
+        .await?,
+        None => sqlx::query(
+            "INSERT INTO library_destinations (account_id, name, kind, url, notes) \
+             VALUES ($1, $2, $3, $4, $5) \
+             RETURNING id, name, kind, url, notes, created_at, updated_at",
+        )
+        .bind(account)
+        .bind(&name)
+        .bind(&kind)
+        .bind(&url)
+        .bind(&notes)
+        .fetch_one(pool)
+        .await?,
+    };
+    Ok(row_json("destinations", &row))
+}
+
+/// One legal doc kind per account, written once. Every edit bumps `version`.
+async fn save_legal(pool: &PgPool, account: Uuid, body: &Value) -> Result<Value, AppError> {
+    let key = required_text(body.get("doc_key"), "doc_key", 60)?;
+    let doc_key = one_of(&key, &LEGAL_KEYS, "doc_key")?;
+    let title = opt_text(body.get("title"), "title", 300)?.unwrap_or_default();
+    let text = opt_text(body.get("body"), "body", 60000)?.unwrap_or_default();
+    let ack = opt_text(body.get("ack_line"), "ack_line", 600)?.unwrap_or_default();
+    let row = sqlx::query(
+        "INSERT INTO legal_documents (account_id, doc_key, title, body, ack_line) \
+         VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (account_id, doc_key) DO UPDATE SET \
+             title = EXCLUDED.title, body = EXCLUDED.body, ack_line = EXCLUDED.ack_line, \
+             version = legal_documents.version + 1, updated_at = now() \
+         RETURNING doc_key, title, body, ack_line, version, updated_at",
+    )
+    .bind(account)
+    .bind(&doc_key)
+    .bind(&title)
+    .bind(&text)
+    .bind(&ack)
+    .fetch_one(pool)
+    .await?;
+    Ok(row_json("legal", &row))
+}
+
+/// Remove ONE item from a bank (never the account's legal docs: those are edited, one per kind).
+pub async fn delete_item(
+    pool: &PgPool,
+    account: Uuid,
+    bank: &str,
+    id: Uuid,
+) -> Result<u64, AppError> {
+    let bank = bank_name(bank)?;
+    let table = match bank.as_str() {
+        "questions" => "library_questions",
+        "media" => "library_media",
+        "messages" => "library_messages",
+        "destinations" => "library_destinations",
+        _ => {
+            return Err(AppError::BadRequest(
+                "Legal documents are edited in place, one per kind — they are not deleted.".into(),
+            ))
+        }
+    };
+    let sql = format!("DELETE FROM {table} WHERE id = $1 AND account_id = $2");
+    let n = sqlx::query(&sql)
+        .bind(id)
+        .bind(account)
+        .execute(pool)
+        .await?
+        .rows_affected();
+    if n == 0 {
+        return Err(AppError::NotFound("Not found in your library".into()));
+    }
+    Ok(n)
+}
+
+/// Store (or replace) the bytes of ONE media-bank item. Every surface that points at this item
+/// (a reward, the sender logo, a banner) now shows the new image: "swap in one place".
+pub async fn set_media_image(
+    pool: &PgPool,
+    account: Uuid,
+    id: Uuid,
+    content_type: &str,
+    bytes: &[u8],
+) -> Result<Value, AppError> {
+    let row = sqlx::query(
+        "UPDATE library_media SET content_type = $3, bytes = $4, byte_size = $5, updated_at = now() \
+          WHERE id = $1 AND account_id = $2 \
+         RETURNING id, name, kind, alt_text, content_type, byte_size, created_at, updated_at",
+    )
+    .bind(id)
+    .bind(account)
+    .bind(content_type)
+    .bind(bytes)
+    .bind(bytes.len() as i32)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Image not found in your media bank".into()))?;
+    Ok(row_json("media", &row))
+}
+
+/// The account's OWN legal text for one doc kind, when it has written one. Used by the claim
+/// surface to resolve the account default before the platform copy.
+pub async fn account_legal_doc(
+    pool: &PgPool,
+    account_id: Uuid,
+    doc_key: &str,
+) -> Option<(String, String, String, i32)> {
+    sqlx::query_as::<_, (String, String, String, i32)>(
+        "SELECT title, body, ack_line, version FROM legal_documents \
+          WHERE account_id = $1 AND doc_key = $2",
+    )
+    .bind(account_id)
+    .bind(doc_key)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+}
+
+// ---------------------------------------------------------------------------
+// SENDER IDENTITY — the ONE email_branding document (company name / colour / logo)
+// ---------------------------------------------------------------------------
+
+/// What the Sender identity screen and MCP tool return: the branding document as stored, plus
+/// whether a logo is attached and the absolute URL an email header would use.
+pub async fn sender_identity_value(pool: &PgPool, account_id: Uuid) -> Result<Value, AppError> {
+    let stored = crate::branding::load(pool, account_id).await;
+    let logo = stored
+        .as_ref()
+        .map(|b| b.logo_url.clone())
+        .unwrap_or_default();
+    let has_logo = crate::branding::logo_exists(pool, account_id).await;
+    let logo_url = stored
+        .as_ref()
+        .and_then(|b| b.resolve_logo_url(crate::email::APP_URL));
+    Ok(json!({
+        "brand_name": stored.as_ref().map(|b| b.brand_name.clone()).unwrap_or_default(),
+        "brand_color": stored.as_ref().map(|b| b.brand_color.clone()).unwrap_or_default(),
+        "logo_url": logo,
+        "logo_absolute_url": logo_url,
+        "has_logo": has_logo,
+        "configured": stored.is_some(),
+    }))
+}
+
+/// Write the account's sender identity through the SAME validation the Settings screen uses, and
+/// PRESERVE the logo pointer when the body does not carry one (one-writer-per-field, branding.rs).
+pub async fn set_sender_identity(
+    pool: &PgPool,
+    account_id: Uuid,
+    brand_name: &str,
+    brand_color: &str,
+) -> Result<Value, AppError> {
+    let mut doc = json!({
+        "brand_name": brand_name.trim(),
+        "brand_color": brand_color.trim(),
+    });
+    if let Some(obj) = doc.as_object_mut() {
+        let stored: Option<Value> = sqlx::query_scalar(
+            "SELECT value->'logo_url' FROM tenant_settings WHERE tenant_id = $1 AND key = $2",
+        )
+        .bind(account_id)
+        .bind(crate::branding::SETTINGS_KEY)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .flatten();
+        if let Some(u) = stored {
+            obj.insert("logo_url".to_string(), u);
+        }
+    }
+    crate::branding::validate_value(&doc).map_err(AppError::BadRequest)?;
+    sqlx::query(
+        "INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, $2, $3::jsonb) \
+         ON CONFLICT (tenant_id, key) DO UPDATE SET value = $3::jsonb, updated_at = NOW()",
+    )
+    .bind(account_id)
+    .bind(crate::branding::SETTINGS_KEY)
+    .bind(&doc)
+    .execute(pool)
+    .await
+    .map_err(|e| AppError::Internal(format!("DB error: {e}")))?;
+    sender_identity_value(pool, account_id).await
+}
+
+// ---------------------------------------------------------------------------
+// HTTP handlers (thin: read the session's account, call the ONE implementation)
+// ---------------------------------------------------------------------------
+
+async fn list_bank_route(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(bank): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    let tid = claims.account_uuid()?;
+    Ok(Json(list_bank(&state.db, tid, &bank).await?))
+}
+
+async fn save_bank_route(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(bank): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    let tid = claims.account_uuid()?;
+    if !body.is_object() {
+        return Err(AppError::BadRequest(
+            "Send a JSON object with the item's fields".into(),
+        ));
+    }
+    let item = save_item(&state.db, tid, &bank, &body).await?;
+    Ok(Json(json!({ "status": "ok", "item": item })))
+}
+
+async fn delete_bank_route(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path((bank, id)): Path<(String, Uuid)>,
+) -> Result<Json<Value>, AppError> {
+    let tid = claims.account_uuid()?;
+    let n = delete_item(&state.db, tid, &bank, id).await?;
+    Ok(Json(json!({ "status": "ok", "removed": n })))
+}
+
+/// Query string of the media upload route (metadata beside the raw image body).
+#[derive(Debug, Deserialize)]
+pub struct MediaUploadQuery {
+    pub name: Option<String>,
+    pub kind: Option<String>,
+    pub alt_text: Option<String>,
+}
+
+/// POST /api/v1/library/media?name=…&kind=… — store ONE image in the account's media bank in a
+/// single call. The body is the image itself (raw bytes or multipart), read through
+/// `crate::image_store` so the size cap and magic-byte sniff are the fleet's one accept path.
+pub async fn upload_media(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Query(q): Query<MediaUploadQuery>,
+    headers: HeaderMap,
+    request: Request,
+) -> Result<Json<Value>, AppError> {
+    let tid = claims.account_uuid()?;
+    let mut meta = serde_json::Map::new();
+    if let Some(n) = q.name.clone() {
+        meta.insert("name".into(), json!(n));
+    }
+    if let Some(k) = q.kind.clone() {
+        meta.insert("kind".into(), json!(k));
+    }
+    if let Some(a) = q.alt_text.clone() {
+        meta.insert("alt_text".into(), json!(a));
+    }
+    let created = save_media(&state.db, tid, None, &Value::Object(meta)).await?;
+    let id = created
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .ok_or_else(|| AppError::Internal("could not mint the media item".into()))?;
+    let (content_type, bytes) =
+        crate::image_store::read_request_image(&state, &headers, request).await?;
+    match set_media_image(&state.db, tid, id, &content_type, &bytes).await {
+        Ok(item) => Ok(Json(json!({ "status": "ok", "item": item }))),
+        Err(e) => {
+            // No half-written row: an item with no bytes is not a media item.
+            let _ = delete_item(&state.db, tid, "media", id).await;
+            Err(e)
+        }
+    }
+}
+
+/// PUT /api/v1/library/media/:id/image — replace the bytes of one item (the "swap in place" door).
+pub async fn replace_media_image(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    request: Request,
+) -> Result<Json<Value>, AppError> {
+    let tid = claims.account_uuid()?;
+    let owned: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM library_media WHERE id = $1 AND account_id = $2")
+            .bind(id)
+            .bind(tid)
+            .fetch_one(&state.db)
+            .await?;
+    if owned == 0 {
+        return Err(AppError::NotFound(
+            "Image not found in your media bank".into(),
+        ));
+    }
+    let (content_type, bytes) =
+        crate::image_store::read_request_image(&state, &headers, request).await?;
+    let item = set_media_image(&state.db, tid, id, &content_type, &bytes).await?;
+    Ok(Json(json!({ "status": "ok", "item": item })))
+}
+
+/// GET /api/v1/library-media/:id — PUBLIC by design: an email `<img>`, a result page or a
+/// certificate renders with no credential. Only ever returns the bytes one account uploaded, keyed
+/// by an unguessable uuid.
+pub async fn media_image(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let row: Option<(String, Vec<u8>)> =
+        sqlx::query_as("SELECT content_type, bytes FROM library_media WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| AppError::Internal(format!("DB error: {e}")))?;
+    let (content_type, bytes) = row.ok_or_else(|| AppError::NotFound("No such image".into()))?;
+    if bytes.is_empty() {
+        return Err(AppError::NotFound("No image stored for this item".into()));
+    }
+    crate::image_store::image_response(content_type, bytes)
+}
+
+/// GET /api/v1/library/sender-identity — the company name / colour / logo every email carries.
+pub async fn get_sender_identity(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+) -> Result<Json<Value>, AppError> {
+    let tid = claims.account_uuid()?;
+    Ok(Json(sender_identity_value(&state.db, tid).await?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SenderIdentityInput {
+    pub brand_name: Option<String>,
+    pub brand_color: Option<String>,
+}
+
+/// PUT /api/v1/library/sender-identity — set the company name and colour. The logo is the existing
+/// upload route (`POST /api/v1/settings/branding/logo`) or a pick from the media bank.
+pub async fn put_sender_identity(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Json(body): Json<SenderIdentityInput>,
+) -> Result<Json<Value>, AppError> {
+    let tid = claims.account_uuid()?;
+    let name = body.brand_name.as_deref().unwrap_or("").trim().to_string();
+    let color = body.brand_color.as_deref().unwrap_or("").trim().to_string();
+    if name.chars().count() > 60 {
+        return Err(AppError::UnprocessableEntity(
+            "brand_name is too long (maximum 60 characters)".into(),
+        ));
+    }
+    if color.chars().count() > 16 {
+        return Err(AppError::UnprocessableEntity(
+            "brand_color is too long (maximum 16 characters)".into(),
+        ));
+    }
+    Ok(Json(set_sender_identity(&state.db, tid, &name, &color).await?))
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn destination_url_scheme_is_checked_at_the_door() {
+        assert!(validate_destination_url("https://example.com/review").is_ok());
+        assert!(validate_destination_url("http://example.com").is_ok());
+        assert!(validate_destination_url("/dashboard/").is_ok());
+        assert!(validate_destination_url("javascript:alert(1)").is_err());
+        assert!(validate_destination_url("data:text/html,x").is_err());
+        assert!(validate_destination_url("example.com").is_err());
+        assert!(validate_destination_url("//evil.example").is_err());
+        assert!(validate_destination_url("").is_err());
+    }
+
+    #[test]
+    fn question_options_are_normalised_and_bounded() {
+        let opts = vec![
+            json!({ "label": "  Yes ", "points": 10, "tags": [" goal:yes ", "goal:yes", ""] }),
+            json!({ "label": "No", "points": 0, "tags": [] }),
+        ];
+        let v = clean_options(&opts).expect("valid options");
+        let arr = v.as_array().expect("array");
+        assert_eq!(arr.len(), 2);
+        assert_eq!(arr[0]["label"], "Yes");
+        assert_eq!(arr[0]["points"], 10);
+        assert_eq!(arr[0]["tags"], json!(["goal:yes"]));
+        let too_many: Vec<Value> = (0..13)
+            .map(|i| json!({ "label": format!("o{i}"), "points": 0 }))
+            .collect();
+        assert!(clean_options(&too_many).is_err());
+    }
+
+    #[test]
+    fn media_url_is_version_stamped() {
+        let id = Uuid::nil();
+        let t = chrono::DateTime::<chrono::Utc>::from_timestamp(1_700_000_000, 0).expect("ts");
+        assert_eq!(
+            media_url(id, t),
+            format!("/api/v1/library-media/{id}?v=1700000000")
+        );
+    }
+}

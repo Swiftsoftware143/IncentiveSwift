@@ -66,6 +66,13 @@ DIRECT = {
     "affiliate_attributions": "account_id",
     # Added 2026-12-15 (is69): the per-account legal library resolver keys on account_id directly.
     "legal_defaults": "account_id",
+    # Added 2026-12-15 (kanban t_86868d36): account-level LIBRARY BANKS (is70) — questions, media,
+    # messages, destinations. Every one keys on account_id; the trigger below derives tenant_id
+    # from it. Legal is NOT a separate table: it uses the is69 legal_defaults resolver above.
+    "library_questions": "account_id",
+    "library_media": "account_id",
+    "library_messages": "account_id",
+    "library_destinations": "account_id",
 }
 
 # Tables whose tenant_id MUST stay NULLABLE even when every current row is attributed: the writer

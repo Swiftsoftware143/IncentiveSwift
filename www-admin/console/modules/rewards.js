@@ -1057,7 +1057,10 @@ const RB_STATUS = {
 const RewardBank = () => {
   const st = viewState('reward-bank', {
     bank: null, integrations: [], tiers: [], deliveries: [], loaded: false,
-    busy: '', msg: '', err: '', draft: null, threshold: ''
+    busy: '', msg: '', err: '', draft: null, threshold: '',
+    // Account-level library banks (kanban t_86868d36): pick a reward image or a saved message
+    // instead of retyping / re-uploading it.
+    media: [], messages: [], pickMedia: '', pickMsg: ''
   });
 
   const load = async () => {
@@ -1071,6 +1074,8 @@ const RewardBank = () => {
       st.deliveries = (dels && dels.deliveries) || [];
       st.tiers = (tiers && tiers.tiers) || [];
       if (st.bank && !st.draft) st.threshold = ((st.bank.threshold_cents || 0) / 100).toFixed(2);
+      try { const m = await API.get('/library/media'); st.media = (m.items || []); } catch (e) { st.media = []; }
+      try { const m = await API.get('/library/messages'); st.messages = (m.items || []); } catch (e) { st.messages = []; }
     } catch (e) { st.err = e.message; }
     renderApp();
   };
@@ -1137,6 +1142,38 @@ const RewardBank = () => {
       if (r) st.draft.image_url = r.image_url || '';
     } catch (err) { st.err = err.message; }
     st.busy = ''; renderApp();
+  };
+
+  // Pick a reward image from the account's MEDIA BANK (kanban t_86868d36): the bytes are fetched
+  // from the public media URL and stored on the reward exactly like a fresh upload.
+  const pickImageFromBank = async () => {
+    const it = (st.media || []).find(m => String(m.id) === String(st.pickMedia));
+    if (!it) { st.err = 'Pick a media-bank image first.'; renderApp(); return; }
+    if (!st.draft || !st.draft.id) { st.err = 'Save the reward once, then pick its image.'; renderApp(); return; }
+    st.busy = 'img'; st.err = ''; st.msg = ''; renderApp();
+    try {
+      const r = await fetch(window.location.origin + it.url);
+      if (!r.ok) throw new Error('Could not read that media-bank image');
+      const blob = await r.blob();
+      const fd = new FormData();
+      fd.append('file', new File([blob], (it.name || 'image') + '.png', { type: blob.type || 'image/png' }));
+      await API.postForm('/rewards/' + st.draft.id + '/image', fd);
+      st.msg = 'Image picked from your media bank — it shows on the reward card and the win page.';
+      await load();
+      const rr = (st.bank && st.bank.rewards || []).find(x => String(x.id) === String(st.draft.id));
+      if (rr) st.draft.image_url = rr.image_url || '';
+    } catch (err) { st.err = err.message; }
+    st.busy = ''; renderApp();
+  };
+
+  // Pick a saved message from the MESSAGE BANK into the reward's subject/body.
+  const pickMessage = () => {
+    const it = (st.messages || []).find(m => String(m.id) === String(st.pickMsg));
+    if (!it || !st.draft) { st.err = 'Pick a saved message first.'; renderApp(); return; }
+    if (it.subject) st.draft.delivery_subject = it.subject;
+    if (it.body) st.draft.delivery_body = it.body;
+    st.msg = 'Message picked from your library — save the reward to keep it.';
+    renderApp();
   };
 
   const removeImage = async () => {
@@ -1330,6 +1367,14 @@ const RewardBank = () => {
           <input class="input" placeholder="Exact fee text shown at redemption, e.g. Taxes and Fees" value=${st.draft.fee_amount} onInput=${e => { st.draft.fee_amount = e.target.value; }} />
         </div>
       </div>
+      <div class="flex items-center gap-2 flex-wrap mt-2">
+        <span class="text-xs text-gray-500">Pick a saved message:</span>
+        <select class="border rounded px-2 py-1 text-xs" value=${st.pickMsg} onChange=${e => { st.pickMsg = e.target.value; renderApp(); }}>
+          <option value="">Choose from your message library…</option>
+          ${(st.messages || []).map(m => html`<option value=${m.id}>${m.name} (${m.kind})</option>`)}
+        </select>
+        <button class="btn btn-sm" disabled=${!st.pickMsg} onClick=${pickMessage}>Use message</button>
+      </div>
       ${st.draft.id && html`<div class="mt-3" style="border-top:1px solid #f1f5f9;padding-top:12px">
         <label class="text-xs font-medium block mb-1 text-gray-500">Reward image — shown on the reward card and the win page</label>
         <div class="flex items-center gap-3">
@@ -1337,6 +1382,11 @@ const RewardBank = () => {
             ? html`<img src=${st.draft.image_url} alt="" style="height:48px;width:48px;object-fit:cover;border-radius:8px;border:1px solid #e2e8f0" />`
             : html`<div style="height:48px;width:48px;border-radius:8px;border:1px dashed #cbd5e1;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:20px" title="No image yet">🖼</div>`}
           <input type="file" accept="image/*" disabled=${st.busy === 'img'} onChange=${uploadImage} />
+          <select class="border rounded px-2 py-1 text-xs" value=${st.pickMedia} onChange=${e => { st.pickMedia = e.target.value; renderApp(); }}>
+            <option value="">…or pick from your media bank</option>
+            ${(st.media || []).filter(m => m.byte_size > 0).map(m => html`<option value=${m.id}>${m.name} (${m.kind})</option>`)}
+          </select>
+          <button class="btn btn-sm" disabled=${st.busy === 'img' || !st.pickMedia} onClick=${pickImageFromBank}>Use image</button>
           ${st.draft.image_url && html`<button class="btn btn-sm btn-outline" disabled=${st.busy === 'img'} onClick=${removeImage}>Remove</button>`}
         </div>
         <div class="text-xs text-gray-500 mt-1">No image yet — customers see a placeholder until you upload one.</div>

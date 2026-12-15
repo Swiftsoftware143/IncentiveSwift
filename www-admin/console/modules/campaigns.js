@@ -122,7 +122,7 @@ const FONT_OPTIONS = [
 
 
 const Campaigns = () => {
-  const st = viewState('campaigns', { list: [], showModal: false, editItem: null, search: '', theme: null, themeErr: '', themeSaved: '', embedItem: null, embed: null, embedErr: '', embedCopied: '', deliveryItem: null, deliveryLegs: null, deliveryTargets: null, deliveryErr: '', deliverySaved: '', boostItem: null, boostCfg: null, boostLoaded: false, boostOn: false, boostType: 'dining_voucher', boostAmount: '50', boostDest: '', boostSender: '', boostBusiness: '', boostWin: true, boostRedeem: true, boostDests: null, boostDestsErr: '', boostErr: '', boostSaved: '', fieldsItem: null, fields: null, fieldsErr: '', fieldsSaved: '', fieldsForm: { field_label: '', field_type: 'text', required: false, options: '' }, cloneMsg: '', cloneErr: '', linkItem: null, links: null, linkTargets: null, linkErr: '', linkMsg: '', linkPick: '', linkSaving: false, drawItem: null, drawEntries: null, drawErr: '', drawMsg: '', redirectsItem: null, redirects: null, redirectsErr: '', redirectsMsg: '', redirectDraft: null, redirectChoices: null, redirectFallback: null, redirectPreview: null, redirectPreviewErr: '' });
+  const st = viewState('campaigns', { list: [], showModal: false, editItem: null, search: '', theme: null, themeErr: '', themeSaved: '', embedItem: null, embed: null, embedErr: '', embedCopied: '', deliveryItem: null, deliveryLegs: null, deliveryTargets: null, deliveryErr: '', deliverySaved: '', boostItem: null, boostCfg: null, boostLoaded: false, boostOn: false, boostType: 'dining_voucher', boostAmount: '50', boostDest: '', boostSender: '', boostBusiness: '', boostWin: true, boostRedeem: true, boostDests: null, boostDestsErr: '', boostErr: '', boostSaved: '', fieldsItem: null, fields: null, fieldsErr: '', fieldsSaved: '', fieldsForm: { field_label: '', field_type: 'text', required: false, options: '' }, cloneMsg: '', cloneErr: '', linkItem: null, links: null, linkTargets: null, linkErr: '', linkMsg: '', linkPick: '', linkSaving: false, drawItem: null, drawEntries: null, drawErr: '', drawMsg: '', redirectsItem: null, redirects: null, redirectsErr: '', redirectsMsg: '', redirectDraft: null, redirectChoices: null, redirectFallback: null, redirectPreview: null, redirectPreviewErr: '', dests: [] });
   // A quiz campaign keeps its questions in the `questions` table (POST /campaigns/:slug/questions),
   // so the list payload cannot carry a count. Ask each quiz's OWN endpoint once per screen load and
   // stamp `question_count` on the row, so `needsQuizQuestions` can warn before the link is shared.
@@ -136,7 +136,11 @@ const Campaigns = () => {
       .catch(() => {})))
       .then(() => renderApp());
   };
-  const load = async () => { try { const data = await API.get('/campaigns'); st.list = Array.isArray(data) ? data : (data.campaigns || []); renderApp(); fillQuestionCounts(st.list); } catch(e) { console.error(e); } };
+  const load = async () => {
+    try { const data = await API.get('/campaigns'); st.list = Array.isArray(data) ? data : (data.campaigns || []); renderApp(); fillQuestionCounts(st.list); } catch(e) { console.error(e); }
+    // Account destination presets (kanban t_86868d36): picked into a redirect URL, never retyped.
+    try { const dd = await API.get('/library/destinations'); st.dests = (dd && dd.items) || []; renderApp(); } catch(e) { st.dests = []; }
+  };
   if (!st._loaded) { st._loaded = true; load(); }
 
   const show = (item) => {
@@ -599,7 +603,12 @@ const Campaigns = () => {
       <div class="font-semibold text-sm mb-2">${title}</div>
       <div class="grid grid-cols-2 gap-3">
         <div><label class="text-xs font-medium block mb-1 text-gray-500">Redirect URL</label>
-          <input class="input" id=${'delivery-' + leg + '-redirect_url'} placeholder="https://example.com/thanks" value=${d.redirect_url} onInput=${e => { d.redirect_url = e.target.value; }} /></div>
+          <input class="input" id=${'delivery-' + leg + '-redirect_url'} placeholder="https://example.com/thanks" value=${d.redirect_url} onInput=${e => { d.redirect_url = e.target.value; }} />
+          ${(st.dests || []).length ? html`<select class="border rounded px-2 py-1 text-xs mt-1 w-full" aria-label="Pick a destination preset"
+            onChange=${e => { const v = e.target.value; if (v) { d.redirect_url = v; renderApp(); } }}>
+            <option value="">Pick a destination preset…</option>
+            ${st.dests.map(x => html`<option value=${x.url}>${x.name} — ${x.url}</option>`)}
+          </select>` : null}</div>
         <div><label class="text-xs font-medium block mb-1 text-gray-500">Redirect text</label>
           <input class="input" id=${'delivery-' + leg + '-redirect_text'} placeholder="You won!" value=${d.redirect_text} onInput=${e => { d.redirect_text = e.target.value; }} /></div>
         <div><label class="text-xs font-medium block mb-1 text-gray-500">Email subject</label>

@@ -167,6 +167,10 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // acknowledgement is ticked.
     "/api/v1/reward-image/:reward_id",
     "/api/v1/reward-claim/:code",
+    // --- a media-bank image (kanban t_86868d36): the READ only, same reasoning as the reward image
+    // above — an email `<img>`, a result page or a certificate carries no credential. Its write
+    // twins (POST /api/v1/library/media …) are private behind the library router's claims layer.
+    "/api/v1/library-media/:id",
     // The served legal page (owner 2026-12-15): portfolio/admin accounts link their result page's
     // "Terms" here; everyone else opens the same DB text in a modal. Rendered from the database.
     "/legal",
@@ -685,6 +689,10 @@ mod tests {
         // private (claims_middleware) but must be visible to the census so a future public entry
         // cannot be added without naming a mount (kanban t_f75da95f).
         ("src/rewards/mod.rs", include_str!("../rewards/mod.rs")),
+        // The account-level library banks (questions, media, messages, destinations, legal,
+        // sender identity), nested at /api/v1/library (kanban t_86868d36). Private behind
+        // claims_middleware; visible to the census so its public media read can be named.
+        ("src/library/mod.rs", include_str!("../library/mod.rs")),
     ];
 
     fn quoted_after(source: &str, needle: &[u8]) -> Vec<String> {

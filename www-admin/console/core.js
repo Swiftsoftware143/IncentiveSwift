@@ -250,6 +250,10 @@ const USER_SECTIONS = [
   { id: 'overview', label: 'Overview', items: ['dashboard', 'inbox', 'activity', 'loyalty-summary'] },
   { id: 'workspace-brand', label: 'Workspace & Brand', items: ['workspaces', 'address', 'branding', 'page-badge'] },
   { id: 'developer-account', label: 'Developer & Account', items: ['my-plan', 'api-keys', 'mcp', 'compliance', 'support-tickets'] },
+  // 4th section (kanban t_86868d36, David 2026-12-15): anything typed more than once lives in an
+  // account-level bank and is PICKED, not retyped. Legal sits here too — its presentation rule is
+  // unchanged (portfolio/admin -> link to the one shared page; everyone else -> pop-up at use).
+  { id: 'libraries', label: 'Libraries', items: ['library-legal', 'library-media', 'library-messages', 'library-questions', 'library-destinations', 'sender-identity'] },
 ];
 
 const ADMIN_GROUPS = [
@@ -266,6 +270,12 @@ const ADMIN_GROUPS = [
   ]},
   { id: 'audience-comms', label: 'Audience & Comms', items: [
     { id: 'leads' }, { id: 'contacts' }, { id: 'tags' }, { id: 'reviews' }, { id: 'calendar' }, { id: 'call-logs' }, { id: 'deals' }, { id: 'email-templates' }, { id: 'mail-compliance' }, { id: 'knowledge-base' },
+  ]},
+  // Pillar added right after Audience & Comms (kanban t_86868d36, David 2026-12-15): the account
+  // libraries — the legal text, media, messages, questions and destination presets a campaign,
+  // reward or quiz PICKS from, plus the sender identity every email and certificate carries.
+  { id: 'libraries-content', label: 'Libraries & Content', items: [
+    { id: 'library-legal' }, { id: 'library-media' }, { id: 'library-messages' }, { id: 'library-questions' }, { id: 'library-destinations' }, { id: 'sender-identity' },
   ]},
   { id: 'tenants-billing', label: 'Tenants & Billing', items: [
     { id: 'portfolio' }, { id: 'workspaces' }, { id: 'my-plan' }, { id: 'plans' }, { id: 'plan-tiers' }, { id: 'domains' }, { id: 'surfaces' },

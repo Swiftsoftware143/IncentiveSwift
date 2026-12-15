@@ -38,6 +38,9 @@ const BuilderView = () => {
     sel: null, tab: 'design', msg: null, loaded: false, view: null, busy: false,
     cfg: null, sources: [], deliveries: [], fields: [], test: null,
     keyInput: '', secretInput: '', mapping: {}, cfgMsg: null,
+    // Account-level question bank (kanban t_86868d36): questions + their scoring saved once and
+    // picked into any quiz. `bankPick` is the bank item the screen is holding.
+    bank: [], bankPick: '',
     // Raw text a control is holding while the visitor types (kanban t_6a859a59). Points and tags are
     // DERIVED from what is typed; re-rendering them from the parsed value alone rewrote the field
     // under the caret ("12," -> "12"), so the untouched-typing text lives here and the parsed value
@@ -100,6 +103,7 @@ const BuilderView = () => {
         const d = await API.get('/campaigns');
         qb.campaigns = (d && (d.campaigns || d)) || [];
         if (qb.campaigns.length) qb.slug = qb.campaigns[0].slug;
+        try { const b = await API.get('/library/questions'); qb.bank = (b && b.items) || []; } catch (e) { qb.bank = []; }
         await loadOne();
       } catch (e) { fail(e); }
     })();
@@ -118,6 +122,41 @@ const BuilderView = () => {
     // A new card is useless until its question is written: put the caret in the question box, so
     // "press Add" is followed by typing rather than by hunting for the field.
     focusSoon('qb-text');
+  };
+
+  // ── question bank (kanban t_86868d36): PICK a saved question instead of retyping it ────────────
+  const pickFromBank = () => {
+    const it = (qb.bank || []).find(q => String(q.id) === String(qb.bankPick));
+    if (!it) { fail(new Error('Pick a question from your question bank first.')); return; }
+    const id = uid();
+    const step = { type: it.question_type || 'single', text: it.question_text || '' };
+    if (step.type === 'text') {
+      step.next = 'optin';
+    } else {
+      step.options = ((it.options || []).length ? it.options : [{ label: '', points: 0, tags: [] }])
+        .map(o => ({ id: uid(), label: o.label || '', next: 'optin', points: Number(o.points) || 0, tags: (o.tags || []).slice() }));
+    }
+    steps()[id] = step;
+    if (!qb.draft.start) qb.draft.start = id;
+    qb.sel = id;
+    ok('Question picked from your library — its answers and points came with it. Set where each answer goes.');
+  };
+
+  // Save the question being edited into the account bank so the next quiz picks it.
+  const saveToBank = async () => {
+    const s = selStep();
+    if (!s) return;
+    if (!String(s.text || '').trim()) { fail(new Error('Write the question text first.')); return; }
+    try {
+      await API.post('/library/questions', {
+        label: String(s.text || '').trim().slice(0, 80),
+        question_text: s.text,
+        question_type: s.type || 'single',
+        options: (s.options || []).map(o => ({ label: o.label || '', points: Number(o.points) || 0, tags: (o.tags || []).slice() })),
+      });
+      try { const b = await API.get('/library/questions'); qb.bank = (b && b.items) || []; } catch (e) { /* keep the old list */ }
+      ok('Question saved to your question library — pick it in any quiz.');
+    } catch (e) { fail(e); }
   };
 
   const deleteStep = (id) => {
@@ -319,6 +358,14 @@ const BuilderView = () => {
       <div class="text-xs font-semibold text-gray-500 uppercase">Questions</div>
       <button class="btn btn-sm" onClick=${addStep} title="Add a question">＋ Add</button>
     </div>
+    <div class="mb-2">
+      <select class="border rounded px-2 py-1 text-xs w-full mb-1" value=${qb.bankPick} aria-label="Pick a question from your question library"
+        onChange=${e => { qb.bankPick = e.target.value; renderApp(); }}>
+        <option value="">Pick from question library…</option>
+        ${(qb.bank || []).map(q => html`<option value=${q.id}>${q.label || q.question_text}</option>`)}
+      </select>
+      <button class="btn btn-sm w-full" disabled=${!qb.bankPick} onClick=${pickFromBank}>Use this question</button>
+    </div>
     ${order().length === 0 ? html`<div class="text-sm text-gray-400 py-6 text-center">No questions yet. Press Add to start.</div>` : null}
     <div class="flex flex-col gap-1">
       ${order().map((id, i) => {
@@ -359,6 +406,9 @@ const BuilderView = () => {
         placeholder="What is your main goal right now?"
         onInput=${e => { s.text = e.target.value; renderApp(); }}></textarea>
 
+      <div class="flex justify-end mb-2">
+        <button class="btn btn-sm btn-outline" onClick=${saveToBank} title="Save this question and its scoring to your account question library">Save to question library</button>
+      </div>
       ${s.type === 'text' ? html`<div>
         <label class="text-xs text-gray-500 block mb-1" for="qb-next">After the answer, go to</label>
         <select id="qb-next" class="w-full border rounded px-2 py-1.5 text-sm" value=${s.next || 'optin'} onChange=${e => setNext(s, e.target.value)}>
