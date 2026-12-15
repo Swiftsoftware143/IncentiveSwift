@@ -42,19 +42,19 @@ async fn campaign_id(
     Ok((row.get("id"), row.get("name")))
 }
 
-async fn settings(state: &AppState, cid: Uuid) -> Result<(bool, i32), AppError> {
+pub async fn settings(db: &sqlx::PgPool, cid: Uuid) -> Result<(bool, i32), AppError> {
     let r = sqlx::query(
         "SELECT enabled, votes_per_voter FROM campaign_gallery_settings WHERE campaign_id = $1",
     )
     .bind(cid)
-    .fetch_optional(&state.db)
+    .fetch_optional(db)
     .await?;
     Ok(r.map(|r| (r.get("enabled"), r.get("votes_per_voter")))
         .unwrap_or((false, 1)))
 }
 
 /// The gallery rows: one per entry, newest first, with the vote count and the entrant's first name.
-async fn standings(state: &AppState, cid: Uuid) -> Result<Vec<Value>, AppError> {
+pub async fn standings(db: &sqlx::PgPool, cid: Uuid) -> Result<Vec<Value>, AppError> {
     let rows = sqlx::query(
         r#"SELECT e.id, ct.first_name, e.outcome, e.created_at,
                   (SELECT COUNT(*) FROM campaign_gallery_votes v WHERE v.entry_id = e.id) AS votes
@@ -63,7 +63,7 @@ async fn standings(state: &AppState, cid: Uuid) -> Result<Vec<Value>, AppError> 
            ORDER BY votes DESC, e.created_at ASC"#,
     )
     .bind(cid)
-    .fetch_all(&state.db)
+    .fetch_all(db)
     .await?;
     Ok(rows
         .iter()
@@ -86,12 +86,12 @@ pub async fn get_gallery(
 ) -> Result<Json<Value>, AppError> {
     let tenant = tenant_scope(&state, &headers).await?;
     let (cid, name) = campaign_id(&state, &slug, tenant).await?;
-    let (enabled, per_voter) = settings(&state, cid).await?;
+    let (enabled, per_voter) = settings(&state.db, cid).await?;
     Ok(Json(json!({
         "campaign": name,
         "enabled": enabled,
         "votes_per_voter": per_voter,
-        "entries": if enabled { standings(&state, cid).await? } else { vec![] },
+        "entries": if enabled { standings(&state.db, cid).await? } else { vec![] },
         "guide": "A judged contest: entrants appear here, people vote, and the tally decides the winner. Turn it on and set how many votes each person gets.",
     })))
 }
@@ -115,7 +115,7 @@ pub async fn cast_vote(
 
     let tenant = tenant_scope(&state, &headers).await?;
     let (cid, _) = campaign_id(&state, &slug, tenant).await?;
-    let (enabled, per_voter) = settings(&state, cid).await?;
+    let (enabled, per_voter) = settings(&state.db, cid).await?;
     if !enabled {
         return Err(AppError::BadRequest(
             "This campaign's gallery is not open for voting.".into(),
@@ -192,14 +192,15 @@ fn one() -> i32 {
     1
 }
 
-pub async fn put_settings(
-    State(state): State<AppState>,
-    user: crate::security::auth::AuthenticatedUser,
-    Path(slug): Path<String>,
-    Json(body): Json<GalleryBody>,
-) -> Result<Json<Value>, AppError> {
-    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &slug, &user).await?;
-    if body.votes_per_voter < 0 {
+/// The shared gallery-settings write: the ONE function the REST `put_settings` handler and the MCP
+/// `set_gallery` tool both call, so the two doors can never disagree on validation or the row shape.
+pub async fn set_settings(
+    db: &sqlx::PgPool,
+    cid: Uuid,
+    enabled: bool,
+    votes_per_voter: i32,
+) -> Result<(), AppError> {
+    if votes_per_voter < 0 {
         return Err(AppError::BadRequest(
             "Votes per person cannot be negative.".into(),
         ));
@@ -210,11 +211,22 @@ pub async fn put_settings(
          ON CONFLICT (campaign_id) DO UPDATE SET
            enabled = excluded.enabled, votes_per_voter = excluded.votes_per_voter, updated_at = now()",
     )
-    .bind(campaign.id)
-    .bind(body.enabled)
-    .bind(body.votes_per_voter)
-    .execute(&state.db)
+    .bind(cid)
+    .bind(enabled)
+    .bind(votes_per_voter)
+    .execute(db)
     .await?;
+    Ok(())
+}
+
+pub async fn put_settings(
+    State(state): State<AppState>,
+    user: crate::security::auth::AuthenticatedUser,
+    Path(slug): Path<String>,
+    Json(body): Json<GalleryBody>,
+) -> Result<Json<Value>, AppError> {
+    let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &slug, &user).await?;
+    set_settings(&state.db, campaign.id, body.enabled, body.votes_per_voter).await?;
     Ok(Json(json!({ "saved": true })))
 }
 
@@ -225,7 +237,7 @@ pub async fn results(
     Path(slug): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &slug, &user).await?;
-    let rows = standings(&state, campaign.id).await?;
+    let rows = standings(&state.db, campaign.id).await?;
     Ok(Json(json!({ "campaign": campaign.name, "results": rows })))
 }
 
@@ -242,9 +254,9 @@ pub async fn gallery_page(
         .bind(cid)
         .fetch_one(&state.db)
         .await?;
-    let (enabled, per_voter) = settings(&state, cid).await?;
+    let (enabled, per_voter) = settings(&state.db, cid).await?;
     let rows = if enabled {
-        standings(&state, cid).await?
+        standings(&state.db, cid).await?
     } else {
         vec![]
     };

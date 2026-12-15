@@ -8244,6 +8244,97 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         );
     }
 
+    // ── gallery_results + set_gallery: the judged-contest MCP door ────────────
+    // A judged contest is `campaign_gallery_settings` + `campaign_gallery_votes`. The REST console
+    // arm is PUT /campaigns/{slug}/gallery and GET /campaigns/{slug}/gallery/results; these two
+    // tools call the SAME `campaign_gallery::settings` / `standings` / `set_settings` functions,
+    // so the door and the console can never disagree.
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_gallery_results",
+                "A campaign's judged-contest gallery: whether voting is open, the per-person vote cap, and the ranked tally (entry, entrant first name, votes). The ONE server function the REST gallery/results handler calls too, so the two surfaces can never disagree.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": { "campaign": { "type": "string", "description": "campaign id or slug" } },
+                "required": ["campaign"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.to_string();
+                    let campaign = campaign_ref(&pool, account, &ident).await?;
+                    let (enabled, per_voter) =
+                        crate::campaign_gallery::settings(&pool, campaign.id)
+                            .await
+                            .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let rows = crate::campaign_gallery::standings(&pool, campaign.id)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    Ok(json!({
+                        "campaign": { "id": campaign.id, "slug": campaign.slug, "name": campaign.name },
+                        "enabled": enabled,
+                        "votes_per_voter": per_voter,
+                        "results": rows,
+                    }))
+                })
+            },
+        );
+    }
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::write(
+                "incentiveswift_set_gallery",
+                "Open or close a campaign's judged-contest gallery and set how many votes each person gets (0 = unlimited). The ONE server function the REST gallery PUT handler calls too.",
+            )
+            .schema(json!({
+                "type": "object",
+                "properties": {
+                    "campaign": { "type": "string", "description": "campaign id or slug" },
+                    "enabled": { "type": "boolean" },
+                    "votes_per_voter": { "type": "integer", "description": "0 = unlimited" }
+                },
+                "required": ["campaign", "enabled"],
+                "additionalProperties": false
+            })),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let ident = ctx.str_arg(&args, "campaign")?.to_string();
+                    let campaign = campaign_ref(&pool, account, &ident).await?;
+                    let enabled = args
+                        .get("enabled")
+                        .and_then(|v| v.as_bool())
+                        .ok_or_else(|| ToolError::Invalid("enabled must be a boolean".into()))?;
+                    let per_voter = args
+                        .get("votes_per_voter")
+                        .and_then(|v| v.as_i64())
+                        .unwrap_or(1);
+                    crate::campaign_gallery::set_settings(
+                        &pool,
+                        campaign.id,
+                        enabled,
+                        per_voter as i32,
+                    )
+                    .await
+                    .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    Ok(json!({
+                        "campaign": { "id": campaign.id, "slug": campaign.slug, "name": campaign.name },
+                        "enabled": enabled,
+                        "votes_per_voter": per_voter,
+                        "saved": true,
+                    }))
+                })
+            },
+        );
+    }
+
     // ── list_tablets: the kiosk door (kanban t_3afd8d6a) ────────────────────────────────────────
     // Read-only: every tablet this account enrolled, with the campaign it shows and when it was
     // last seen. Calls the SAME function the Tablets screen uses, so the door and the console can
