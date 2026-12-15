@@ -1135,7 +1135,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <a href="#api-keys">API Keys</a> · <a href="#site-config">Site Config</a> · <a href="#settings">Settings</a> ·
     <a href="#feedback">Feedback</a> · <a href="#support-tickets">Support Tickets</a> ·
     <a href="#workspaces">Workspaces</a> · <a href="#domains">Domains</a> · <a href="#surfaces">Surfaces</a> ·
-    <a href="#libraries">Libraries &amp; Content</a> · <a href="#rules">Rules &amp; eligibility</a> · <a href="#gallery">Judged contests</a> ·
+    <a href="#libraries">Library &amp; Content</a> · <a href="#rules">Rules &amp; eligibility</a> · <a href="#gallery">Judged contests</a> ·
     <a href="#quiz-versions">Quiz versions</a> · <a href="#quiz-builder">Quiz builder</a> · <a href="#points-and-rewards">Points &amp; rewards</a> · <a href="#integrations">Integration Center</a>
   </p>
 </div>
@@ -1740,11 +1740,12 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </section>
 
 <section id="libraries">
-  <h2 class="sec-title"><span class="sec-num">S46</span> 📚 Libraries &amp; Content</h2>
+  <h2 class="sec-title"><span class="sec-num">S46</span> 📚 Library &amp; Content</h2>
   <div class="card">
-    <p>The Libraries are the account’s own stock cupboard: anything you would type more than once lives here once and is <strong>picked</strong>, never retyped. Every workspace inside your account draws from the same libraries. They sit in <strong>My Workspace → Libraries</strong> (for everyday users) and in the admin menu under <strong>Libraries &amp; Content</strong>, straight after Audience &amp; Comms.</p>
+    <p>This section is your account’s stock cupboard of reusable words, pictures and links, so nothing is typed twice.</p>
+    <p>The Library is the account’s own stock cupboard: anything you would type more than once lives here once and is <strong>picked</strong>, never retyped. Every workspace inside your account draws from the same libraries. They sit in <strong>My Workspace → Library</strong> (for everyday users) and in the admin menu under <strong>Library &amp; Content</strong>, straight after Audience &amp; Comms.</p>
     <ul>
-      <li><strong>Legal</strong> — your campaign rules, privacy policy and reward terms, written once per document kind, plus an acknowledgement line. Portfolio and admin accounts link to the one shared legal page (<code>/legal</code>); every other account opens the text as a pop-up at the point of use, so no page is ever created for a campaign or a reward. Edit here and every item that has not been overridden shows the new text (each save bumps the document’s version).</li>
+      <li><strong>Legal</strong> — one terms-and-FAQ banner per reward type (the terms text and its Q&amp;A list live inside the same banner), plus an acknowledgement line. Any campaign, reward, email or SMS carries the merge token <code>{{terms}}</code> (or <code>{{legal}}</code>) and the server fills in the current text at the moment it is shown. Portfolio and admin accounts link to the one shared legal page (<code>/legal</code>); every other account opens the text as a pop-up at the point of use, so no page is ever created for a campaign or a reward. Edit here and every item that has not been overridden shows the new text (each save bumps the document’s version).</li>
       <li><strong>Media</strong> — reward art, logos and banners, with the image stored in the database. Upload a picture, then <em>Swap image</em> on it to replace it everywhere it is used (a reward’s art, the sender logo, a banner).</li>
       <li><strong>Messages</strong> — reward messages, email subjects and SMS wording. In the reward editor, pick a saved message and its subject and body fill the reward.</li>
       <li><strong>Questions</strong> — reusable quiz questions with their scoring: each answer carries its points and tags. In the Quiz builder, pick one from <em>Pick from question library…</em> (it arrives with its answers and points; you then choose where each answer goes), or <em>Save to question library</em> to reuse the question you are editing in the next quiz.</li>

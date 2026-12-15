@@ -325,10 +325,14 @@ pub async fn list_bank(pool: &PgPool, account: Uuid, bank: &str) -> Result<Value
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string();
+            let terms_json = entry.get("terms").cloned().unwrap_or(Value::Null);
             items.push(json!({
                 "doc_key": ty,
-                "title": entry.get("terms").and_then(|t| t.get("title")).cloned().unwrap_or(Value::Null),
-                "terms": entry.get("terms").cloned().unwrap_or(Value::Null),
+                "title": terms_json.get("title").cloned().unwrap_or(Value::Null),
+                "terms": terms_json,
+                // The banner's FAQ Q&A list, resolved (account default -> sample) — same banner.
+                "faqs": entry.get("faqs").cloned().unwrap_or_else(|| json!([])),
+                "sample_faqs": entry.get("sample_faqs").cloned().unwrap_or_else(|| json!([])),
                 "source": entry.get("source").cloned().unwrap_or(Value::Null),
             }));
         }
@@ -725,6 +729,8 @@ async fn save_legal(pool: &PgPool, account: Uuid, body: &Value) -> Result<Value,
     Ok(json!({
         "doc_key": key,
         "terms": item.get("terms").cloned().unwrap_or(Value::Null),
+        "faqs": item.get("faqs").cloned().unwrap_or_else(|| json!([])),
+        "sample_faqs": item.get("sample_faqs").cloned().unwrap_or_else(|| json!([])),
         "source": item.get("source").cloned().unwrap_or(Value::Null),
     }))
 }

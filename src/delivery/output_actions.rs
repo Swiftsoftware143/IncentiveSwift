@@ -193,6 +193,27 @@ pub async fn execute_output_actions(
                 // Render body with template variables
                 let rendered_body = render_template(body, &payload);
                 let rendered_subject = render_template(subject, &payload);
+                // A `{{terms}}` / `{{legal}}` merge field resolves at render time through the ONE
+                // legal resolver (account default -> pre-populated sample); no redeploy needed.
+                let rt = payload
+                    .get("prize")
+                    .and_then(|p| p.get("label"))
+                    .and_then(|v| v.as_str())
+                    .and_then(crate::rewards::terms::reward_type_of);
+                let rendered_body = crate::rewards::terms::resolve_legal_tokens(
+                    &state.db,
+                    Some(*account_id),
+                    rt,
+                    &rendered_body,
+                )
+                .await;
+                let rendered_subject = crate::rewards::terms::resolve_legal_tokens(
+                    &state.db,
+                    Some(*account_id),
+                    rt,
+                    &rendered_subject,
+                )
+                .await;
 
                 let _ = crate::delivery::sender::send_email(
                     &state.db,
@@ -214,6 +235,20 @@ pub async fn execute_output_actions(
                     .unwrap_or(contact_phone);
                 if !phone.is_empty() {
                     let rendered = render_template(message, &payload);
+                    // SMS legal line: `{{terms}}` / `{{legal}}` / `{{legal_line}}` resolves at
+                    // render time through the one resolver (account default -> sample).
+                    let rt = payload
+                        .get("prize")
+                        .and_then(|p| p.get("label"))
+                        .and_then(|v| v.as_str())
+                        .and_then(crate::rewards::terms::reward_type_of);
+                    let rendered = crate::rewards::terms::resolve_legal_tokens(
+                        &state.db,
+                        Some(*account_id),
+                        rt,
+                        &rendered,
+                    )
+                    .await;
                     let _ = send_sms_via_telnyx(state, account_id, phone, &rendered).await;
                 }
             }

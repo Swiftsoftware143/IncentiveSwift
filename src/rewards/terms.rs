@@ -128,9 +128,9 @@ impl Terms {
         if let Some(x) = s("fee_line") {
             self.fee_line = x;
         }
-        if let Some(x) = s("fee_amount") {
-            self.fee_amount = x;
-        }
+        // `fee_amount` is deliberately NOT applied here: the exact fee number is per-reward DATA
+        // (`rewards.fee_amount`), never a legal-library field (owner 2026-12-15). The terms text
+        // carries the rule in words; the number comes from the reward row at render time.
         if let Some(x) = s("full_terms") {
             self.full_terms = x;
         }
@@ -219,6 +219,160 @@ pub async fn load_faqs(pool: &sqlx::PgPool, reward_type: &str) -> Vec<Value> {
         .collect()
 }
 
+/// An account's FAQ list stored INSIDE the same banner document as its terms (`legal_defaults`).
+/// `None` means the account has not set a list of its own, so the sample still applies.
+fn faqs_from_content(v: &Value) -> Option<Vec<Value>> {
+    let arr = v.get("faqs")?.as_array()?;
+    let out: Vec<Value> = arr
+        .iter()
+        .filter_map(|f| {
+            let q = f
+                .get("question")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let a = f
+                .get("answer")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if q.is_empty() && a.is_empty() {
+                None
+            } else {
+                Some(json!({ "question": q, "answer": a }))
+            }
+        })
+        .collect();
+    Some(out)
+}
+
+/// The FAQ list for a reward type, resolved through the SAME chain as the terms: the account
+/// default's own list (inside its banner document) wins, otherwise the pre-populated sample.
+pub async fn load_faqs_for(
+    pool: &sqlx::PgPool,
+    account_id: Option<Uuid>,
+    reward_type: &str,
+) -> Vec<Value> {
+    if let Some(aid) = account_id {
+        if let Some(v) = load_account_default(pool, aid, reward_type).await {
+            if let Some(list) = faqs_from_content(&v) {
+                return list;
+            }
+        }
+    }
+    load_faqs(pool, reward_type).await
+}
+
+/// The resolved legal banner for ONE reward type (or every active type when none is named) as
+/// plain text: title, short block, fee rule, full terms and the FAQ Q&A list inside it. This is
+/// what a `{{terms}}` / `{{legal}}` merge field renders to.
+pub async fn resolved_legal_text(
+    pool: &sqlx::PgPool,
+    account_id: Option<Uuid>,
+    reward_type: Option<&str>,
+) -> String {
+    let types: Vec<&str> = match reward_type {
+        Some(t) if REWARD_TYPES.contains(&t) => vec![t],
+        _ => REWARD_TYPES.to_vec(),
+    };
+    let mut blocks: Vec<String> = Vec::new();
+    for ty in types {
+        let Some(t) = load_terms_for(pool, account_id, ty).await else {
+            continue;
+        };
+        if !t.is_active {
+            continue;
+        }
+        let mut b = String::new();
+        let title = if t.title.trim().is_empty() {
+            ty.replace('_', " ")
+        } else {
+            t.title.trim().to_string()
+        };
+        b.push_str(&title);
+        b.push('\n');
+        for part in [&t.short_block, &t.fee_line, &t.full_terms] {
+            let p = part.trim();
+            if !p.is_empty() {
+                b.push('\n');
+                b.push_str(p);
+                b.push('\n');
+            }
+        }
+        let faqs = load_faqs_for(pool, account_id, ty).await;
+        if !faqs.is_empty() {
+            b.push_str("\nFrequently asked questions\n");
+            for f in &faqs {
+                let q = f
+                    .get("question")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                let a = f.get("answer").and_then(Value::as_str).unwrap_or("").trim();
+                b.push_str(&format!("Q: {q}\nA: {a}\n"));
+            }
+        }
+        blocks.push(b.trim().to_string());
+    }
+    blocks.join("\n\n")
+}
+
+/// The SHORT legal line for SMS / consent text: the always-visible short block plus the fee rule
+/// in words (no exact number — that is per-reward data), for one type or the whole library.
+pub async fn resolved_legal_line(
+    pool: &sqlx::PgPool,
+    account_id: Option<Uuid>,
+    reward_type: Option<&str>,
+) -> String {
+    let types: Vec<&str> = match reward_type {
+        Some(t) if REWARD_TYPES.contains(&t) => vec![t],
+        _ => REWARD_TYPES.to_vec(),
+    };
+    let mut parts: Vec<String> = Vec::new();
+    for ty in types {
+        let Some(t) = load_terms_for(pool, account_id, ty).await else {
+            continue;
+        };
+        if !t.is_active {
+            continue;
+        }
+        for p in [&t.short_block, &t.fee_line] {
+            let p = p.trim();
+            if !p.is_empty() {
+                parts.push(p.to_string());
+            }
+        }
+    }
+    parts.join(" ")
+}
+
+/// THE merge field: a campaign, reward, email, SMS or page stores the TOKEN `{{terms}}` (or
+/// `{{legal}}`, or the short `{{legal_line}}` for an SMS / consent line), never a pasted copy.
+/// Resolved at RENDER time through the one resolver (account default -> pre-populated sample) for
+/// the surface's reward type, or the whole library when the surface names no type. Editing the
+/// account default changes every surface with no redeploy.
+pub async fn resolve_legal_tokens(
+    pool: &sqlx::PgPool,
+    account_id: Option<Uuid>,
+    reward_type: Option<&str>,
+    text: &str,
+) -> String {
+    let mut out = text.to_string();
+    if out.contains("{{terms}}") || out.contains("{{legal}}") {
+        let resolved = resolved_legal_text(pool, account_id, reward_type).await;
+        out = out
+            .replace("{{terms}}", &resolved)
+            .replace("{{legal}}", &resolved);
+    }
+    if out.contains("{{legal_line}}") {
+        let line = resolved_legal_line(pool, account_id, reward_type).await;
+        out = out.replace("{{legal_line}}", &line);
+    }
+    out
+}
+
 /// The customer-facing surface a reward win shows: its type, the custom message, the image (when
 /// one is set) and the terms + FAQ for that type. Used by both `delivery::issue` (the spin
 /// response) and the public claim read — ONE shape, so the two never disagree.
@@ -246,12 +400,26 @@ pub async fn reward_surface(
         Some((aid, p, f)) => (Some(aid), p, f),
         None => (None, false, None),
     };
+    // A reward's custom message stores a TOKEN (`{{terms}}` / `{{legal}}`), never a pasted copy:
+    // the server resolves it here, at render time, for THIS reward's type.
+    let custom_message = match delivery_body.filter(|s| !s.trim().is_empty()) {
+        Some(b) => Some(
+            resolve_legal_tokens(
+                pool,
+                account_id,
+                (!reward_type.is_empty()).then_some(reward_type),
+                &b,
+            )
+            .await,
+        ),
+        None => None,
+    };
     let mut out = json!({
         "reward_type": reward_type,
-        "custom_message": delivery_body.filter(|s| !s.trim().is_empty()),
+        "custom_message": custom_message,
         "image_url": null,
         "is_portfolio": is_portfolio,
-        "fee_amount": fee_amount.filter(|s| !s.trim().is_empty()),
+        "fee_amount": fee_amount.clone().filter(|s| !s.trim().is_empty()),
         "terms": null,
         "faqs": [],
     });
@@ -261,9 +429,17 @@ pub async fn reward_surface(
     if !reward_type.is_empty() {
         // The ONE resolver: account default over the pre-populated sample (CEO rule, bus seq 6129).
         if let Some(t) = load_terms_for(pool, account_id, reward_type).await {
-            out["terms"] = t.to_json();
+            let mut tj = t.to_json();
+            // The exact fee number is THIS reward's own data (owner 2026-12-15) — the terms banner
+            // shows the rule in words and this reward's number beside it.
+            tj["fee_amount"] = json!(fee_amount
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_default());
+            out["terms"] = tj;
         }
-        out["faqs"] = json!(load_faqs(pool, reward_type).await);
+        // The FAQ list lives INSIDE the same banner and resolves through the same chain.
+        out["faqs"] = json!(load_faqs_for(pool, account_id, reward_type).await);
     }
     // The account's SENDER IDENTITY (company name + logo) rides on the same surface: the
     // certificate / result page is one of the places it must appear (kanban t_86868d36). The terms
@@ -320,7 +496,10 @@ pub async fn legal_library(pool: &sqlx::PgPool, account_id: Uuid) -> Vec<Value> 
             "terms": resolved.to_json(),
             "sample": sample.to_json(),
             "source": if has_default { "account" } else { "sample" },
-            "faqs": load_faqs(pool, ty).await,
+            // The FAQ list sits INSIDE the same banner and resolves through the same chain:
+            // the account default's own list wins, otherwise the pre-populated sample.
+            "faqs": load_faqs_for(pool, Some(account_id), ty).await,
+            "sample_faqs": load_faqs(pool, ty).await,
         }));
     }
     terms
@@ -393,7 +572,6 @@ pub async fn save_terms_for(
     let title = pick(&body.title, existing.title);
     let short_block = pick(&body.short_block, existing.short_block);
     let fee_line = pick(&body.fee_line, existing.fee_line);
-    let fee_amount = pick(&body.fee_amount, existing.fee_amount);
     let full_terms = pick(&body.full_terms, existing.full_terms);
     let acknowledgement = pick(&body.acknowledgement, existing.acknowledgement);
     let requires_acknowledgement = body
@@ -401,18 +579,45 @@ pub async fn save_terms_for(
         .unwrap_or(existing.requires_acknowledgement);
     let is_active = body.is_active.unwrap_or(existing.is_active);
 
-    let content = json!({
+    // The FAQ Q&A list lives INSIDE this same banner document (ONE banner per reward type, never
+    // loose FAQ rows). A present `faqs` list replaces the ACCOUNT'S own list; an absent one keeps
+    // whatever the account already stored (the sample keeps applying when it stored none). The
+    // shared sample (`reward_faqs`) is NEVER written from an account save — every other account
+    // still reads it as the pre-populated fallback.
+    let faqs_value: Option<Value> = match &body.faqs {
+        Some(list) => {
+            let cleaned: Vec<Value> = list
+                .iter()
+                .filter_map(|f| {
+                    let q = f.question.trim();
+                    let a = f.answer.trim();
+                    if q.is_empty() && a.is_empty() {
+                        None
+                    } else {
+                        Some(json!({ "question": q, "answer": a }))
+                    }
+                })
+                .collect();
+            Some(json!(cleaned))
+        }
+        None => load_account_default(pool, account_id, rt)
+            .await
+            .and_then(|v| v.get("faqs").cloned()),
+    };
+
+    let mut content = json!({
         "title": title,
         "short_block": short_block,
         "fee_line": fee_line,
-        "fee_amount": fee_amount,
         "full_terms": full_terms,
         "acknowledgement": acknowledgement,
         "requires_acknowledgement": requires_acknowledgement,
         "is_active": is_active,
     });
+    if let Some(f) = faqs_value {
+        content["faqs"] = f;
+    }
 
-    let mut tx = pool.begin().await?;
     sqlx::query(
         "INSERT INTO legal_defaults (account_id, item_key, content, updated_at) \
          VALUES ($1, $2, $3, now()) \
@@ -422,28 +627,8 @@ pub async fn save_terms_for(
     .bind(account_id)
     .bind(item_key(rt))
     .bind(content.to_string())
-    .execute(&mut *tx)
+    .execute(pool)
     .await?;
-
-    if let Some(faqs) = &body.faqs {
-        sqlx::query("DELETE FROM reward_faqs WHERE reward_type = $1")
-            .bind(rt)
-            .execute(&mut *tx)
-            .await?;
-        for (i, f) in faqs.iter().enumerate() {
-            sqlx::query(
-                "INSERT INTO reward_faqs (reward_type, question, answer, sort_order) \
-                 VALUES ($1,$2,$3,$4)",
-            )
-            .bind(rt)
-            .bind(f.question.trim())
-            .bind(f.answer.trim())
-            .bind(i as i32)
-            .execute(&mut *tx)
-            .await?;
-        }
-    }
-    tx.commit().await?;
 
     Ok(json!({ "ok": true, "reward_type": rt, "source": "account" }))
 }
@@ -708,7 +893,7 @@ pub async fn legal_page(
         } else {
             t.title.clone()
         };
-        let faqs = load_faqs(&state.db, ty).await;
+        let faqs = load_faqs_for(&state.db, tenant, ty).await;
         let mut faq_html = String::new();
         for f in &faqs {
             let q = f.get("question").and_then(Value::as_str).unwrap_or("");

@@ -904,7 +904,7 @@ label.opt:hover{border-color:var(--brand)}
         html += '</div>';
       }
       html += '</div>';
-      pendingClaim = { code: rcode, requiresAck: !!(rterms && rterms.requires_acknowledgement), termsText: (rterms && rterms.full_terms) || '' };
+      pendingClaim = { code: rcode, requiresAck: !!(rterms && rterms.requires_acknowledgement), termsText: (rterms && rterms.full_terms) || '', faqs: rfaqs };
     }
     // The participant's OWN campaign referral link (kanban t_ad98b6ab) — the producer the
     // campaign-scoped referral loop never had. Sharing it makes the click count, and credits this
@@ -959,7 +959,7 @@ label.opt:hover{border-color:var(--brand)}
   // Regular (non-portfolio) accounts open the full terms in this modal; portfolio/admin accounts
   // link to the served /legal page instead. Both show the SAME database text — only the
   // presentation differs, keyed off accounts.is_portfolio.
-  function openTermsModal(text) {
+  function openTermsModal(text, faqs) {
     var m = document.getElementById('claimTermsModal');
     if (!m) {
       m = document.createElement('div');
@@ -973,7 +973,16 @@ label.opt:hover{border-color:var(--brand)}
       m.addEventListener('click', function (ev) { if (ev.target === m) { m.style.display = 'none'; } });
       document.getElementById('claimTermsClose').addEventListener('click', function () { m.style.display = 'none'; });
     }
-    document.getElementById('claimTermsBody').innerHTML = escapeHtml(text || '').replace(/\n/g, '<br>');
+    var bodyHtml = escapeHtml(text || '').replace(/\n/g, '<br>');
+    // The FAQ Q&A list lives INSIDE the same banner: the pop-up shows terms + FAQ together.
+    if (faqs && faqs.length) {
+      bodyHtml += '<div style="margin-top:12px;border-top:1px solid #e2e8f0;padding-top:10px"><strong style="font-size:13px;color:#0f172a">Frequently asked questions</strong>';
+      for (var qi = 0; qi < faqs.length; qi++) {
+        bodyHtml += '<p style="margin:8px 0 0"><strong>' + escapeHtml(faqs[qi].question || '') + '</strong><br>' + escapeHtml(faqs[qi].answer || '') + '</p>';
+      }
+      bodyHtml += '</div>';
+    }
+    document.getElementById('claimTermsBody').innerHTML = bodyHtml;
     m.style.display = 'flex';
   }
 
@@ -1008,7 +1017,7 @@ label.opt:hover{border-color:var(--brand)}
     if (!pendingClaim) { return; }
     var termsLink = document.getElementById('termsLink');
     if (termsLink) {
-      termsLink.addEventListener('click', function (ev) { ev.preventDefault(); openTermsModal(pendingClaim.termsText); });
+      termsLink.addEventListener('click', function (ev) { ev.preventDefault(); openTermsModal(pendingClaim.termsText, pendingClaim.faqs); });
     }
     var claimBtn = document.getElementById('claimBtn');
     if (claimBtn) {

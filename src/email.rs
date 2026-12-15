@@ -189,6 +189,21 @@ pub async fn render_email(
         None => send_inline(to, template_type, vars, app_name, app_url).await?,
     };
 
+    // A legal merge field (`{{terms}}` / `{{legal}}`) resolves through the ONE resolver at render
+    // time (account default -> pre-populated sample), keyed by the reward type the vars name.
+    let rt_src = vars
+        .get("reward_type")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| vars.get("prize_name").and_then(|v| v.as_str()))
+        .or_else(|| vars.get("reward_name").and_then(|v| v.as_str()));
+    let rt = rt_src.and_then(crate::rewards::terms::reward_type_of);
+    let subject = crate::rewards::terms::resolve_legal_tokens(pool, account_id, rt, &subject).await;
+    let text_body =
+        crate::rewards::terms::resolve_legal_tokens(pool, account_id, rt, &text_body).await;
+    let html_body =
+        crate::rewards::terms::resolve_legal_tokens(pool, account_id, rt, &html_body).await;
+
     // The account's branding — or, when they have configured none, this app's own identity — opens
     // both parts of the message.
     let (text_body, html_body) = with_branding_header(Some(&branding), text_body, html_body);

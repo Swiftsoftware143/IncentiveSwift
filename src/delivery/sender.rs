@@ -490,6 +490,18 @@ pub async fn send_template_by_type(
     let body = row.html_body.or(row.body).unwrap_or_default();
     let subject = render_template(&subject, vars);
     let body = render_template(&body, vars);
+    // `{{terms}}` / `{{legal}}` merge fields resolve at render time through the ONE legal resolver
+    // (account default -> pre-populated sample), keyed by the reward type the vars name.
+    let rt_src = vars
+        .get("reward_type")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| vars.get("prize_name").and_then(|v| v.as_str()))
+        .or_else(|| vars.get("reward_name").and_then(|v| v.as_str()));
+    let rt = rt_src.and_then(crate::rewards::terms::reward_type_of);
+    let subject =
+        crate::rewards::terms::resolve_legal_tokens(pool, Some(account_id), rt, &subject).await;
+    let body = crate::rewards::terms::resolve_legal_tokens(pool, Some(account_id), rt, &body).await;
 
     // A queued row carries ONE body column and [`send_email`] puts it in both parts, so the header
     // is painted onto that body once and both parts of the message inherit it. An empty/body-less

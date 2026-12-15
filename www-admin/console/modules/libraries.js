@@ -364,7 +364,10 @@ const LegalView = () => {
       const d = await API.get('/library/legal');
       st.items = d.items || []; st.loaded = true;
       const dr = {};
-      (st.items || []).forEach(it => { dr[it.doc_key] = Object.assign({ doc_key: it.doc_key }, it.terms || {}); });
+      (st.items || []).forEach(it => {
+        // ONE banner per reward type: the terms text and the FAQ Q&A list live in the same document.
+        dr[it.doc_key] = Object.assign({ doc_key: it.doc_key }, it.terms || {}, { faqs: (it.faqs || []).map(f => ({ question: f.question || '', answer: f.answer || '' })) });
+      });
       st.drafts = dr;
     } catch (e) { st.msg = { kind: 'err', text: e.message }; }
     renderApp();
@@ -373,6 +376,21 @@ const LegalView = () => {
   const TITLES = { vacation_incentive: 'Vacation incentive terms', dining_voucher: 'Dining voucher terms', hotel_savings_card: 'Hotel savings card terms' };
   const setField = (k, field, value) => {
     const d = Object.assign({}, st.drafts[k] || { doc_key: k }); d[field] = value;
+    st.drafts = Object.assign({}, st.drafts, { [k]: d }); renderApp();
+  };
+  const setFaq = (k, i, field, value) => {
+    const d = Object.assign({}, st.drafts[k] || { doc_key: k });
+    const list = (d.faqs || []).map((f, n) => n === i ? Object.assign({}, f, { [field]: value }) : f);
+    d.faqs = list; st.drafts = Object.assign({}, st.drafts, { [k]: d }); renderApp();
+  };
+  const addFaq = (k) => {
+    const d = Object.assign({}, st.drafts[k] || { doc_key: k });
+    d.faqs = (d.faqs || []).concat([{ question: '', answer: '' }]);
+    st.drafts = Object.assign({}, st.drafts, { [k]: d }); renderApp();
+  };
+  const removeFaq = (k, i) => {
+    const d = Object.assign({}, st.drafts[k] || { doc_key: k });
+    d.faqs = (d.faqs || []).filter((_, n) => n !== i);
     st.drafts = Object.assign({}, st.drafts, { [k]: d }); renderApp();
   };
   const save = async (k) => {
@@ -385,8 +403,8 @@ const LegalView = () => {
     } catch (e) { st.msg = { kind: 'err', text: e.message }; st.busy = ''; renderApp(); }
   };
   return html`<div>
-    <div class="mb-4"><h2 class="text-xl font-bold">Legal library</h2>
-      <p class="text-sm text-gray-500">Your legal text stored ONCE for the account. Portfolio and admin accounts link to the one shared legal page (<a class="underline" href="/legal" target="_blank" rel="noopener">/legal</a>); every other account opens the text as a pop-up at the point of use. Edit here and every surface that has not overridden the field follows — no redeploy, no page per campaign or reward.</p></div>
+    <div class="mb-4"><h2 class="text-xl font-bold">Legal &amp; FAQ library</h2>
+      <p class="text-sm text-gray-500">Your legal text and its FAQ stored ONCE per reward type (one banner each) for the account. Portfolio and admin accounts link to the one shared legal page (<a class="underline" href="/legal" target="_blank" rel="noopener">/legal</a>); every other account opens the text as a pop-up at the point of use. Edit here and every surface that carries the <code>{{terms}}</code> / <code>{{legal}}</code> merge field follows at render time — no redeploy, no page per campaign or reward.</p></div>
     ${Msg(st.msg)}
     ${(st.items || []).map(it => {
       const k = it.doc_key; const d = st.drafts[k] || {};
@@ -396,9 +414,8 @@ const LegalView = () => {
           <span class="text-xs ${it.source === 'account' ? 'text-green-700' : 'text-gray-400'}">${it.source === 'account' ? 'your account default' : 'pre-filled sample'}</span>
         </div>
         <label class="text-xs text-gray-500 block">Title<input class="input w-full mb-2" value=${d.title || ''} onInput=${ev => setField(k, 'title', ev.target.value)} /></label>
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-2 mb-2">
-          <label class="text-xs text-gray-500">Fee line<input class="input w-full" value=${d.fee_line || ''} onInput=${ev => setField(k, 'fee_line', ev.target.value)} /></label>
-          <label class="text-xs text-gray-500">Fee amount<input class="input w-full" value=${d.fee_amount || ''} onInput=${ev => setField(k, 'fee_amount', ev.target.value)} /></label>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2 mb-2">
+          <label class="text-xs text-gray-500">Fee rule (in words — the exact fee number lives on each reward)<input class="input w-full" value=${d.fee_line || ''} onInput=${ev => setField(k, 'fee_line', ev.target.value)} /></label>
           <label class="text-xs text-gray-500">Short block<input class="input w-full" value=${d.short_block || ''} onInput=${ev => setField(k, 'short_block', ev.target.value)} /></label>
         </div>
         <label class="text-xs text-gray-500 block">Full terms
@@ -407,7 +424,16 @@ const LegalView = () => {
           <input class="input w-full mb-2" value=${d.acknowledgement || ''} onInput=${ev => setField(k, 'acknowledgement', ev.target.value)} /></label>
         <label class="flex items-center gap-2 text-xs text-gray-600 mb-2"><input type="checkbox" checked=${!!d.requires_acknowledgement}
           onChange=${ev => setField(k, 'requires_acknowledgement', ev.target.checked)} /> require the tick-box before claiming</label>
-        <button class="btn btn-primary btn-sm" disabled=${st.busy === k} onClick=${() => save(k)}>${st.busy === k ? 'Saving…' : 'Save terms'}</button>
+        <div class="border-t mt-3 pt-3">
+          <div class="text-xs font-semibold text-gray-600 mb-1">FAQ — inside this same banner</div>
+          ${(d.faqs || []).map((f, i) => html`<div class="grid grid-cols-1 md:grid-cols-2 gap-2 mb-1">
+            <input class="input w-full" placeholder="Question" value=${f.question || ''} onInput=${ev => setFaq(k, i, 'question', ev.target.value)} />
+            <div class="flex gap-1"><textarea rows="2" class="w-full border rounded p-1 text-sm" placeholder="Answer" value=${f.answer || ''} onInput=${ev => setFaq(k, i, 'answer', ev.target.value)}></textarea>
+              <button type="button" class="btn btn-sm" title="Remove this question" onClick=${() => removeFaq(k, i)}>✕</button></div>
+          </div>`)}
+          <button type="button" class="btn btn-sm mb-2" onClick=${() => addFaq(k)}>+ Add question</button>
+        </div>
+        <button class="btn btn-primary btn-sm" disabled=${st.busy === k} onClick=${() => save(k)}>${st.busy === k ? 'Saving…' : 'Save banner'}</button>
       </div>`;
     })}
     ${(st.items || []).length === 0 ? html`<div class="text-sm text-gray-400">No legal documents yet.</div>` : null}

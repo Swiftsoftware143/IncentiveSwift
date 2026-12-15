@@ -754,7 +754,14 @@ async fn append_terms(
     body: String,
     html: String,
 ) -> (String, String, String) {
-    let Some(rt) = terms::reward_type_of(&job.reward_name) else {
+    let rt_of = terms::reward_type_of(&job.reward_name);
+    // A merge field in the mail (`{{terms}}` / `{{legal}}`) resolves at render time through the ONE
+    // resolver — for this reward's type when it has one, else the whole legal library.
+    let subject =
+        terms::resolve_legal_tokens(&state.db, Some(job.tenant_id), rt_of, &subject).await;
+    let body = terms::resolve_legal_tokens(&state.db, Some(job.tenant_id), rt_of, &body).await;
+    let html = terms::resolve_legal_tokens(&state.db, Some(job.tenant_id), rt_of, &html).await;
+    let Some(rt) = rt_of else {
         return (subject, body, html);
     };
     // The ONE resolver, so an account default edited in the console reaches the email with no
@@ -763,7 +770,9 @@ async fn append_terms(
         return (subject, body, html);
     };
     let mut block = String::new();
-    for line in [&t.short_block, &t.fee_line, &t.fee_amount] {
+    // The terms text explains the RULE in words; the exact number is per-reward data and is read
+    // from the reward row below, never from the shared legal text.
+    for line in [&t.short_block, &t.fee_line] {
         let l = line.trim();
         if !l.is_empty() {
             block.push_str(l);
