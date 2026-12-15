@@ -100,6 +100,10 @@ pub mod iqs_validation;
 /// The in-store tablet kiosk (kanban t_3afd8d6a). Declared here as well as in `main.rs` so the lib
 /// and bin carry the same module tree — the MCP door's `list_tablets` tool calls its shared read.
 pub mod kiosk;
+/// Account-level LIBRARY BANKS (kanban t_86868d36): questions, media, messages, destinations,
+/// plus the sender identity. Declared here as well as in `main.rs` so the lib and bin carry the
+/// same module tree — the MCP door's library tools call the same functions.
+pub mod library;
 mod lifecycle_emails;
 mod login_throttle;
 /// The MCP door (10 read-only tools over the customer's own data, scoped to the account that owns
