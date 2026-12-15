@@ -353,55 +353,64 @@ const DestinationsView = () => {
 };
 
 /* ── LEGAL ─────────────────────────────────────────────────────────────────────────────────── */
-const LEGAL_DOCS = [
-  { key: 'campaign_rules', label: 'Campaign rules', hint: 'The rules an entrant reads for a campaign.' },
-  { key: 'privacy_policy', label: 'Privacy policy', hint: 'How the account handles a participant\u2019s data.' },
-  { key: 'reward_terms', label: 'Reward terms', hint: 'The terms shown with a reward at the point of claim.' },
-  { key: 'acknowledgement', label: 'Acknowledgement line', hint: 'The sentence shown beside the tick-box / submit button.' },
-];
+// The legal library IS the account-default level of the one resolver (`legal_defaults`, is69):
+// one document per reward type (vacation incentive, dining voucher, hotel savings card) that the
+// result page, the reward email and /legal all read. Portfolio/admin accounts link to the one
+// shared page /legal; every other account opens the same text as a pop-up at the point of use.
 const LegalView = () => {
-  const st = viewState('library-legal', { docs: {}, loaded: false, msg: null, busy: '', keys: LEGAL_DOCS });
+  const st = viewState('library-legal', { items: [], loaded: false, msg: null, busy: '', drafts: {} });
   const load = async () => {
     try {
       const d = await API.get('/library/legal');
-      const m = {}; (d.items || []).forEach(it => { m[it.doc_key] = it; });
-      st.docs = m; st.loaded = true;
+      st.items = d.items || []; st.loaded = true;
+      const dr = {};
+      (st.items || []).forEach(it => { dr[it.doc_key] = Object.assign({ doc_key: it.doc_key }, it.terms || {}); });
+      st.drafts = dr;
     } catch (e) { st.msg = { kind: 'err', text: e.message }; }
     renderApp();
   };
   if (!st.loaded) { st.loaded = true; load(); }
-  const doc = (k) => st.docs[k] || { doc_key: k, title: '', body: '', ack_line: '', version: 0 };
-  const setDoc = (k, field, value) => { const d = Object.assign({}, doc(k)); d[field] = value; st.docs = Object.assign({}, st.docs, { [k]: d }); renderApp(); };
+  const TITLES = { vacation_incentive: 'Vacation incentive terms', dining_voucher: 'Dining voucher terms', hotel_savings_card: 'Hotel savings card terms' };
+  const setField = (k, field, value) => {
+    const d = Object.assign({}, st.drafts[k] || { doc_key: k }); d[field] = value;
+    st.drafts = Object.assign({}, st.drafts, { [k]: d }); renderApp();
+  };
   const save = async (k) => {
-    const d = doc(k);
+    const d = st.drafts[k] || { doc_key: k };
     st.busy = k; st.msg = null; renderApp();
     try {
-      const r = await API.post('/library/legal', { doc_key: k, title: d.title, body: d.body, ack_line: d.ack_line });
-      st.docs = Object.assign({}, st.docs, { [k]: r.item });
-      st.msg = { kind: 'ok', text: 'Saved (version ' + r.item.version + ').' };
-    } catch (e) { st.msg = { kind: 'err', text: e.message }; }
-    st.busy = ''; renderApp();
+      await API.post('/library/legal', Object.assign({}, d, { doc_key: k }));
+      st.msg = { kind: 'ok', text: 'Saved. Every point of use (result page, reward email, the legal page) now shows this text.' };
+      await load();
+    } catch (e) { st.msg = { kind: 'err', text: e.message }; st.busy = ''; renderApp(); }
   };
   return html`<div>
     <div class="mb-4"><h2 class="text-xl font-bold">Legal library</h2>
-      <p class="text-sm text-gray-500">Your legal text, stored ONCE for the whole account. Portfolio and admin accounts link to the one shared legal page (<a class="underline" href="/legal" target="_blank" rel="noopener">/legal</a>); every other account opens this text as a pop-up at the point of use — no page is created per campaign or reward.</p></div>
+      <p class="text-sm text-gray-500">Your legal text stored ONCE for the account. Portfolio and admin accounts link to the one shared legal page (<a class="underline" href="/legal" target="_blank" rel="noopener">/legal</a>); every other account opens the text as a pop-up at the point of use. Edit here and every surface that has not overridden the field follows — no redeploy, no page per campaign or reward.</p></div>
     ${Msg(st.msg)}
-    ${LEGAL_DOCS.map(k => html`<div class="card p-4 mb-3">
-      <div class="flex items-center justify-between mb-1">
-        <div class="font-semibold">${k.label}</div>
-        <div class="text-xs text-gray-400">${doc(k.key).version ? 'version ' + doc(k.key).version : 'not set'}</div>
-      </div>
-      <div class="text-xs text-gray-500 mb-2">${k.hint}</div>
-      <label class="text-xs text-gray-500 block">Title<input class="input w-full mb-2" value=${doc(k.key).title || ''}
-        onInput=${ev => setDoc(k.key, 'title', ev.target.value)} /></label>
-      ${k.key === 'acknowledgement' ? html`<label class="text-xs text-gray-500 block">Acknowledgement line
-        <input class="input w-full mb-2" value=${doc(k.key).ack_line || ''} onInput=${ev => setDoc(k.key, 'ack_line', ev.target.value)} />
-        <textarea rows="3" class="w-full border rounded p-2 text-sm mb-2" value=${doc(k.key).body || ''}
-          onInput=${ev => setDoc(k.key, 'body', ev.target.value)}></textarea></label>` : html`<label class="text-xs text-gray-500 block">Text
-        <textarea rows="6" class="w-full border rounded p-2 text-sm mb-2" value=${doc(k.key).body || ''}
-          onInput=${ev => setDoc(k.key, 'body', ev.target.value)}></textarea></label>`}
-      <button class="btn btn-primary btn-sm" disabled=${st.busy === k.key} onClick=${() => save(k.key)}>${st.busy === k.key ? 'Saving…' : 'Save ' + k.label.toLowerCase()}</button>
-    </div>`)}
+    ${(st.items || []).map(it => {
+      const k = it.doc_key; const d = st.drafts[k] || {};
+      return html`<div class="card p-4 mb-3">
+        <div class="flex items-center justify-between mb-2">
+          <div class="font-semibold">${TITLES[k] || k}</div>
+          <span class="text-xs ${it.source === 'account' ? 'text-green-700' : 'text-gray-400'}">${it.source === 'account' ? 'your account default' : 'pre-filled sample'}</span>
+        </div>
+        <label class="text-xs text-gray-500 block">Title<input class="input w-full mb-2" value=${d.title || ''} onInput=${ev => setField(k, 'title', ev.target.value)} /></label>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-2 mb-2">
+          <label class="text-xs text-gray-500">Fee line<input class="input w-full" value=${d.fee_line || ''} onInput=${ev => setField(k, 'fee_line', ev.target.value)} /></label>
+          <label class="text-xs text-gray-500">Fee amount<input class="input w-full" value=${d.fee_amount || ''} onInput=${ev => setField(k, 'fee_amount', ev.target.value)} /></label>
+          <label class="text-xs text-gray-500">Short block<input class="input w-full" value=${d.short_block || ''} onInput=${ev => setField(k, 'short_block', ev.target.value)} /></label>
+        </div>
+        <label class="text-xs text-gray-500 block">Full terms
+          <textarea rows="5" class="w-full border rounded p-2 text-sm mb-2" value=${d.full_terms || ''} onInput=${ev => setField(k, 'full_terms', ev.target.value)}></textarea></label>
+        <label class="text-xs text-gray-500 block">Acknowledgement line (shown beside the tick-box at claim)
+          <input class="input w-full mb-2" value=${d.acknowledgement || ''} onInput=${ev => setField(k, 'acknowledgement', ev.target.value)} /></label>
+        <label class="flex items-center gap-2 text-xs text-gray-600 mb-2"><input type="checkbox" checked=${!!d.requires_acknowledgement}
+          onChange=${ev => setField(k, 'requires_acknowledgement', ev.target.checked)} /> require the tick-box before claiming</label>
+        <button class="btn btn-primary btn-sm" disabled=${st.busy === k} onClick=${() => save(k)}>${st.busy === k ? 'Saving…' : 'Save terms'}</button>
+      </div>`;
+    })}
+    ${(st.items || []).length === 0 ? html`<div class="text-sm text-gray-400">No legal documents yet.</div>` : null}
   </div>`;
 };
 

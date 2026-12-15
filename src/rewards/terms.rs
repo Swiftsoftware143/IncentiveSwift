@@ -265,18 +265,10 @@ pub async fn reward_surface(
         }
         out["faqs"] = json!(load_faqs(pool, reward_type).await);
     }
-    // The account's OWN reward terms from the Legal library (kanban t_86868d36): stored once for
-    // the account and shown at the point of use (the pop-up, or the shared page for portfolio /
-    // admin accounts). When the account has written none, the platform copy above stands.
-    let account_id: Option<Uuid> = sqlx::query_scalar("SELECT account_id FROM rewards WHERE id = $1")
-        .bind(reward_id)
-        .fetch_optional(pool)
-        .await
-        .ok()
-        .flatten();
+    // The account's SENDER IDENTITY (company name + logo) rides on the same surface: the
+    // certificate / result page is one of the places it must appear (kanban t_86868d36). The terms
+    // themselves already resolved through `load_terms_for` above (account default over sample).
     if let Some(aid) = account_id {
-        // The account's SENDER IDENTITY (company name + logo) rides on the same surface: the
-        // certificate / result page is one of the places it must appear (kanban t_86868d36).
         if let Ok(idn) = crate::library::sender_identity_value(pool, aid).await {
             if let Some(name) = idn.get("brand_name").and_then(|v| v.as_str()) {
                 if !name.trim().is_empty() {
@@ -287,32 +279,6 @@ pub async fn reward_surface(
                 if !logo.trim().is_empty() {
                     out["sender_logo_url"] = json!(logo);
                 }
-            }
-        }
-        if let Some((title, body, ack, version)) =
-            crate::library::account_legal_doc(pool, aid, "reward_terms").await
-        {
-            if !body.trim().is_empty() {
-                let mut t = out["terms"].clone();
-                if !t.is_object() {
-                    t = json!({
-                        "reward_type": reward_type, "title": "", "short_block": "", "fee_line": "",
-                        "fee_amount": "", "full_terms": "", "acknowledgement": "",
-                        "requires_acknowledgement": false, "is_active": true
-                    });
-                }
-                if let Some(o) = t.as_object_mut() {
-                    if !title.trim().is_empty() {
-                        o.insert("title".into(), json!(title));
-                    }
-                    o.insert("full_terms".into(), json!(body));
-                    o.insert("account_version".into(), json!(version));
-                    if !ack.trim().is_empty() {
-                        o.insert("acknowledgement".into(), json!(ack));
-                        o.insert("requires_acknowledgement".into(), json!(true));
-                    }
-                }
-                out["terms"] = t;
             }
         }
     }
@@ -331,27 +297,31 @@ pub async fn list_terms(
     Extension(claims): Extension<Claims>,
 ) -> ApiResult<Json<Value>> {
     let account_id = claims.account_uuid()?;
+    Ok(Json(json!({ "terms": legal_library(&state.db, account_id).await })))
+}
+
+/// The account's legal library, one entry per reward type: the resolved text, the sample it
+/// falls back to, and which one won. Shared by `GET /rewards/terms` and `GET /api/v1/library/legal`.
+pub async fn legal_library(pool: &sqlx::PgPool, account_id: Uuid) -> Vec<Value> {
     let mut terms = Vec::new();
     for ty in REWARD_TYPES {
-        let sample = load_terms(&state.db, ty).await.unwrap_or_else(|| Terms {
+        let sample = load_terms(pool, ty).await.unwrap_or_else(|| Terms {
             reward_type: ty.to_string(),
             is_active: true,
             ..Terms::default()
         });
-        let has_default = load_account_default(&state.db, account_id, ty)
-            .await
-            .is_some();
-        let resolved = load_terms_for(&state.db, Some(account_id), ty)
+        let has_default = load_account_default(pool, account_id, ty).await.is_some();
+        let resolved = load_terms_for(pool, Some(account_id), ty)
             .await
             .unwrap_or_else(|| sample.clone());
         terms.push(json!({
             "terms": resolved.to_json(),
             "sample": sample.to_json(),
             "source": if has_default { "account" } else { "sample" },
-            "faqs": load_faqs(&state.db, ty).await,
+            "faqs": load_faqs(pool, ty).await,
         }));
     }
-    Ok(Json(json!({ "terms": terms })))
+    terms
 }
 
 #[derive(Deserialize, Default)]
@@ -391,11 +361,24 @@ pub async fn put_terms(
             REWARD_TYPES.join(", ")
         )));
     }
+    let v = save_terms_for(&state.db, account_id, &rt, &body).await?;
+    Ok(Json(v))
+}
+
+/// Save ONE reward type's account default in the legal library (`legal_defaults`). THE write
+/// both the Reward Terms & FAQ screen (`PUT /rewards/terms/:type`) and the Libraries → Legal
+/// screen (`POST /api/v1/library/legal`) call, so the two doors can never disagree.
+pub async fn save_terms_for(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+    rt: &str,
+    body: &TermsInput,
+) -> Result<Value, AppError> {
     // Resolve the CURRENT text (account default over sample) so a partial save never drops a field.
-    let existing = load_terms_for(&state.db, Some(account_id), &rt)
+    let existing = load_terms_for(pool, Some(account_id), rt)
         .await
         .unwrap_or_else(|| Terms {
-            reward_type: rt.clone(),
+            reward_type: rt.to_string(),
             is_active: true,
             ..Terms::default()
         });
@@ -427,7 +410,7 @@ pub async fn put_terms(
         "is_active": is_active,
     });
 
-    let mut tx = state.db.begin().await?;
+    let mut tx = pool.begin().await?;
     sqlx::query(
         "INSERT INTO legal_defaults (account_id, item_key, content, updated_at) \
          VALUES ($1, $2, $3, now()) \
@@ -435,14 +418,14 @@ pub async fn put_terms(
              content = EXCLUDED.content, updated_at = now()",
     )
     .bind(account_id)
-    .bind(item_key(&rt))
+    .bind(item_key(rt))
     .bind(content.to_string())
     .execute(&mut *tx)
     .await?;
 
-    if let Some(faqs) = body.faqs {
+    if let Some(faqs) = &body.faqs {
         sqlx::query("DELETE FROM reward_faqs WHERE reward_type = $1")
-            .bind(&rt)
+            .bind(rt)
             .execute(&mut *tx)
             .await?;
         for (i, f) in faqs.iter().enumerate() {
@@ -450,7 +433,7 @@ pub async fn put_terms(
                 "INSERT INTO reward_faqs (reward_type, question, answer, sort_order) \
                  VALUES ($1,$2,$3,$4)",
             )
-            .bind(&rt)
+            .bind(rt)
             .bind(f.question.trim())
             .bind(f.answer.trim())
             .bind(i as i32)
@@ -460,9 +443,7 @@ pub async fn put_terms(
     }
     tx.commit().await?;
 
-    Ok(Json(
-        json!({ "ok": true, "reward_type": rt, "source": "account" }),
-    ))
+    Ok(json!({ "ok": true, "reward_type": rt, "source": "account" }))
 }
 
 // ---------------------------------------------------------------------------

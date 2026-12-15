@@ -8369,7 +8369,7 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         reg = reg.with_fn(
             ToolSpec::read(
                 "incentiveswift_list_library",
-                "List one account-level library bank: questions (reusable quiz questions with their scoring), media (reward art, logos, banners), messages (reward messages, email subjects, SMS wording), destinations (named URLs) or legal (the account's legal documents, one per doc kind). Stored once for the whole account and picked wherever needed.",
+                "List one account-level library bank: questions (reusable quiz questions with their scoring), media (reward art, logos, banners), messages (reward messages, email subjects, SMS wording), destinations (named URLs) or legal (the account's legal defaults, one per reward type). Stored once for the whole account and picked wherever needed.",
             )
             .schema(json!({
                 "type": "object",
@@ -8394,7 +8394,7 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         reg = reg.with_fn(
             ToolSpec::write(
                 "incentiveswift_save_library_item",
-                "Add or edit ONE item in an account-level library bank. 'bank' names the bank (questions | media | messages | destinations | legal). Without an 'id' the item is created; with an 'id' only the fields sent are changed. questions: label, question_text, question_type (single|multi|text), options [{label, points, tags}]. media: name, kind (reward_art|logo|banner|general), alt_text — the image bytes are uploaded on the console. messages: name, kind (reward_message|email_subject|email_body|sms|general), subject, body. destinations: name, kind (url|redirect|claim|review|booking), url, notes. legal: doc_key (campaign_rules|privacy_policy|reward_terms|acknowledgement), title, body, ack_line.",
+                "Add or edit ONE item in an account-level library bank. 'bank' names the bank (questions | media | messages | destinations | legal). Without an 'id' the item is created; with an 'id' only the fields sent are changed. questions: label, question_text, question_type (single|multi|text), options [{label, points, tags}]. media: name, kind (reward_art|logo|banner|general), alt_text — the image bytes are uploaded on the console. messages: name, kind (reward_message|email_subject|email_body|sms|general), subject, body. destinations: name, kind (url|redirect|claim|review|booking), url, notes. legal: doc_key (vacation_incentive|dining_voucher|hotel_savings_card), plus any of title, short_block, fee_line, fee_amount, full_terms, acknowledgement, requires_acknowledgement.",
             )
             .schema(json!({
                 "type": "object",

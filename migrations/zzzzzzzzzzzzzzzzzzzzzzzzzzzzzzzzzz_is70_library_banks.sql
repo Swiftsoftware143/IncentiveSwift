@@ -1,4 +1,4 @@
--- is69 — ACCOUNT-LEVEL LIBRARY BANKS (David 2026-12-15, kanban t_86868d36).
+-- is70 — ACCOUNT-LEVEL LIBRARY BANKS (David 2026-12-15, kanban t_86868d36).
 --
 -- "anything typed more than once lives in an account-level bank and is PICKED, not retyped."
 -- Four banks + the account's own legal documents, all keyed on the ACCOUNT (accounts.id) exactly
@@ -10,8 +10,6 @@
 --                         precedent, is68) and one item can be swapped in one place
 --   library_messages      reward messages, email subjects, SMS wording
 --   library_destinations  named destination URLs (redirect, claim, review, booking)
---   legal_documents       the account's legal text stored ONCE per doc kind (campaign_rules,
---                         privacy_policy, reward_terms, …) with its acknowledgement line
 --
 -- Every statement is idempotent (CREATE TABLE IF NOT EXISTS / IF NOT EXISTS index / guarded ledger
 -- rows) because this app's filename-keyed runner re-runs a file whose ledger row could not be
@@ -81,27 +79,11 @@ CREATE TABLE IF NOT EXISTS public.library_destinations (
 CREATE INDEX IF NOT EXISTS library_destinations_account_idx
     ON public.library_destinations (account_id, lower(name));
 
--- ── 5) Legal documents (one row per account + doc kind) ─────────────────────────────────────────
-CREATE TABLE IF NOT EXISTS public.legal_documents (
-    id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    account_id uuid NOT NULL REFERENCES public.accounts(id) ON DELETE CASCADE,
-    tenant_id  uuid NOT NULL,
-    doc_key    text NOT NULL,
-    title      text NOT NULL DEFAULT '',
-    body       text NOT NULL DEFAULT '',
-    ack_line   text NOT NULL DEFAULT '',
-    version    integer NOT NULL DEFAULT 1,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    updated_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE UNIQUE INDEX IF NOT EXISTS legal_documents_account_key_uidx
-    ON public.legal_documents (account_id, doc_key);
-
 -- ── Tenant attribution follows the account (the is61 reward-bank pattern) ──────────────────────
 DO $$
 DECLARE t text;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['library_questions','library_media','library_messages','library_destinations','legal_documents']
+    FOREACH t IN ARRAY ARRAY['library_questions','library_media','library_messages','library_destinations']
     LOOP
         EXECUTE format('DROP TRIGGER IF EXISTS set_tenant_id ON public.%I', t);
         EXECUTE format('DROP TRIGGER IF EXISTS set_tenant_id_from_account ON public.%I', t);
@@ -115,7 +97,7 @@ END $$;
 DO $$
 DECLARE t text;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['library_questions','library_media','library_messages','library_destinations','legal_documents']
+    FOREACH t IN ARRAY ARRAY['library_questions','library_media','library_messages','library_destinations']
     LOOP
         EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', t);
@@ -132,6 +114,5 @@ INSERT INTO public.tenant_protected_tables (table_name, class, note) VALUES
     ('library_questions',    'DIRECT', 'tenant_id = current_setting(app.tenant_id); accounts keyed on id'),
     ('library_media',        'DIRECT', 'tenant_id = current_setting(app.tenant_id); accounts keyed on id'),
     ('library_messages',     'DIRECT', 'tenant_id = current_setting(app.tenant_id); accounts keyed on id'),
-    ('library_destinations', 'DIRECT', 'tenant_id = current_setting(app.tenant_id); accounts keyed on id'),
-    ('legal_documents',      'DIRECT', 'tenant_id = current_setting(app.tenant_id); accounts keyed on id')
+    ('library_destinations', 'DIRECT', 'tenant_id = current_setting(app.tenant_id); accounts keyed on id')
 ON CONFLICT (table_name) DO NOTHING;

@@ -56,12 +56,9 @@ pub const MESSAGE_KINDS: [&str; 5] = [
     "general",
 ];
 pub const DESTINATION_KINDS: [&str; 5] = ["url", "redirect", "claim", "review", "booking"];
-pub const LEGAL_KEYS: [&str; 4] = [
-    "campaign_rules",
-    "privacy_policy",
-    "reward_terms",
-    "acknowledgement",
-];
+/// The legal library's doc keys are the reward types the ONE resolver already reads
+/// (`crate::rewards::terms::load_terms_for`, is69 legal_defaults) — one store, not two.
+pub const LEGAL_KEYS: [&str; 3] = crate::rewards::terms::REWARD_TYPES;
 
 /// Every authenticated library route. The one public read (media bytes) is mounted in `main.rs`
 /// OUTSIDE this router, beside the reward image, so the claims middleware cannot 401 a mail client.
@@ -315,16 +312,28 @@ pub async fn list_bank(pool: &PgPool, account: Uuid, bank: &str) -> Result<Value
             .fetch_all(pool)
             .await?
         }
-        _ => {
-            sqlx::query(
-                "SELECT doc_key, title, body, ack_line, version, updated_at \
-                   FROM legal_documents WHERE account_id = $1 ORDER BY doc_key",
-            )
-            .bind(account)
-            .fetch_all(pool)
-            .await?
-        }
+        _ => Vec::new(),
     };
+    if bank == "legal" {
+        // The account's legal defaults, resolved through the is69 resolver (same list the Reward
+        // Terms & FAQ screen reads): one entry per reward type, with the sample it falls back to.
+        let mut items = Vec::new();
+        for entry in crate::rewards::terms::legal_library(pool, account).await {
+            let ty = entry
+                .get("terms")
+                .and_then(|t| t.get("reward_type"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            items.push(json!({
+                "doc_key": ty,
+                "title": entry.get("terms").and_then(|t| t.get("title")).cloned().unwrap_or(Value::Null),
+                "terms": entry.get("terms").cloned().unwrap_or(Value::Null),
+                "source": entry.get("source").cloned().unwrap_or(Value::Null),
+            }));
+        }
+        return Ok(json!({ "bank": bank, "count": items.len(), "items": items }));
+    }
     let items: Vec<Value> = rows.iter().map(|r| row_json(&bank, r)).collect();
     Ok(json!({ "bank": bank, "count": items.len(), "items": items }))
 }
@@ -681,29 +690,36 @@ async fn save_destination(
     Ok(row_json("destinations", &row))
 }
 
-/// One legal doc kind per account, written once. Every edit bumps `version`.
+/// Save ONE reward type's account default in the legal library — the SAME function the Reward
+/// Terms & FAQ screen calls (`crate::rewards::terms::save_terms_for`), so there is one store
+/// (`legal_defaults`) and one writer. The body carries `doc_key` (the reward type) plus any of
+/// the terms fields; absent fields keep their resolved value.
 async fn save_legal(pool: &PgPool, account: Uuid, body: &Value) -> Result<Value, AppError> {
     let key = required_text(body.get("doc_key"), "doc_key", 60)?;
-    let doc_key = one_of(&key, &LEGAL_KEYS, "doc_key")?;
-    let title = opt_text(body.get("title"), "title", 300)?.unwrap_or_default();
-    let text = opt_text(body.get("body"), "body", 60000)?.unwrap_or_default();
-    let ack = opt_text(body.get("ack_line"), "ack_line", 600)?.unwrap_or_default();
-    let row = sqlx::query(
-        "INSERT INTO legal_documents (account_id, doc_key, title, body, ack_line) \
-         VALUES ($1, $2, $3, $4, $5) \
-         ON CONFLICT (account_id, doc_key) DO UPDATE SET \
-             title = EXCLUDED.title, body = EXCLUDED.body, ack_line = EXCLUDED.ack_line, \
-             version = legal_documents.version + 1, updated_at = now() \
-         RETURNING doc_key, title, body, ack_line, version, updated_at",
-    )
-    .bind(account)
-    .bind(&doc_key)
-    .bind(&title)
-    .bind(&text)
-    .bind(&ack)
-    .fetch_one(pool)
-    .await?;
-    Ok(row_json("legal", &row))
+    if !LEGAL_KEYS.contains(&key.as_str()) {
+        return Err(AppError::BadRequest(format!(
+            "doc_key must be one of: {}",
+            LEGAL_KEYS.join(", ")
+        )));
+    }
+    let input: crate::rewards::terms::TermsInput = serde_json::from_value(body.clone())
+        .map_err(|e| AppError::BadRequest(format!("could not read the legal document: {e}")))?;
+    crate::rewards::terms::save_terms_for(pool, account, &key, &input).await?;
+    let items = crate::rewards::terms::legal_library(pool, account).await;
+    let item = items
+        .into_iter()
+        .find(|e| {
+            e.get("terms")
+                .and_then(|t| t.get("reward_type"))
+                .and_then(Value::as_str)
+                == Some(key.as_str())
+        })
+        .unwrap_or_else(|| json!({ "doc_key": key }));
+    Ok(json!({
+        "doc_key": key,
+        "terms": item.get("terms").cloned().unwrap_or(Value::Null),
+        "source": item.get("source").cloned().unwrap_or(Value::Null),
+    }))
 }
 
 /// Remove ONE item from a bank (never the account's legal docs: those are edited, one per kind).
@@ -763,24 +779,6 @@ pub async fn set_media_image(
     Ok(row_json("media", &row))
 }
 
-/// The account's OWN legal text for one doc kind, when it has written one. Used by the claim
-/// surface to resolve the account default before the platform copy.
-pub async fn account_legal_doc(
-    pool: &PgPool,
-    account_id: Uuid,
-    doc_key: &str,
-) -> Option<(String, String, String, i32)> {
-    sqlx::query_as::<_, (String, String, String, i32)>(
-        "SELECT title, body, ack_line, version FROM legal_documents \
-          WHERE account_id = $1 AND doc_key = $2",
-    )
-    .bind(account_id)
-    .bind(doc_key)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()
-}
 
 // ---------------------------------------------------------------------------
 // SENDER IDENTITY — the ONE email_branding document (company name / colour / logo)
