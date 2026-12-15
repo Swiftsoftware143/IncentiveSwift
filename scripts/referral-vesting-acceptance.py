@@ -70,16 +70,17 @@ def http(method: str, url: str, body=None, token: str | None = None, raw: bytes 
 
 
 class Db:
-    """The app's own database, reached with the container's own DATABASE_URL and JWT secret."""
+    """The app's own database, reached with the fleet's swift-psql wrapper (role `swift`,
+    BYPASSRLS) so the probe can insert/read/delete its own rows regardless of the tenant RLS
+    policies that now cover accounts/campaigns/contacts. The JWT secret comes from the container."""
 
     def __init__(self, app_container: str) -> None:
-        self.url = subprocess.run(["docker", "exec", app_container, "printenv", "DATABASE_URL"],
-                                  capture_output=True, text=True, check=True).stdout.strip()
         self.secret = subprocess.run(["docker", "exec", app_container, "printenv", "JWT_SECRET"],
                                      capture_output=True, text=True, check=True).stdout.strip()
 
     def q(self, sql: str):
-        out = subprocess.run(["psql", self.url, "-At", "-F", "\x1f", "-v", "ON_ERROR_STOP=1", "-c", sql],
+        out = subprocess.run(["/opt/swift/bin/swift-psql.sh", "incentiveswift",
+                              "-At", "-F", "\x1f", "-v", "ON_ERROR_STOP=1", "-c", sql],
                              capture_output=True, text=True, timeout=90)
         if out.returncode != 0:
             raise SystemExit(f"SQL failed: {out.stderr.strip()[:400]}\n--- {sql[:240]}")
@@ -163,10 +164,10 @@ def main() -> int:
              f"VALUES ('{account_id}', 'Referral Vesting Probe {stamp}', "
              f"'probe-refvest-{stamp}@example.invalid', 'x', 'company_admin', NULL, '{account_id}', "
              f"'{account_id}', '0000', '{HARNESS}')")
-        db.q("INSERT INTO campaigns (id, name, slug, type, status, config, tag_namespace, account_id) "
+        db.q("INSERT INTO campaigns (id, name, slug, type, status, config, tag_namespace, account_id, path) "
              f"VALUES ('{campaign_id}', 'Referral Vesting Probe {stamp}', '{slug}', 'quiz', 'active', "
              '\'{"referrer_points": 25, "block_same_ip": false}\', '
-             f"'{slug}', '{account_id}')")
+             f"'{slug}', '{account_id}', '{slug}')")
         db.q("INSERT INTO contacts (id, first_name, email) VALUES "
              f"('{referrer_id}', 'Referrer', 'probe-referrer-{stamp}@example.invalid'), "
              f"('{friend_id}', 'Friend', '{friend_email}'), "
@@ -342,6 +343,9 @@ def main() -> int:
     finally:
         # Probe rows are named so they sweep; the account cascade takes the rest with it.
         try:
+            # campaign_referrals has NO FK to campaigns (measured: deleting the campaign left the
+            # row dangling), so it must be swept explicitly.
+            db.q(f"DELETE FROM campaign_referrals WHERE campaign_id='{campaign_id}'")
             db.q(f"DELETE FROM campaigns WHERE account_id='{account_id}'")
             db.q("DELETE FROM contacts WHERE id IN ('%s','%s','%s')" % (referrer_id, friend_id, friend2_id))
             db.q(f"DELETE FROM accounts WHERE id='{account_id}'")
