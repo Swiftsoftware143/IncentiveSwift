@@ -737,24 +737,43 @@ pub async fn delete_item(
     id: Uuid,
 ) -> Result<u64, AppError> {
     let bank = bank_name(bank)?;
-    let table = match bank.as_str() {
-        "questions" => "library_questions",
-        "media" => "library_media",
-        "messages" => "library_messages",
-        "destinations" => "library_destinations",
+    // ONE const statement per bank (gate 5d: no run-time-built SQL — the table name is never
+    // interpolated into a statement, it only picks which literal runs).
+    let n = match bank.as_str() {
+        "questions" => {
+            sqlx::query("DELETE FROM library_questions WHERE id = $1 AND account_id = $2")
+                .bind(id)
+                .bind(account)
+                .execute(pool)
+                .await?
+                .rows_affected()
+        }
+        "media" => sqlx::query("DELETE FROM library_media WHERE id = $1 AND account_id = $2")
+            .bind(id)
+            .bind(account)
+            .execute(pool)
+            .await?
+            .rows_affected(),
+        "messages" => sqlx::query("DELETE FROM library_messages WHERE id = $1 AND account_id = $2")
+            .bind(id)
+            .bind(account)
+            .execute(pool)
+            .await?
+            .rows_affected(),
+        "destinations" => {
+            sqlx::query("DELETE FROM library_destinations WHERE id = $1 AND account_id = $2")
+                .bind(id)
+                .bind(account)
+                .execute(pool)
+                .await?
+                .rows_affected()
+        }
         _ => {
             return Err(AppError::BadRequest(
                 "Legal documents are edited in place, one per kind — they are not deleted.".into(),
             ))
         }
     };
-    let sql = format!("DELETE FROM {table} WHERE id = $1 AND account_id = $2");
-    let n = sqlx::query(&sql)
-        .bind(id)
-        .bind(account)
-        .execute(pool)
-        .await?
-        .rows_affected();
     if n == 0 {
         return Err(AppError::NotFound("Not found in your library".into()));
     }
