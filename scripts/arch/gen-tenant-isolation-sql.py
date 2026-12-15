@@ -53,7 +53,28 @@ DIRECT = {
     "coreswift_push_queue": "account_id",
     "loyalty_badges": "account_id",
     "member_badges": "account_id",
+    # Added 2026-12-13 (kanban t_5a0bd4fa re-run): tables created AFTER the first isolation pass
+    # (kiosk, marketing boost, affiliate provisioning) were measured with NO row level security at
+    # all. Every table added since must be classified here — the boot gate now refuses to serve if
+    # a public table is in neither ledger (see tenant_protected_tables below).
+    "kiosk_devices": "account_id",
+    "marketing_boost_config": "account_id",
+    "provision_events": "account_id",
+    # Added 2026-12-15 (kanban t_5a0bd4fa resume): rewards became ACCOUNT-scoped (is61 dropped
+    # its workspace_id) and affiliate_attributions (is64) keys on account_id directly.
+    "rewards": "account_id",
+    "affiliate_attributions": "account_id",
 }
+
+# Tables whose tenant_id MUST stay NULLABLE even when every current row is attributed: the writer
+# inserts the row BEFORE it knows the account, and the account column is filled by a later UPDATE
+# (whose trigger then derives tenant_id). A NOT NULL here would 500 that first write.
+#   * inbound_messages  — legacy rows with a NULL account_id stay unattributed
+#   * provision_events  — the event is written when the affiliate email arrives; account_id is
+#                         resolved later
+#   * kiosk_devices     — an anonymous tablet mints a pending row (no account) and the business
+#                         claims it with a pairing code, which sets account_id
+ALWAYS_NULLABLE = {"inbound_messages", "provision_events", "kiosk_devices", "affiliate_attributions"}
 
 # LEVEL 1 — parent already carries tenant_id (or is `accounts`).
 LEVEL1 = {
@@ -105,6 +126,20 @@ LEVEL1 = {
     "account_erasure_billing_docs": ("erasure_id", "account_erasures"),
     "user_avatars": ("user_id", "accounts"),
     "contact_tags": ("tag_id", "tags"),
+    # Added 2026-12-13 (kanban t_5a0bd4fa re-run): the campaign action/reward and kiosk tables the
+    # 5-gap and kiosk cards created after the first isolation pass.
+    "campaign_abuse_events": ("campaign_id", "campaigns"),
+    "campaign_action_completions": ("campaign_id", "campaigns"),
+    "campaign_actions": ("campaign_id", "campaigns"),
+    "campaign_points_ledger": ("campaign_id", "campaigns"),
+    "campaign_redirects": ("campaign_id", "campaigns"),
+    "campaign_reward_tiers": ("campaign_id", "campaigns"),
+    "kiosk_submissions": ("campaign_id", "campaigns"),
+    "reward_claims": ("campaign_id", "campaigns"),
+    "reward_coupon_pool": ("campaign_id", "campaigns"),
+    "reward_deliveries": ("campaign_id", "campaigns"),
+    "point_redemptions": ("workspace_id", "workspaces"),
+    "reserved_label_grants": ("workspace_id", "workspaces"),
 }
 
 # LEVEL 2 — the parent is itself level-1: its tenant_id is already filled.
@@ -117,6 +152,9 @@ LEVEL2 = {
     "loyalty_rewards_earned": ("member_id", "loyalty_members"),
     "loyalty_milestones_completed": ("member_id", "loyalty_members"),
     "loyalty_secret_code_redemptions": ("member_id", "loyalty_members"),
+    # Added 2026-12-13 (kanban t_5a0bd4fa re-run): a friend row hangs off a referral row, which is
+    # itself level-1 over `campaigns`.
+    "campaign_referral_friends": ("referral_id", "campaign_referrals"),
 }
 
 # Tables that ALREADY carry tenant_id and therefore only need RLS + a policy.
@@ -165,6 +203,7 @@ GLOBAL = {
     "email_templates": "holds BOTH the platform default templates (aid NULL, 41 rows) and per-account ones; RLS would hide the defaults from every tenant",
     "tenant_scope_map": "the parent map this migration installs",
     "tenant_exempt_tables": "the deliberate-exemption list read by the boot gate",
+    "tenant_protected_tables": "the protected-table ledger this migration emits; read by the boot gate",
     "rls_probes": "cross-tenant test instrument (two columns, no customer data)",
 }
 
@@ -186,10 +225,15 @@ def psql(url: str, sql: str) -> str:
     return out.stdout.strip()
 
 
-HEADER = """-- zzzz_tenant_isolation.sql — tenant separation AT THE DATABASE (kanban t_5a0bd4fa).
--- (Renamed from 20261209_tenant_isolation.sql: it must sort LAST — it ALTERs tables that the
---  zz_*/zzz_* migrations create AFTER a 20261209 name, so an early position could not build the
---  schema from zero. Sorting last also guarantees the boot gate's census sees the final set.)
+HEADER = """-- Tenant separation AT THE DATABASE (kanban t_5a0bd4fa) — GENERATED FILE, do not hand-edit.
+-- Emitted by scripts/arch/gen-tenant-isolation-sql.py. The first pass shipped as
+-- migrations/zzzz_tenant_isolation.sql; a later table anywhere in the schema forces a RE-EMIT into
+-- a NEW file sorting last (the migration ledger keys on filename, so an applied file can never pick
+-- up a table added afterwards — that is exactly how 17 tables shipped without RLS on 2026-12-13).
+-- (The first pass was renamed from 20261209_tenant_isolation.sql: it must sort LAST — it ALTERs
+--  tables that the zz_*/zzz_* migrations create AFTER a 20261209 name, so an early position could
+--  not build the schema from zero. Sorting last also guarantees the boot gate's census sees the
+--  final set.)
 --
 -- WHY THE DATABASE AND NOT ONLY THE HANDLERS
 --   `WHERE account_id = $1` in every query is one forgotten WHERE away from a breach. The backstop
@@ -302,20 +346,63 @@ COMMENT ON TABLE public.tenant_scope_map IS
 -- `ALTER TABLE public.tenant_exempt_tables DISABLE ROW LEVEL SECURITY` and a CREATE placed after
 -- its first reader made the file unbuildable from zero (relation does not exist).
 -- The boot gate (src/db/scope.rs::boot_gate) refuses to serve if a table with a tenant_id column
--- is NOT protected, unless it is listed here WITH a reason. Two tables qualify:
---   * users          — the legacy tenant-hierarchy login, keyed on tenants.id (not on accounts.id)
---   * knowledge_base — global help content; its tenant_id is NULL on every row
+-- is NOT protected, unless it is listed here WITH a reason.
 CREATE TABLE IF NOT EXISTS public.tenant_exempt_tables (
     table_name text PRIMARY KEY,
     reason text NOT NULL
 );
 COMMENT ON TABLE public.tenant_exempt_tables IS
     'Tables that carry tenant_id but are deliberately GLOBAL. Read by the boot gate; every row needs a reason.';
-INSERT INTO public.tenant_exempt_tables (table_name, reason) VALUES
-    ('users', 'legacy tenant-hierarchy login keyed on tenants.id, not on accounts.id'),
-    ('knowledge_base', 'global help content (tenant_id NULL on every row)')
-ON CONFLICT (table_name) DO UPDATE SET reason = EXCLUDED.reason;
 """)
+
+    exempt_rows = ",\n".join(
+        f"    ('{esc(t)}', '{esc(reason)}')" for t, reason in sorted(GLOBAL.items())
+    )
+    exempt_names = ", ".join(f"'{esc(t)}'" for t in sorted(GLOBAL))
+    out.append(
+        "INSERT INTO public.tenant_exempt_tables (table_name, reason) VALUES\n"
+        f"{exempt_rows}\n"
+        "ON CONFLICT (table_name) DO UPDATE SET reason = EXCLUDED.reason;\n"
+        f"-- The ledger is generated, so drop rows for tables that no longer exist (a rename must not\n"
+        f"-- leave a stale exemption the boot gate would honour).\n"
+        f"DELETE FROM public.tenant_exempt_tables WHERE table_name NOT IN ({exempt_names});\n"
+    )
+
+    out.append("""
+-- ── the protected ledger: the closed vocabulary the boot gate enforces ─────────────────────
+-- WHY A LEDGER AND NOT ONLY THE PER-TABLE FLAGS
+--   The first isolation pass (2026-12-09) covered every table that existed that day. Seventeen
+--   tables were created AFTERWARDS by later features (campaign actions/rewards, kiosk, marketing
+--   boost, affiliate provisioning) and shipped with NO row level security — the census looked
+--   green because the gate only inspected tables that already carried `tenant_id`. A table that
+--   is BORN without the column is invisible to that check. This ledger closes the class: every
+--   public table must be EITHER protected (this table) OR a documented global (tenant_exempt_tables),
+--   and src/db/scope.rs::boot_gate refuses to serve if any table is in neither.
+CREATE TABLE IF NOT EXISTS public.tenant_protected_tables (
+    table_name text PRIMARY KEY,
+    class text NOT NULL,
+    note text
+);
+COMMENT ON TABLE public.tenant_protected_tables IS
+    'Every tenant-scoped table + its class (DIRECT/LEVEL1/LEVEL2/EXISTING/ROOT/PROBE). Generated; read by the boot gate.';
+""")
+
+    ledger = [("accounts", "ROOT"), ("rls_probes", "PROBE")]
+    ledger += [(t, "DIRECT") for t in DIRECT]
+    ledger += [(t, "LEVEL1") for t in LEVEL1]
+    ledger += [(t, "LEVEL2") for t in LEVEL2]
+    ledger += [(t, "EXISTING") for t in EXISTING_TENANT]
+    ledger_rows = ",\n".join(
+        f"    ('{esc(t)}', '{cls}', "
+        f"'{esc('tenant_id = current_setting(app.tenant_id); accounts keyed on id')}')"
+        for t, cls in sorted(ledger))
+    ledger_names = ", ".join(f"'{esc(t)}'" for t, _ in sorted(ledger))
+    out.append(
+        "INSERT INTO public.tenant_protected_tables (table_name, class, note) VALUES\n"
+        f"{ledger_rows}\n"
+        "ON CONFLICT (table_name) DO UPDATE SET class = EXCLUDED.class, note = EXCLUDED.note;\n"
+        f"DELETE FROM public.tenant_protected_tables WHERE table_name NOT IN ({ledger_names});\n"
+    )
 
     for tbl, col in sorted(DIRECT.items()):
         out.append(f"ALTER TABLE public.{tbl} ADD COLUMN IF NOT EXISTS tenant_id uuid;")
@@ -342,6 +429,11 @@ ON CONFLICT (table_name) DO UPDATE SET reason = EXCLUDED.reason;
     for ln in unattributed:
         nullable.add(ln.split(":")[0])
     for tbl in sorted(set(DIRECT) | set(LEVEL1) | set(LEVEL2)):
+        if tbl in ALWAYS_NULLABLE:
+            out.append(f"-- {tbl}: tenant_id stays NULLABLE BY DESIGN (the writer inserts before the account is\n"
+                       f"--           known and a later UPDATE fills it; ALWAYS_NULLABLE in the generator).\n"
+                       f"--           Fail-closed still holds: an unattributed row is invisible to every tenant.\n")
+            continue
         if tbl in nullable:
             out.append(f"-- {tbl}: legacy rows with no owning account stay NULL and INVISIBLE to every tenant\n"
                        f"--           (the policy matches nothing); visible only in the service scope.\n")

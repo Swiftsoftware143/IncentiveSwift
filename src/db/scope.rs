@@ -239,6 +239,39 @@ pub async fn boot_gate(pool: &PgPool, app_role: &str) -> Result<(), String> {
         ));
     }
 
+    // 4. CLOSED VOCABULARY (2026-12-13, same card; re-landed 2026-12-15). The census above only
+    //    inspects tables that ALREADY carry `tenant_id`, so a table BORN WITHOUT the column is
+    //    invisible to it — measured: seventeen tables (campaign actions/rewards, kiosk, marketing
+    //    boost, affiliate provisioning) were created after the first pass and served with no row
+    //    level security at all, while this gate reported a clean database. The generated migration
+    //    emits `tenant_protected_tables` (scoped) and `tenant_exempt_tables` (documented globals); a
+    //    public table in NEITHER refuses the boot, so the next feature that adds one cannot ship
+    //    unprotected without failing here first.
+    let unclassified: Vec<(String,)> = sqlx::query_as(
+        "SELECT c.relname::text FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname = 'public' AND c.relkind = 'r'
+            AND NOT EXISTS (SELECT 1 FROM public.tenant_protected_tables p
+                             WHERE p.table_name = c.relname)
+            AND NOT EXISTS (SELECT 1 FROM public.tenant_exempt_tables e
+                             WHERE e.table_name = c.relname)
+          ORDER BY 1",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("tenant gate: cannot census the tenant ledgers: {e}"))?;
+    if !unclassified.is_empty() {
+        problems.push(format!(
+            "public tables that are neither tenant-protected nor a documented global — classify \
+             each one in scripts/arch/gen-tenant-isolation-sql.py and re-emit the migration: {}",
+            unclassified
+                .iter()
+                .map(|r| r.0.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+
     let probe: Option<String> = sqlx::query_scalar("SELECT to_regclass('public.rls_probes')::text")
         .fetch_one(pool)
         .await

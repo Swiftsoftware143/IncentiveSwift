@@ -57,7 +57,8 @@ n=$(psql "$APP_URL" -tA -c "SET app.tenant_id = '$TA'; SELECT count(*) FROM rls_
 # ── 2. tenant A inserts a row for tenant B ─────────────────────────────────────────────────────
 out=$(psql "$APP_URL" -v ON_ERROR_STOP=1 -tA -c "SET app.tenant_id = '$TA'; INSERT INTO rls_probes (tenant_id, note) VALUES ('$TB', 'cross-tenant-write')" 2>&1)
 if printf '%s' "$out" | grep -qi "row-level security\|new row violates\|permission denied"; then
-  ok "tenant A INSERTing for tenant B -> refused ($(printf '%s' "$out" | head -1 | cut -c1-80))"
+  why=$(printf '%s' "$out" | grep -i "row-level security\|new row violates\|permission denied" | head -1 | cut -c1-90)
+  ok "tenant A INSERTing for tenant B -> refused ($why)"
 else
   bad "tenant A INSERTing for tenant B" "INSERT was not refused: ${out:0:120}"
   psql "$OWNER_URL" -q -c "DELETE FROM rls_probes WHERE note = 'cross-tenant-write'" >/dev/null 2>&1
@@ -86,7 +87,31 @@ n=$(psql "$APP_URL" -tA -c "SET app.service = 'on'; SELECT count(*) FROM campaig
 all=$(psql "$OWNER_URL" -tA -c "select count(*) from campaigns")
 [ "$n" = "$all" ] && ok "service scope sees every campaign ($n)" || bad "service scope campaign count" "saw $n, table has $all"
 
-# ── 6. the role itself ────────────────────────────────────────────────────────────────────────
+# ── 6. a table created AFTER the first isolation pass (2026-12-13 re-run) ──────────────────────
+# The gap this leg exists for: the first pass covered the tables that existed on 2026-12-09 and the
+# census only inspected tables that already carried tenant_id, so 17 tables born later served with
+# no RLS at all. This leg fails if that class comes back on one of them.
+NEW_TABLE="${NEW_TABLE:-kiosk_submissions}"
+n=$(psql "$APP_URL" -tA -c "SET app.tenant_id = '$TA'; SELECT count(*) FROM $NEW_TABLE WHERE tenant_id = '$TB'" 2>&1 | tail -1)
+[ "$n" = "0" ] && ok "tenant A reading tenant B's $NEW_TABLE -> 0 rows" || bad "tenant A reading tenant B's $NEW_TABLE" "$n"
+rls=$(psql "$OWNER_URL" -tA -c "select relrowsecurity::text||'/'||relforcerowsecurity::text from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relname='$NEW_TABLE'")
+[ "$rls" = "true/true" ] && ok "$NEW_TABLE has ENABLE+FORCE RLS (post-2026-12-09 table)" || bad "$NEW_TABLE RLS flags" "$rls"
+
+# ── 7. the closed vocabulary: every public table is protected or a documented global ───────────
+orphans=$(psql "$APP_URL" -tA -c "select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r' and not exists (select 1 from tenant_protected_tables p where p.table_name=c.relname) and not exists (select 1 from tenant_exempt_tables e where e.table_name=c.relname)" 2>&1)
+[ "$orphans" = "0" ] && ok "every public table is in a ledger (protected or documented global)" || bad "unclassified public tables" "$orphans"
+expected=$(psql "$OWNER_URL" -tA -c "select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r' and c.relrowsecurity and c.relforcerowsecurity")
+listed=$(psql "$OWNER_URL" -tA -c "select count(*) from tenant_protected_tables p join pg_class c on c.relname=p.table_name join pg_namespace n on n.oid=c.relnamespace and n.nspname='public' where c.relrowsecurity and c.relforcerowsecurity")
+[ "$listed" = "$expected" ] && ok "the protected ledger matches the RLS-forced tables ($listed)" || bad "protected ledger vs live RLS" "ledger $listed, live $expected"
+
+# The gate must be able to FAIL: plant an unclassified table, prove the gate's own query sees it,
+# then drop it. A gate that cannot fire is not a gate.
+psql "$OWNER_URL" -q -c "CREATE TABLE IF NOT EXISTS public.zz_unclassified_probe (id int)" >/dev/null 2>&1
+ngate=$(psql "$APP_URL" -tA -c "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND NOT EXISTS (SELECT 1 FROM public.tenant_protected_tables p WHERE p.table_name=c.relname) AND NOT EXISTS (SELECT 1 FROM public.tenant_exempt_tables e WHERE e.table_name=c.relname)" 2>&1)
+psql "$OWNER_URL" -q -c "DROP TABLE IF EXISTS public.zz_unclassified_probe" >/dev/null 2>&1
+[ "$ngate" = "1" ] && ok "boot gate CAN fail: a table in neither ledger is counted (planted then dropped)" || bad "boot gate closed-vocabulary check" "expected 1 unclassified, saw: $ngate"
+
+# ── 8. the role itself ────────────────────────────────────────────────────────────────────────
 row=$(psql "$APP_URL" -tA -F'|' -c "select current_user, rolsuper, rolbypassrls from pg_roles where rolname = current_user")
 [ "$(printf '%s' "$row" | cut -d'|' -f2-)" = "f|f" ] && ok "app role $row is NOT superuser and NOT bypassrls" || bad "app role attributes" "$row"
 owned=$(psql "$APP_URL" -tA -c "select count(*) from pg_class c join pg_roles r on r.oid = c.relowner where r.rolname = current_user and c.relkind='r'")
