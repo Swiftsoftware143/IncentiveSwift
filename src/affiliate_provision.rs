@@ -1126,22 +1126,23 @@ mod tests {
 
     #[test]
     fn money_event_body_carries_the_attributed_affiliate_inline() {
-        let affiliate = "11111111-1111-4111-8111-111111111111";
+        let affiliate = Uuid::new_v4();
+        let event_id = Uuid::new_v4();
         let body = money_event_body(
             "probe-attributed@example.invalid",
-            Some(affiliate),
+            Some(&affiliate.to_string()),
             "Pro",
             49.0,
-            "00000000-0000-4000-8000-000000000000",
+            &event_id.to_string(),
         );
         // The affiliate id travels INLINE and is exactly the one this product attributed.
-        assert_eq!(body["affiliate_id"], affiliate);
+        assert_eq!(body["affiliate_id"], affiliate.to_string());
         // The rest of the settled shape is unchanged.
         assert_eq!(body["source_app"], "incentiveswift");
         assert_eq!(body["email"], "probe-attributed@example.invalid");
         assert_eq!(body["plan_name"], "Pro");
         assert_eq!(body["plan_price"], 49.0);
-        assert_eq!(body["event_id"], "00000000-0000-4000-8000-000000000000");
+        assert_eq!(body["event_id"], event_id.to_string());
         // Exactly the six settled keys — no other affiliate, no extra field.
         let expected_keys = vec![
             "source_app",
@@ -1164,12 +1165,13 @@ mod tests {
 
     #[test]
     fn money_event_body_carries_affiliate_id_null_when_unattributed() {
+        let event_id = Uuid::new_v4();
         let body = money_event_body(
             "probe-unattributed@example.invalid",
             None,
             "Pro",
             49.0,
-            "00000000-0000-4000-8000-000000000000",
+            &event_id.to_string(),
         );
         // The key is PRESENT and null — never omitted — so the receiver can distinguish
         // "unattributed" from a malformed sender.
