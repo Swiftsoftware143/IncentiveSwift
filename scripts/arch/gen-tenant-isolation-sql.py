@@ -64,6 +64,8 @@ DIRECT = {
     # its workspace_id) and affiliate_attributions (is64) keys on account_id directly.
     "rewards": "account_id",
     "affiliate_attributions": "account_id",
+    # Added 2026-12-15 (is69): the per-account legal library resolver keys on account_id directly.
+    "legal_defaults": "account_id",
 }
 
 # Tables whose tenant_id MUST stay NULLABLE even when every current row is attributed: the writer
@@ -155,6 +157,8 @@ LEVEL2 = {
     # Added 2026-12-13 (kanban t_5a0bd4fa re-run): a friend row hangs off a referral row, which is
     # itself level-1 over `campaigns`.
     "campaign_referral_friends": ("referral_id", "campaign_referrals"),
+    # Added 2026-12-15 (is68): a reward's image hangs off the reward row, which carries tenant_id.
+    "reward_images": ("reward_id", "rewards"),
 }
 
 # Tables that ALREADY carry tenant_id and therefore only need RLS + a policy.
@@ -183,6 +187,8 @@ GLOBAL = {
     "available_providers": "provider catalogue",
     "integration_provider_presets": "provider catalogue",
     "integration_catalogue": "the Integration Center's provider catalogue — the five connectable providers, platform-wide",
+    "reward_terms": "shared per-reward-type terms copy (one row per reward type, platform-wide sample; per-account overrides live in legal_defaults)",
+    "reward_faqs": "customer-facing FAQ rows hanging off the shared reward_terms copy",
     "features": "feature catalogue",
     "tier_features": "plan catalogue join",
     "plans": "public price list",
