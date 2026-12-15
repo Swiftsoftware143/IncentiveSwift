@@ -626,7 +626,7 @@ pub async fn save_terms_for(
     )
     .bind(account_id)
     .bind(item_key(rt))
-    .bind(content.to_string())
+    .bind(content)
     .execute(pool)
     .await?;
 
