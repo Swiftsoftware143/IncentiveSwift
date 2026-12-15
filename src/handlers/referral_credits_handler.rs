@@ -93,18 +93,9 @@ pub async fn get_credits(
     .await?;
 
     let mut credits = Vec::with_capacity(rows.len());
-    let mut pending = 0i64;
-    let mut vested = 0i64;
-    let mut reversed = 0i64;
     for r in rows {
         let status: String = r.get("status");
         let kind: String = r.get("kind");
-        match status.as_str() {
-            "pending" => pending += 1,
-            "vested" => vested += 1,
-            "reversed" => reversed += 1,
-            _ => {}
-        }
         // Both columns are NULLABLE with live NULLs: decode as Option, never as String (a NULL row
         // would panic the whole API process in a panic=abort binary — gate rule 5).
         let first = r.get::<Option<String>, _>("first_name").unwrap_or_default();
@@ -151,6 +142,9 @@ pub async fn get_credits(
         }));
     }
 
+    let (pending, vested, reversed, total) =
+        referral_vesting::credit_counts(&state.db, campaign.id).await?;
+
     Ok(Json(json!({
         "campaign_slug": campaign.slug,
         "trigger": trigger,
@@ -167,7 +161,7 @@ pub async fn get_credits(
                 "detail": "Faster, riskier: a referral pays on arrival, before any money changes hands.",
             }
         ],
-        "counts": { "pending": pending, "vested": vested, "reversed": reversed, "total": credits.len() },
+        "counts": { "pending": pending, "vested": vested, "reversed": reversed, "total": total },
         "credits": credits,
         "guide": "A referral earns its credit only when the payment path records a verified purchase \
                   for the friend — a signed provider delivery, or a sale you record here. Until then \

@@ -48,6 +48,26 @@ pub fn trigger_label(trigger: &str) -> &'static str {
     }
 }
 
+/// The pending / vested / reversed / total counts for one campaign's referral-credit ledger.
+/// The ONE server function both the REST list (`referral_credits_handler::get_credits`) and the
+/// MCP door (`incentiveswift_referral_credit_counts`) call, so the two surfaces can never disagree.
+pub async fn credit_counts(
+    pool: &sqlx::PgPool,
+    campaign_id: Uuid,
+) -> Result<(i64, i64, i64, i64), AppError> {
+    let row = sqlx::query(
+        "SELECT count(*) FILTER (WHERE status = 'pending'), \
+                count(*) FILTER (WHERE status = 'vested'), \
+                count(*) FILTER (WHERE status = 'reversed'), \
+                count(*) \
+         FROM referral_credits WHERE campaign_id = $1",
+    )
+    .bind(campaign_id)
+    .fetch_one(pool)
+    .await?;
+    Ok((row.get(0), row.get(1), row.get(2), row.get(3)))
+}
+
 /// One purchase/refund fact, as read off a provider delivery or an operator form.
 pub struct Purchase<'a> {
     pub account_id: Uuid,

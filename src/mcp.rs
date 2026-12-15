@@ -500,6 +500,48 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         );
     }
 
+    // 4b ── referral_credit_counts ─────────────────────────────────────────────
+    {
+        let pool = pool.clone();
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_referral_credit_counts",
+                "Pending vs vested referral-credit counts for one campaign (waiting / credited / \
+                 reversed / total rows). The ONE server function the REST referral-credits list \
+                 calls too, so the two surfaces can never disagree.",
+            ),
+            move |ctx, args| {
+                let pool = pool.clone();
+                Box::pin(async move {
+                    let id = ctx.uuid_arg(&args, "campaign_id")?;
+                    let owner: Uuid =
+                        sqlx::query_scalar("SELECT account_id FROM campaigns WHERE id = $1")
+                            .bind(id)
+                            .fetch_optional(&pool)
+                            .await
+                            .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                            .ok_or(ToolError::NotFound)?;
+                    // The 404-not-403 rule: a foreign campaign answers not_found.
+                    ctx.require_scope(owner)?;
+
+                    // The ONE server function the REST handler calls too — no second implementation.
+                    let (pending, vested, reversed, total) =
+                        crate::referral_vesting::credit_counts(&pool, id)
+                            .await
+                            .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+
+                    Ok(json!({
+                        "campaign_id": id,
+                        "pending": pending,
+                        "vested": vested,
+                        "reversed": reversed,
+                        "total": total,
+                    }))
+                })
+            },
+        );
+    }
+
     // 5 ── list_scans ─────────────────────────────────────────────────────────
     {
         let pool = pool.clone();
