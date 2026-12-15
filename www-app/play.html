@@ -186,6 +186,9 @@ label.opt:hover{border-color:var(--brand)}
   // place where a customer is standing in front of you while the wifi is down.
   var KIOSK = /(?:^|[?&])kiosk=1(?:&|$)/.test(window.location.search);
   var KIOSK_TOKEN_KEY = 'iw_kiosk_token';
+  // Reward bank claim state (kanban t_bdb1eb18 follow-on): set by render() when a reward-bank win
+  // arrives, read by the claim/terms wiring below.
+  var pendingClaim = null;
   function kioskToken() {
     if (!KIOSK) { return null; }
     try { return localStorage.getItem(KIOSK_TOKEN_KEY); } catch (e) { return null; }
@@ -837,6 +840,61 @@ label.opt:hover{border-color:var(--brand)}
     if (data && data.redemption_code) {
       html += '<div class="code">Your code: <b>' + escapeHtml(data.redemption_code) + '</b></div>';
     }
+    // Reward bank (kanban t_bdb1eb18 follow-on): a reward-bank win carries the ONE reward config —
+    // its image, the custom message, the "what to know before you claim" block (fee line), the
+    // Terms link, the FAQ under it, and (for a vacation incentive) the acknowledgement tick that
+    // the claim refuses without. All of this text is served from the database, never baked here.
+    if (data && data.delivery && data.delivery.reward_bank) {
+      var rb = data.delivery.reward_bank;
+      var rcode = rb.code || (data.redemption_code || '');
+      var rterms = rb.terms || null;
+      html += '<div style="margin-top:16px;padding:14px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;text-align:left">';
+      html += '<div style="display:flex;align-items:center;gap:12px;margin-bottom:10px">';
+      if (rb.image_url) {
+        html += '<img src="' + escapeHtml(rb.image_url) + '" alt="' + escapeHtml(rb.reward_name || 'reward') + '" style="height:64px;width:64px;object-fit:cover;border-radius:10px;border:1px solid #e2e8f0">';
+      } else {
+        html += '<div style="height:64px;width:64px;border-radius:10px;border:1px dashed #cbd5e1;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:26px;background:#fff">&#127873;</div>';
+      }
+      html += '<div><div style="font-size:16px;font-weight:700;color:#0f172a">' + escapeHtml(rb.reward_name || 'Your reward') + '</div>';
+      if (rb.custom_message) { html += '<div style="font-size:13px;color:#334155;margin-top:2px">' + escapeHtml(rb.custom_message) + '</div>'; }
+      html += '</div></div>';
+      if (rterms) {
+        html += '<div style="border-top:1px dashed #cbd5e1;padding-top:10px;margin-top:4px">';
+        html += '<div style="font-size:13px;font-weight:700;color:#0f172a">What to know before you claim</div>';
+        if (rterms.short_block) { html += '<p style="font-size:13px;color:#334155;margin:6px 0 0">' + escapeHtml(rterms.short_block) + '</p>'; }
+        var feeIsOptIn = rterms.fee_line && String(rterms.fee_line).indexOf('Check the box') === 0;
+        if (rterms.fee_line && !feeIsOptIn) {
+          html += '<p style="font-size:13px;color:#334155;margin:6px 0 0">' + escapeHtml(rterms.fee_line) + (rterms.fee_amount ? ' <strong>' + escapeHtml(rterms.fee_amount) + '</strong>' : '') + '</p>';
+        }
+        if (rterms.full_terms) {
+          if (rb.is_portfolio) {
+            html += '<div style="margin-top:8px"><a href="/legal?type=' + encodeURIComponent(rb.reward_type || '') + '" target="_blank" rel="noopener" style="font-size:13px;color:#4f46e5;text-decoration:underline">Terms</a></div>';
+          } else {
+            html += '<div style="margin-top:8px"><a href="#" id="termsLink" style="font-size:13px;color:#4f46e5;text-decoration:underline">Terms</a></div>';
+          }
+        }
+        var rfaqs = rb.faqs || [];
+        if (rfaqs.length) {
+          html += '<details style="margin-top:10px;font-size:13px;color:#334155"><summary style="cursor:pointer;color:#4f46e5">FAQ</summary><div style="margin-top:6px">';
+          for (var fi = 0; fi < rfaqs.length; fi++) {
+            html += '<p style="margin:8px 0 0"><strong>' + escapeHtml(rfaqs[fi].question) + '</strong><br>' + escapeHtml(rfaqs[fi].answer) + '</p>';
+          }
+          html += '</div></details>';
+        }
+        html += '<div id="claimZone" style="margin-top:10px;border-top:1px dashed #cbd5e1;padding-top:10px">';
+        if (rterms.requires_acknowledgement && rterms.acknowledgement) {
+          html += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;color:#334155;margin-bottom:6px"><input type="checkbox" id="ackBox" style="margin-top:2px"> <span>' + escapeHtml(rterms.acknowledgement) + '</span></label>';
+        }
+        if (feeIsOptIn) {
+          html += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;color:#334155;margin-bottom:6px"><input type="checkbox" id="feeBox" style="margin-top:2px"> <span>' + escapeHtml(rterms.fee_line) + (rterms.fee_amount ? ' <strong>' + escapeHtml(rterms.fee_amount) + '</strong>' : '') + '</span></label>';
+        }
+        html += '<div style="margin-top:8px"><button type="button" id="claimBtn" style="padding:8px 14px;border:0;border-radius:8px;background:#4f46e5;color:#fff;font-weight:600;cursor:pointer">Claim this reward</button> <span id="claimMsg" style="font-size:12px;color:#334155;margin-left:8px"></span></div>';
+        html += '</div>';
+        html += '</div>';
+      }
+      html += '</div>';
+      pendingClaim = { code: rcode, requiresAck: !!(rterms && rterms.requires_acknowledgement), termsText: (rterms && rterms.full_terms) || '' };
+    }
     // The participant's OWN campaign referral link (kanban t_ad98b6ab) — the producer the
     // campaign-scoped referral loop never had. Sharing it makes the click count, and credits this
     // visitor when a friend enters through it. Only the response can say the link, so nothing is
@@ -874,6 +932,7 @@ label.opt:hover{border-color:var(--brand)}
         }
       });
     }
+    wireRewardClaim();
     if (data && data.redirect_url) {
       setTimeout(function () { window.location.href = data.redirect_url; }, 1800);
     }
@@ -883,6 +942,67 @@ label.opt:hover{border-color:var(--brand)}
     return String(s).replace(/[&<>"']/g, function (c) {
       return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
     });
+  }
+
+  // ── Reward terms modal + claim (kanban t_bdb1eb18 follow-on) ─────────────────────────────────
+  // Regular (non-portfolio) accounts open the full terms in this modal; portfolio/admin accounts
+  // link to the served /legal page instead. Both show the SAME database text — only the
+  // presentation differs, keyed off accounts.is_portfolio.
+  function openTermsModal(text) {
+    var m = document.getElementById('claimTermsModal');
+    if (!m) {
+      m = document.createElement('div');
+      m.id = 'claimTermsModal';
+      m.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.55);display:none;align-items:center;justify-content:center;z-index:99999;padding:16px';
+      m.innerHTML = '<div style="background:#fff;border-radius:12px;max-width:560px;max-height:80vh;overflow:auto;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,0.25)">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong style="font-size:15px;color:#0f172a">Terms</strong>' +
+        '<button type="button" id="claimTermsClose" style="border:0;background:none;font-size:22px;cursor:pointer;color:#64748b;line-height:1">&times;</button></div>' +
+        '<div id="claimTermsBody" style="font-size:13px;color:#334155;line-height:1.55"></div></div>';
+      document.body.appendChild(m);
+      m.addEventListener('click', function (ev) { if (ev.target === m) { m.style.display = 'none'; } });
+      document.getElementById('claimTermsClose').addEventListener('click', function () { m.style.display = 'none'; });
+    }
+    document.getElementById('claimTermsBody').innerHTML = escapeHtml(text || '').replace(/\n/g, '<br>');
+    m.style.display = 'flex';
+  }
+
+  function submitClaim(pc) {
+    if (!pc || !pc.code) { return; }
+    var msg = document.getElementById('claimMsg');
+    var ack = document.getElementById('ackBox');
+    var fee = document.getElementById('feeBox');
+    var acknowledged = ack ? ack.checked : true;
+    var pay = fee ? fee.checked : false;
+    fetch(window.location.origin + '/api/v1/reward-claim/' + encodeURIComponent(pc.code), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ acknowledged: acknowledged, pay_activation_fee: pay })
+    }).then(function (r) {
+      return r.json().then(function (d) { return { ok: r.ok, d: d }; }).catch(function () { return { ok: r.ok, d: {} }; });
+    }).then(function (res) {
+      if (res.ok) {
+        if (msg) { msg.textContent = 'Claimed ✓'; msg.style.color = '#16a34a'; }
+        var btn = document.getElementById('claimBtn');
+        if (btn) { btn.disabled = true; btn.textContent = 'Claimed'; }
+      } else {
+        if (msg) { msg.textContent = (res.d && (res.d.error || res.d.message)) || 'Please tick the acknowledgement first.'; msg.style.color = '#dc2626'; }
+      }
+    }).catch(function () {
+      if (msg) { msg.textContent = 'Could not reach the claim service — please try again.'; msg.style.color = '#dc2626'; }
+    });
+  }
+
+  // Wire the terms modal + claim button for a reward-bank win (the HTML was just painted).
+  function wireRewardClaim() {
+    if (!pendingClaim) { return; }
+    var termsLink = document.getElementById('termsLink');
+    if (termsLink) {
+      termsLink.addEventListener('click', function (ev) { ev.preventDefault(); openTermsModal(pendingClaim.termsText); });
+    }
+    var claimBtn = document.getElementById('claimBtn');
+    if (claimBtn) {
+      claimBtn.addEventListener('click', function () { submitClaim(pendingClaim); });
+    }
   }
 
   // ---------------------------------------------------------------------------

@@ -31,6 +31,7 @@
 
 pub mod delivery;
 pub mod marketing_boost;
+pub mod terms;
 
 use crate::access::claims::{claims_middleware, Claims};
 use crate::error::{ApiResult, AppError};
@@ -38,7 +39,7 @@ use crate::state::AppState;
 use axum::{
     extract::{Path, Query, State},
     middleware,
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
     Extension, Json, Router,
 };
 use serde::Deserialize;
@@ -55,6 +56,12 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/deliveries/:id/deny", post(deny_delivery))
         .route("/integrations", get(list_integrations))
         .route("/tiers", get(list_tiers).post(attach_tier))
+        .route("/terms", get(terms::list_terms))
+        .route("/terms/:type", put(terms::put_terms))
+        .route(
+            "/:id/image",
+            post(terms::upload_reward_image).delete(terms::delete_reward_image),
+        )
         .route("/:id", patch(update_reward).delete(delete_reward))
         .route("/:id/test", post(test_delivery))
         .layer(middleware::from_fn_with_state(
@@ -101,10 +108,13 @@ async fn active_workspace(
 }
 
 fn reward_json(r: &sqlx::postgres::PgRow) -> Value {
+    let id: Uuid = r.get("id");
+    let name: String = r.get("name");
+    let has_image: bool = r.get("has_image");
     json!({
-        "id": r.get::<Uuid, _>("id"),
+        "id": id,
         "account_id": r.get::<Uuid, _>("account_id"),
-        "name": r.get::<String, _>("name"),
+        "name": name,
         "kind": r.get::<String, _>("kind"),
         "value_cents": r.get::<i32, _>("value_cents"),
         "points_price": r.get::<Option<i32>, _>("points_price"),
@@ -120,6 +130,9 @@ fn reward_json(r: &sqlx::postgres::PgRow) -> Value {
         "auto_deliver": r.get::<bool, _>("auto_deliver"),
         "is_active": r.get::<bool, _>("is_active"),
         "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        "reward_type": terms::reward_type_of(&name).unwrap_or(""),
+        "has_image": has_image,
+        "image_url": has_image.then(|| terms::image_url(id)),
     })
 }
 
@@ -135,9 +148,11 @@ async fn reward_row(
         "SELECT r.id, r.account_id, r.name, r.kind, r.value_cents, r.points_price, r.delivery_kind, \
          r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
          r.delivery_subject, r.delivery_body, r.claim_link_path, r.inventory_cap, r.inventory_used, \
-         r.auto_deliver, r.is_active, r.created_at \
+         r.auto_deliver, r.is_active, r.created_at, \
+         (ri.reward_id IS NOT NULL) AS has_image \
          FROM rewards r \
          LEFT JOIN integration_targets it ON it.id = r.delivery_integration_id \
+         LEFT JOIN reward_images ri ON ri.reward_id = r.id \
          WHERE r.id = $1 AND r.account_id = $2",
     )
     .bind(id)
@@ -170,9 +185,11 @@ pub async fn list_rewards(
         "SELECT r.id, r.account_id, r.name, r.kind, r.value_cents, r.points_price, r.delivery_kind, \
          r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
          r.delivery_subject, r.delivery_body, r.claim_link_path, r.inventory_cap, r.inventory_used, \
-         r.auto_deliver, r.is_active, r.created_at \
+         r.auto_deliver, r.is_active, r.created_at, \
+         (ri.reward_id IS NOT NULL) AS has_image \
          FROM rewards r \
          LEFT JOIN integration_targets it ON it.id = r.delivery_integration_id \
+         LEFT JOIN reward_images ri ON ri.reward_id = r.id \
          WHERE r.account_id = $1 ORDER BY r.is_active DESC, lower(r.name)",
     )
     .bind(tid)

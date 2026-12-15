@@ -1,0 +1,606 @@
+//! Reward terms, FAQs, images and the public claim surface (kanban t_bdb1eb18 follow-on).
+//!
+//! Three kinds of DATA live here, all customer-facing and all editable in the console without a
+//! deploy:
+//!
+//! * [`reward_terms`] — one row per reward TYPE (`hotel_savings_card`, `dining_voucher`,
+//!   `vacation_incentive`): an always-visible short block, the activation-fee line + amount, the
+//!   full text behind the Terms link, and (for the vacation incentive) the acknowledgement the
+//!   claimant must tick before the claim is accepted.
+//! * [`reward_faqs`] — the cleaned customer FAQ, shown under the terms.
+//! * [`reward_images`] — one optional image per reward, bytes in the DB (see `crate::image_store`
+//!   for why), served PUBLIC so a result page and an email `<img>` both render without a session.
+//!
+//! The provider's own name never appears in any of this text: the fulfiler names are RedeemVacations
+//! and Dining Advantage, exactly as the owner's copy names them.
+
+use axum::{
+    extract::{Path, Query, Request, State},
+    http::HeaderMap,
+    response::{Html, Response},
+    Extension, Json,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sqlx::Row;
+use std::collections::HashMap;
+use uuid::Uuid;
+
+use crate::access::claims::Claims;
+use crate::error::{ApiResult, AppError};
+use crate::state::AppState;
+
+pub const REWARD_TYPE_HOTEL: &str = "hotel_savings_card";
+pub const REWARD_TYPE_DINING: &str = "dining_voucher";
+pub const REWARD_TYPE_VACATION: &str = "vacation_incentive";
+
+/// The three reward types that carry terms, in the order the console shows them.
+pub const REWARD_TYPES: [&str; 3] = [REWARD_TYPE_VACATION, REWARD_TYPE_DINING, REWARD_TYPE_HOTEL];
+
+/// Map a reward's name to its terms type. A name naming none of them has no terms.
+pub fn reward_type_of(name: &str) -> Option<&'static str> {
+    let n = name.to_ascii_lowercase();
+    if n.contains("vacation") || n.contains("travel") || n.contains("trip") {
+        Some(REWARD_TYPE_VACATION)
+    } else if n.contains("dining") || n.contains("restaurant") {
+        Some(REWARD_TYPE_DINING)
+    } else if n.contains("hotel") {
+        Some(REWARD_TYPE_HOTEL)
+    } else {
+        None
+    }
+}
+
+/// Where a reward's image is served from. Version-stamped because the bytes change while the path
+/// stays the same; the query arg keeps a browser/mail-client cache from holding a stale image.
+/// The path is deliberately OUTSIDE the `/api/v1/rewards` nest (that nest is wrapped in the session
+/// middleware), so the public read arm cannot be shadowed by the claims layer.
+pub fn image_url(reward_id: Uuid) -> String {
+    format!(
+        "/api/v1/reward-image/{reward_id}?v={}",
+        chrono::Utc::now().timestamp()
+    )
+}
+
+async fn has_image(pool: &sqlx::PgPool, reward_id: Uuid) -> bool {
+    sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM reward_images WHERE reward_id = $1")
+        .bind(reward_id)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0)
+        > 0
+}
+
+/// One terms row, exactly as stored.
+#[derive(Debug, Clone, Default)]
+pub struct Terms {
+    pub reward_type: String,
+    pub title: String,
+    pub short_block: String,
+    pub fee_line: String,
+    pub fee_amount: String,
+    pub full_terms: String,
+    pub acknowledgement: String,
+    pub requires_acknowledgement: bool,
+    pub is_active: bool,
+}
+
+impl Terms {
+    fn from_row(r: &sqlx::postgres::PgRow) -> Terms {
+        Terms {
+            reward_type: r.get("reward_type"),
+            title: r.get("title"),
+            short_block: r.get("short_block"),
+            fee_line: r.get("fee_line"),
+            fee_amount: r.get("fee_amount"),
+            full_terms: r.get("full_terms"),
+            acknowledgement: r.get("acknowledgement"),
+            requires_acknowledgement: r.get("requires_acknowledgement"),
+            is_active: r.get("is_active"),
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "reward_type": self.reward_type,
+            "title": self.title,
+            "short_block": self.short_block,
+            "fee_line": self.fee_line,
+            "fee_amount": self.fee_amount,
+            "full_terms": self.full_terms,
+            "acknowledgement": self.acknowledgement,
+            "requires_acknowledgement": self.requires_acknowledgement,
+            "is_active": self.is_active,
+        })
+    }
+}
+
+const TERMS_COLUMNS: &str = "reward_type, title, short_block, fee_line, fee_amount, full_terms, \
+     acknowledgement, requires_acknowledgement, is_active";
+
+pub async fn load_terms(pool: &sqlx::PgPool, reward_type: &str) -> Option<Terms> {
+    let row = sqlx::query(&format!(
+        "SELECT {TERMS_COLUMNS} FROM reward_terms WHERE reward_type = $1 AND is_active = true"
+    ))
+    .bind(reward_type)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()?;
+    Some(Terms::from_row(&row))
+}
+
+pub async fn load_faqs(pool: &sqlx::PgPool, reward_type: &str) -> Vec<Value> {
+    let rows = sqlx::query(
+        "SELECT question, answer FROM reward_faqs WHERE reward_type = $1 ORDER BY sort_order, id",
+    )
+    .bind(reward_type)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    rows.iter()
+        .map(|r| {
+            json!({
+                "question": r.get::<String, _>("question"),
+                "answer": r.get::<String, _>("answer"),
+            })
+        })
+        .collect()
+}
+
+/// The customer-facing surface a reward win shows: its type, the custom message, the image (when
+/// one is set) and the terms + FAQ for that type. Used by both `delivery::issue` (the spin
+/// response) and the public claim read — ONE shape, so the two never disagree.
+pub async fn reward_surface(
+    pool: &sqlx::PgPool,
+    reward_id: Uuid,
+    reward_name: &str,
+    delivery_body: Option<String>,
+) -> Value {
+    let reward_type = reward_type_of(reward_name).unwrap_or("");
+    // The account flag that chooses how the terms are presented (kanban t_bdb1eb18 follow-on):
+    // portfolio/admin accounts link to the served legal page; every other account opens a modal.
+    // Read from the FLAG, never from a list of names — a new portfolio account picks it up for free.
+    let is_portfolio: bool = sqlx::query_scalar(
+        "SELECT a.is_portfolio FROM rewards r JOIN accounts a ON a.id = r.account_id \
+         WHERE r.id = $1",
+    )
+    .bind(reward_id)
+    .fetch_one(pool)
+    .await
+    .unwrap_or(false);
+    let mut out = json!({
+        "reward_type": reward_type,
+        "custom_message": delivery_body.filter(|s| !s.trim().is_empty()),
+        "image_url": null,
+        "is_portfolio": is_portfolio,
+        "terms": null,
+        "faqs": [],
+    });
+    if has_image(pool, reward_id).await {
+        out["image_url"] = json!(image_url(reward_id));
+    }
+    if !reward_type.is_empty() {
+        if let Some(t) = load_terms(pool, reward_type).await {
+            out["terms"] = t.to_json();
+        }
+        out["faqs"] = json!(load_faqs(pool, reward_type).await);
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Console: list and edit the terms + FAQ
+// ---------------------------------------------------------------------------
+
+/// GET /api/v1/rewards/terms — every reward type's terms and FAQ, for the console editor.
+pub async fn list_terms(
+    State(state): State<AppState>,
+    Extension(_claims): Extension<Claims>,
+) -> ApiResult<Json<Value>> {
+    let mut terms = Vec::new();
+    for ty in REWARD_TYPES {
+        let t = load_terms(&state.db, ty).await.unwrap_or_else(|| Terms {
+            reward_type: ty.to_string(),
+            is_active: true,
+            ..Terms::default()
+        });
+        terms.push(json!({
+            "terms": t.to_json(),
+            "faqs": load_faqs(&state.db, ty).await,
+        }));
+    }
+    Ok(Json(json!({ "terms": terms })))
+}
+
+#[derive(Deserialize, Default)]
+pub struct FaqInput {
+    pub question: String,
+    pub answer: String,
+}
+
+#[derive(Deserialize, Default)]
+pub struct TermsInput {
+    pub title: Option<String>,
+    pub short_block: Option<String>,
+    pub fee_line: Option<String>,
+    pub fee_amount: Option<String>,
+    pub full_terms: Option<String>,
+    pub acknowledgement: Option<String>,
+    pub requires_acknowledgement: Option<bool>,
+    pub is_active: Option<bool>,
+    pub faqs: Option<Vec<FaqInput>>,
+}
+
+/// PUT /api/v1/rewards/terms/:type — the ONE writer for a reward type's terms + FAQ. Absent fields
+/// keep their stored value; a present `faqs` list REPLACES the type's FAQ set.
+pub async fn put_terms(
+    State(state): State<AppState>,
+    Extension(_claims): Extension<Claims>,
+    Path(reward_type): Path<String>,
+    Json(body): Json<TermsInput>,
+) -> ApiResult<Json<Value>> {
+    let rt = reward_type.trim().to_string();
+    if !REWARD_TYPES.contains(&rt.as_str()) {
+        return Err(AppError::BadRequest(format!(
+            "Unknown reward type '{rt}' — expected one of {}.",
+            REWARD_TYPES.join(", ")
+        )));
+    }
+    let existing = load_terms(&state.db, &rt).await.unwrap_or_else(|| Terms {
+        reward_type: rt.clone(),
+        is_active: true,
+        ..Terms::default()
+    });
+    let pick = |new: &Option<String>, old: String| -> String {
+        new.as_ref()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() || new.is_some())
+            .unwrap_or(old)
+    };
+    let title = pick(&body.title, existing.title);
+    let short_block = pick(&body.short_block, existing.short_block);
+    let fee_line = pick(&body.fee_line, existing.fee_line);
+    let fee_amount = pick(&body.fee_amount, existing.fee_amount);
+    let full_terms = pick(&body.full_terms, existing.full_terms);
+    let acknowledgement = pick(&body.acknowledgement, existing.acknowledgement);
+    let requires_acknowledgement = body
+        .requires_acknowledgement
+        .unwrap_or(existing.requires_acknowledgement);
+    let is_active = body.is_active.unwrap_or(existing.is_active);
+
+    let mut tx = state.db.begin().await?;
+    sqlx::query(
+        "INSERT INTO reward_terms (reward_type, title, short_block, fee_line, fee_amount, \
+             full_terms, acknowledgement, requires_acknowledgement, is_active, updated_at) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now()) \
+         ON CONFLICT (reward_type) DO UPDATE SET \
+             title = EXCLUDED.title, short_block = EXCLUDED.short_block, \
+             fee_line = EXCLUDED.fee_line, fee_amount = EXCLUDED.fee_amount, \
+             full_terms = EXCLUDED.full_terms, acknowledgement = EXCLUDED.acknowledgement, \
+             requires_acknowledgement = EXCLUDED.requires_acknowledgement, \
+             is_active = EXCLUDED.is_active, updated_at = now()",
+    )
+    .bind(&rt)
+    .bind(&title)
+    .bind(&short_block)
+    .bind(&fee_line)
+    .bind(&fee_amount)
+    .bind(&full_terms)
+    .bind(&acknowledgement)
+    .bind(requires_acknowledgement)
+    .bind(is_active)
+    .execute(&mut *tx)
+    .await?;
+
+    if let Some(faqs) = body.faqs {
+        sqlx::query("DELETE FROM reward_faqs WHERE reward_type = $1")
+            .bind(&rt)
+            .execute(&mut *tx)
+            .await?;
+        for (i, f) in faqs.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO reward_faqs (reward_type, question, answer, sort_order) \
+                 VALUES ($1,$2,$3,$4)",
+            )
+            .bind(&rt)
+            .bind(f.question.trim())
+            .bind(f.answer.trim())
+            .bind(i as i32)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    tx.commit().await?;
+
+    Ok(Json(json!({ "ok": true, "reward_type": rt })))
+}
+
+// ---------------------------------------------------------------------------
+// Reward image: authenticated write, public read
+// ---------------------------------------------------------------------------
+
+/// POST /api/v1/rewards/:id/image — store a reward's image (authenticated, the caller's own bank).
+pub async fn upload_reward_image(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    request: Request,
+) -> Result<Json<Value>, AppError> {
+    let tid = claims.account_uuid()?;
+    let owned: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM rewards WHERE id = $1 AND account_id = $2")
+            .bind(id)
+            .bind(tid)
+            .fetch_one(&state.db)
+            .await?;
+    if owned == 0 {
+        return Err(AppError::NotFound(
+            "Reward not found in your reward bank".into(),
+        ));
+    }
+    let (content_type, bytes) =
+        crate::image_store::read_request_image(&state, &headers, request).await?;
+    sqlx::query(
+        "INSERT INTO reward_images (reward_id, content_type, bytes, updated_at) \
+         VALUES ($1,$2,$3,now()) \
+         ON CONFLICT (reward_id) DO UPDATE SET \
+             content_type = EXCLUDED.content_type, bytes = EXCLUDED.bytes, updated_at = now()",
+    )
+    .bind(id)
+    .bind(&content_type)
+    .bind(&bytes)
+    .execute(&state.db)
+    .await
+    .map_err(|e| AppError::Internal(format!("DB error: {e}")))?;
+    Ok(Json(
+        json!({ "status": "ok", "image_url": image_url(id), "content_type": content_type }),
+    ))
+}
+
+/// DELETE /api/v1/rewards/:id/image — remove a reward's image (authenticated).
+pub async fn delete_reward_image(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, AppError> {
+    let tid = claims.account_uuid()?;
+    let owned: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM rewards WHERE id = $1 AND account_id = $2")
+            .bind(id)
+            .bind(tid)
+            .fetch_one(&state.db)
+            .await?;
+    if owned == 0 {
+        return Err(AppError::NotFound(
+            "Reward not found in your reward bank".into(),
+        ));
+    }
+    let removed = sqlx::query("DELETE FROM reward_images WHERE reward_id = $1")
+        .bind(id)
+        .execute(&state.db)
+        .await?
+        .rows_affected();
+    Ok(Json(json!({ "status": "ok", "removed": removed })))
+}
+
+/// GET /api/v1/rewards/:id/image — PUBLIC by design: a result page or an email `<img>` renders with
+/// no credential. Only ever returns the bytes one account uploaded, keyed by an unguessable uuid.
+pub async fn get_reward_image(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Response, AppError> {
+    let row: Option<(String, Vec<u8>)> =
+        sqlx::query_as("SELECT content_type, bytes FROM reward_images WHERE reward_id = $1")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| AppError::Internal(format!("DB error: {e}")))?;
+    let (content_type, bytes) =
+        row.ok_or_else(|| AppError::NotFound("No image for this reward".into()))?;
+    crate::image_store::image_response(content_type, bytes)
+}
+
+// ---------------------------------------------------------------------------
+// The public claim surface (result page → claim)
+// ---------------------------------------------------------------------------
+
+/// A delivery + reward joined for the claim surface. The code is an unguessable `RWD-XXXX` minted at
+/// win time, so it is the credential: no account id is ever exposed.
+async fn claim_row(
+    state: &AppState,
+    code: &str,
+) -> Result<(sqlx::postgres::PgRow, Uuid), AppError> {
+    let row = sqlx::query(
+        "SELECT d.id, d.reward_id, d.code, d.status, d.recipient_email, d.acknowledged_at, \
+                d.activation_fee_opted, r.name AS reward_name, r.value_cents, r.kind, \
+                r.delivery_body \
+           FROM reward_deliveries d \
+           JOIN rewards r ON r.id = d.reward_id \
+          WHERE d.code = $1",
+    )
+    .bind(code.trim())
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::NotFound("No such reward code".into()))?;
+    let reward_id: Uuid = row.get("reward_id");
+    Ok((row, reward_id))
+}
+
+/// GET /api/v1/rewards/claim/:code — the result page's data: image, custom message, terms, FAQ and
+/// the acknowledgement the claimant must tick (vacation incentives only).
+pub async fn get_claim(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    let (row, reward_id) = claim_row(&state, &code).await?;
+    let reward_name: String = row.get("reward_name");
+    let delivery_body: Option<String> = row.get("delivery_body");
+    let surface = reward_surface(&state.db, reward_id, &reward_name, delivery_body).await;
+    let acknowledged_at: Option<chrono::DateTime<chrono::Utc>> = row.get("acknowledged_at");
+    Ok(Json(json!({
+        "code": row.get::<String, _>("code"),
+        "reward_name": reward_name,
+        "value_label": crate::rewards::money(row.get::<i32, _>("value_cents")),
+        "status": row.get::<String, _>("status"),
+        "acknowledged": acknowledged_at.is_some(),
+        "activation_fee_opted": row.get::<bool, _>("activation_fee_opted"),
+        "reward_type": surface.get("reward_type").cloned().unwrap_or(Value::Null),
+        "custom_message": surface.get("custom_message").cloned().unwrap_or(Value::Null),
+        "image_url": surface.get("image_url").cloned().unwrap_or(Value::Null),
+        "is_portfolio": surface.get("is_portfolio").cloned().unwrap_or(json!(false)),
+        "terms": surface.get("terms").cloned().unwrap_or(Value::Null),
+        "faqs": surface.get("faqs").cloned().unwrap_or_else(|| json!([])),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct ClaimInput {
+    #[serde(default)]
+    pub acknowledged: bool,
+    #[serde(default)]
+    pub pay_activation_fee: bool,
+}
+
+/// POST /api/v1/rewards/claim/:code — accept the acknowledgement and (optionally) the activation-fee
+/// opt-in. A reward type whose terms require acknowledgement refuses the claim until the tick is
+/// given; everything else claims without one.
+pub async fn post_claim(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    Json(body): Json<ClaimInput>,
+) -> Result<Json<Value>, AppError> {
+    let (row, reward_id) = claim_row(&state, &code).await?;
+    let reward_name: String = row.get("reward_name");
+
+    if let Some(rt) = reward_type_of(&reward_name) {
+        if let Some(t) = load_terms(&state.db, rt).await {
+            if t.requires_acknowledgement && !body.acknowledged {
+                let sentence = if t.acknowledgement.trim().is_empty() {
+                    "Please tick the acknowledgement before you claim this reward.".to_string()
+                } else {
+                    t.acknowledgement.clone()
+                };
+                return Err(AppError::BadRequest(sentence));
+            }
+        }
+    }
+
+    let id: Uuid = row.get("id");
+    sqlx::query(
+        "UPDATE reward_deliveries SET \
+             acknowledged_at = COALESCE(acknowledged_at, now()), \
+             activation_fee_opted = activation_fee_opted OR $2, \
+             updated_at = now() \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(body.pay_activation_fee)
+    .execute(&state.db)
+    .await?;
+
+    let surface =
+        reward_surface(&state.db, reward_id, &reward_name, row.get("delivery_body")).await;
+    Ok(Json(json!({
+        "claimed": true,
+        "code": row.get::<String, _>("code"),
+        "reward_name": reward_name,
+        "acknowledged": true,
+        "activation_fee_opted": body.pay_activation_fee,
+        "terms": surface.get("terms").cloned().unwrap_or(Value::Null),
+        "faqs": surface.get("faqs").cloned().unwrap_or_else(|| json!([])),
+        "image_url": surface.get("image_url").cloned().unwrap_or(Value::Null),
+        "message": "Your reward is claimed. The activation step opens on RedeemVacations / Dining Advantage as applicable.",
+    })))
+}
+
+// ---------------------------------------------------------------------------
+// The served legal page (portfolio/admin accounts link here; everyone else modals)
+// ---------------------------------------------------------------------------
+
+fn esc_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+/// GET /legal — the reward terms as a served page. Rendered from the database, so an edit in the
+/// console reaches this page with no deploy. `?type=` scopes it to one reward type; without it every
+/// active type is listed. Portfolio and admin accounts point their result page's "Terms" link here;
+/// every other account opens the same text in a modal instead (the text is identical — only the
+/// presentation differs, keyed off `accounts.is_portfolio`).
+pub async fn legal_page(
+    State(state): State<AppState>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Html<String>, AppError> {
+    let requested = params
+        .get("type")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let types: Vec<String> = match requested {
+        Some(t) if REWARD_TYPES.contains(&t.as_str()) => vec![t],
+        _ => REWARD_TYPES.iter().map(|s| s.to_string()).collect(),
+    };
+
+    let mut sections = String::new();
+    let mut any = false;
+    for ty in &types {
+        let Some(t) = load_terms(&state.db, ty).await else {
+            continue;
+        };
+        if t.full_terms.trim().is_empty() && t.short_block.trim().is_empty() {
+            continue;
+        }
+        any = true;
+        let title = if t.title.trim().is_empty() {
+            ty.replace('_', " ")
+        } else {
+            t.title.clone()
+        };
+        let faqs = load_faqs(&state.db, ty).await;
+        let mut faq_html = String::new();
+        for f in &faqs {
+            let q = f.get("question").and_then(Value::as_str).unwrap_or("");
+            let a = f.get("answer").and_then(Value::as_str).unwrap_or("");
+            faq_html.push_str(&format!(
+                "<div style=\"margin-top:14px\"><strong>{}</strong><br>{}</div>",
+                esc_html(q),
+                esc_html(a).replace('\n', "<br>")
+            ));
+        }
+        sections.push_str(&format!(
+            "<section style=\"margin-bottom:32px\"><h2 style=\"font-size:18px;margin:0 0 12px\">{}</h2>\
+             <div style=\"white-space:pre-line;font-size:14px;line-height:1.6\">{}</div>{}</section>",
+            esc_html(&title),
+            esc_html(&t.full_terms),
+            if faqs.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "<h3 style=\"font-size:15px;margin:18px 0 6px\">Frequently asked questions</h3>{}",
+                    faq_html
+                )
+            }
+        ));
+    }
+
+    if !any {
+        return Ok(Html(
+            "<!doctype html><html><body style=\"font-family:system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 20px\">\
+             <p>Terms are being prepared.</p></body></html>"
+                .to_string(),
+        ));
+    }
+
+    let html = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <title>Reward terms</title></head>\
+         <body style=\"font-family:system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 20px;color:#0f172a\">\
+         <h1 style=\"font-size:22px\">Reward terms</h1>{}</body></html>",
+        sections
+    );
+    Ok(Html(html))
+}

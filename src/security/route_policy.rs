@@ -158,6 +158,18 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // (`POST|DELETE /api/v1/settings/branding/logo`) are deliberately NOT here: writing a logo is an
     // authenticated act on the caller's own account.
     "/api/v1/branding/logo/:tenant_id",
+    // --- the reward image + claim surface (kanban t_bdb1eb18 follow-on) --------------------------
+    // The image read, and only the read: a result page or an email `<img>` renders with no
+    // credential. Its write twins (`POST|DELETE /api/v1/rewards/:id/image`) are NOT here. The claim
+    // pair is PUBLIC by necessity — the winner opens it from a mailbox or a shared link with no
+    // session, and the credential is the unguessable delivery code in the path, which the handler
+    // resolves to ONE delivery row; the POST refuses (400) until a vacation incentive's
+    // acknowledgement is ticked.
+    "/api/v1/reward-image/:reward_id",
+    "/api/v1/reward-claim/:code",
+    // The served legal page (owner 2026-12-15): portfolio/admin accounts link their result page's
+    // "Terms" here; everyone else opens the same DB text in a modal. Rendered from the database.
+    "/legal",
     // --- the account's own profile picture (kanban t_4fcbe895) -------------------
     // The READ, and only the read. Same reasoning as the branding logo above: an HTML `<img src>`
     // carries no credential, so a token-gated picture would simply never render in the console. It

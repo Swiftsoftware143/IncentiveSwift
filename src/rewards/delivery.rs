@@ -23,6 +23,8 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
+use super::terms;
+
 const TICK_SECS: u64 = 5;
 const MAX_ATTEMPTS: i32 = 5;
 
@@ -123,7 +125,7 @@ pub async fn issue(
 ) -> Result<Value, AppError> {
     let reward = sqlx::query(
         "SELECT id, name, kind, value_cents, delivery_kind, auto_deliver, inventory_cap, \
-                inventory_used FROM rewards \
+                inventory_used, delivery_body FROM rewards \
          WHERE id = $1 AND account_id = $2 AND is_active = true",
     )
     .bind(reward_id)
@@ -136,6 +138,12 @@ pub async fn issue(
     let value_cents: i32 = reward.get("value_cents");
     let reward_name: String = reward.get("name");
     let auto_deliver: bool = reward.get("auto_deliver");
+    let delivery_body: Option<String> = reward.get("delivery_body");
+    // The customer-facing surface a win shows: type, custom message, image, terms and FAQ. Fetched
+    // once here and merged into every return shape below so a waiting-for-approval win renders the
+    // same "what to know before you claim" block as an instantly-sent one.
+    let surface =
+        terms::reward_surface(&state.db, reward_id, &reward_name, delivery_body.clone()).await;
 
     // Stock across every campaign: ONE conditional update, so two wins can never oversell the bank.
     let stocked: Option<i32> = sqlx::query_scalar(
@@ -184,6 +192,11 @@ pub async fn issue(
             "code": code,
             "status": "out_of_stock",
             "message": "This reward is out of stock — the team has been told.",
+            "reward_type": surface["reward_type"],
+            "custom_message": surface["custom_message"],
+            "image_url": surface["image_url"],
+            "terms": surface["terms"],
+            "faqs": surface["faqs"],
         }));
     }
 
@@ -235,6 +248,11 @@ pub async fn issue(
             "code": code,
             "status": "awaiting_approval",
             "message": "Your prize is being confirmed — the team has been asked to approve it.",
+            "reward_type": surface["reward_type"],
+            "custom_message": surface["custom_message"],
+            "image_url": surface["image_url"],
+            "terms": surface["terms"],
+            "faqs": surface["faqs"],
         }));
     }
 
@@ -257,6 +275,11 @@ pub async fn issue(
         } else {
             "Your reward code is shown below — keep it.".to_string()
         },
+        "reward_type": surface["reward_type"],
+        "custom_message": surface["custom_message"],
+        "image_url": surface["image_url"],
+        "terms": surface["terms"],
+        "faqs": surface["faqs"],
     }))
 }
 
@@ -718,7 +741,47 @@ async fn render(
         }),
         &vars,
     );
-    Ok((subject, body, html))
+    Ok(append_terms(state, job, subject, body, html).await)
+}
+
+/// The terms block every reward-type email carries. Text comes from the DB (`reward_terms`), never
+/// from code, so the owner can edit it without a deploy. A reward type with no terms row leaves the
+/// mail byte-identical to before this feature.
+async fn append_terms(
+    state: &AppState,
+    job: &Job,
+    subject: String,
+    body: String,
+    html: String,
+) -> (String, String, String) {
+    let Some(rt) = terms::reward_type_of(&job.reward_name) else {
+        return (subject, body, html);
+    };
+    let Some(t) = terms::load_terms(&state.db, rt).await else {
+        return (subject, body, html);
+    };
+    let mut block = String::new();
+    for line in [&t.short_block, &t.fee_line, &t.fee_amount] {
+        let l = line.trim();
+        if !l.is_empty() {
+            block.push_str(l);
+            block.push('\n');
+        }
+    }
+    if block.trim().is_empty() {
+        return (subject, body, html);
+    }
+    let esc = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    };
+    let plain = format!("{body}\n\nWhat to know before you claim:\n{block}");
+    let html_block = format!("<p>{}</p>", esc(block.trim_end()).replace('\n', "<br>"));
+    let html = format!(
+        "{html}<hr style=\"border:none;border-top:1px solid #e2e8f0;margin:16px 0\"/><p><strong>What to know before you claim</strong></p>{html_block}"
+    );
+    (subject, plain, html)
 }
 
 /// The outbound body for `webhook` / `claim_link`, with the workspace's own Marketing Boost business

@@ -1079,7 +1079,7 @@ const RewardBank = () => {
   const blank = () => ({
     id: '', name: '', kind: 'certificate', value: '', delivery_kind: 'none',
     delivery_integration_id: '', delivery_subject: '', delivery_body: '',
-    inventory_cap: '', points_price: '', auto_deliver: true
+    inventory_cap: '', points_price: '', auto_deliver: true, image_url: ''
   });
 
   const edit = (r) => {
@@ -1089,7 +1089,7 @@ const RewardBank = () => {
       delivery_subject: r.delivery_subject || '', delivery_body: r.delivery_body || '',
       inventory_cap: r.inventory_cap == null ? '' : String(r.inventory_cap),
       points_price: r.points_price == null ? '' : String(r.points_price),
-      auto_deliver: !!r.auto_deliver
+      auto_deliver: !!r.auto_deliver, image_url: r.image_url || ''
     } : blank();
     st.msg = ''; st.err = ''; renderApp();
   };
@@ -1119,6 +1119,35 @@ const RewardBank = () => {
       st.draft = null;
       await load();
     } catch (e) { st.err = e.message; }
+    st.busy = ''; renderApp();
+  };
+
+  const uploadImage = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file || !st.draft || !st.draft.id) return;
+    st.busy = 'img'; st.err = ''; st.msg = ''; renderApp();
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      await API.postForm('/rewards/' + st.draft.id + '/image', fd);
+      st.msg = 'Image uploaded — it shows on the reward card and the win page.';
+      await load();
+      const r = (st.bank && st.bank.rewards || []).find(x => String(x.id) === String(st.draft.id));
+      if (r) st.draft.image_url = r.image_url || '';
+    } catch (err) { st.err = err.message; }
+    st.busy = ''; renderApp();
+  };
+
+  const removeImage = async () => {
+    if (!st.draft || !st.draft.id) return;
+    st.busy = 'img'; st.err = ''; st.msg = ''; renderApp();
+    try {
+      await API.del('/rewards/' + st.draft.id + '/image');
+      st.msg = 'Image removed — the placeholder shows until you upload one.';
+      await load();
+      const r = (st.bank && st.bank.rewards || []).find(x => String(x.id) === String(st.draft.id));
+      if (r) st.draft.image_url = r.image_url || '';
+    } catch (err) { st.err = err.message; }
     st.busy = ''; renderApp();
   };
 
@@ -1296,6 +1325,17 @@ const RewardBank = () => {
           <textarea class="input" rows="3" value=${st.draft.delivery_body} onInput=${e => { st.draft.delivery_body = e.target.value; }}></textarea>
         </div>
       </div>
+      ${st.draft.id && html`<div class="mt-3" style="border-top:1px solid #f1f5f9;padding-top:12px">
+        <label class="text-xs font-medium block mb-1 text-gray-500">Reward image — shown on the reward card and the win page</label>
+        <div class="flex items-center gap-3">
+          ${st.draft.image_url
+            ? html`<img src=${st.draft.image_url} alt="" style="height:48px;width:48px;object-fit:cover;border-radius:8px;border:1px solid #e2e8f0" />`
+            : html`<div style="height:48px;width:48px;border-radius:8px;border:1px dashed #cbd5e1;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:20px" title="No image yet">🖼</div>`}
+          <input type="file" accept="image/*" disabled=${st.busy === 'img'} onChange=${uploadImage} />
+          ${st.draft.image_url && html`<button class="btn btn-sm btn-outline" disabled=${st.busy === 'img'} onClick=${removeImage}>Remove</button>`}
+        </div>
+        <div class="text-xs text-gray-500 mt-1">No image yet — customers see a placeholder until you upload one.</div>
+      </div>`}
       <div class="flex gap-2 mt-3">
         <button class="btn btn-sm btn-blue" disabled=${st.busy === 'save'} onClick=${saveDraft}>${st.busy === 'save' ? 'Saving…' : 'Save reward'}</button>
         <button class="btn btn-sm btn-outline" onClick=${() => { st.draft = null; renderApp(); }}>Cancel</button>
@@ -1330,7 +1370,9 @@ const RewardBank = () => {
       </tr></thead><tbody>
         ${rewards.length === 0 && html`<tr><td colspan="8" class="text-sm text-gray-400">No rewards yet — press “+ New reward”.</td></tr>`}
         ${rewards.map(r => html`<tr>
-          <td><strong>${r.name}</strong><div class="text-xs text-gray-500">${r.kind}</div></td>
+          <td><div class="flex items-center gap-2">${r.image_url
+            ? html`<img src=${r.image_url} alt="" style="height:32px;width:32px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0" />`
+            : html`<div style="height:32px;width:32px;border-radius:6px;border:1px dashed #cbd5e1;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:14px">🖼</div>`}<div><strong>${r.name}</strong><div class="text-xs text-gray-500">${r.kind}</div></div></div></td>
           <td class="text-sm">${rbMoney(r.value_cents)}</td>
           <td class="text-sm">${r.points_price == null ? '—' : r.points_price}</td>
           <td class="text-sm">${r.delivery_kind}${r.integration_name ? ' → ' + r.integration_name : ''}</td>
@@ -1397,6 +1439,136 @@ const RewardBank = () => {
   </div>`;
 };
 
+const RewardTerms = () => {
+  const st = viewState('reward-terms', { terms: [], loaded: false, busy: '', msg: '', err: '', active: null });
+
+  const TYPE_LABEL = {
+    vacation_incentive: 'Vacation incentive (RedeemVacations)',
+    dining_voucher: 'Dining vouchers (Dining Advantage)',
+    hotel_savings_card: 'Hotel savings card'
+  };
+
+  const load = async () => {
+    try {
+      const t = await API.get('/rewards/terms');
+      st.terms = (t && t.terms) || [];
+      if (st.active && !st.terms.some(x => x.terms.reward_type === st.active)) st.active = null;
+      if (!st.active && st.terms.length) st.active = st.terms[0].terms.reward_type;
+    } catch (e) { st.err = e.message; }
+    renderApp();
+  };
+  if (!st.loaded) { st.loaded = true; load(); }
+
+  const cur = () => st.terms.find(x => x.terms.reward_type === st.active) || null;
+
+  const save = async () => {
+    const a = cur(); if (!a) return;
+    st.busy = 'save'; st.err = ''; st.msg = ''; renderApp();
+    const t = a.terms;
+    const body = {
+      title: t.title, short_block: t.short_block, fee_line: t.fee_line, fee_amount: t.fee_amount,
+      full_terms: t.full_terms, acknowledgement: t.acknowledgement,
+      requires_acknowledgement: !!t.requires_acknowledgement, is_active: !!t.is_active,
+      faqs: (a.faqs || []).map(f => ({ question: f.question, answer: f.answer }))
+    };
+    try {
+      await API.put('/rewards/terms/' + t.reward_type, body);
+      st.msg = 'Saved — the result page and the emails now use this text, with no deploy.';
+      await load();
+    } catch (e) { st.err = e.message; }
+    st.busy = ''; renderApp();
+  };
+
+  const addFaq = () => { const a = cur(); if (a) { a.faqs = a.faqs || []; a.faqs.push({ question: '', answer: '' }); renderApp(); } };
+  const dropFaq = (i) => { const a = cur(); if (a) { a.faqs.splice(i, 1); renderApp(); } };
+
+  const a = cur();
+  return html`<div>
+    <div class="flex items-center justify-between mb-4">
+      <div>
+        <h2 class="text-xl font-bold">Reward terms &amp; FAQ</h2>
+        <div class="text-xs text-gray-500 mt-1">
+          Customer-facing text, served from the database and shown on the result page and in the reward email.
+          It must never name the provider — use the fulfiler names RedeemVacations and Dining Advantage.
+        </div>
+      </div>
+    </div>
+
+    ${st.err && html`<div class="card mb-4" style="border-left:4px solid #dc2626"><div class="text-sm text-red-600">${st.err}</div></div>`}
+    ${st.msg && html`<div class="card mb-4" style="border-left:4px solid #16a34a"><div class="text-sm text-green-700">${st.msg}</div></div>`}
+
+    <div class="card mb-4">
+      <label class="text-xs font-medium block mb-1 text-gray-500">Reward type</label>
+      <select class="input" style="max-width:420px" value=${st.active || ''} onChange=${e => { st.active = e.target.value; st.msg = ''; renderApp(); }}>
+        ${st.terms.map(x => html`<option value=${x.terms.reward_type} selected=${st.active === x.terms.reward_type}>${TYPE_LABEL[x.terms.reward_type] || x.terms.reward_type}</option>`)}
+      </select>
+    </div>
+
+    ${!a && html`<div class="card"><div class="text-sm text-gray-400">Nothing to edit — the terms rows are seeded by migration and should always be present.</div></div>`}
+    ${a && html`<div>
+      <div class="card mb-4" style="border-left:4px solid #2563eb">
+        <div class="text-sm font-semibold mb-3">${TYPE_LABEL[a.terms.reward_type] || a.terms.reward_type}</div>
+        <div class="grid gap-3" style="grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
+          <div>
+            <label class="text-xs font-medium block mb-1 text-gray-500">Title</label>
+            <input class="input" value=${a.terms.title} onInput=${e => { a.terms.title = e.target.value; }} />
+          </div>
+          <div>
+            <label class="text-xs font-medium block mb-1 text-gray-500">Activation-fee line (empty = no fee)</label>
+            <input class="input" value=${a.terms.fee_line} onInput=${e => { a.terms.fee_line = e.target.value; }} />
+          </div>
+          <div>
+            <label class="text-xs font-medium block mb-1 text-gray-500">Fee amount (e.g. $167.08)</label>
+            <input class="input" value=${a.terms.fee_amount} onInput=${e => { a.terms.fee_amount = e.target.value; }} />
+          </div>
+        </div>
+        <div class="grid gap-3 mt-3">
+          <div>
+            <label class="text-xs font-medium block mb-1 text-gray-500">Short block — always visible before the claim</label>
+            <textarea class="input" rows="3" value=${a.terms.short_block} onInput=${e => { a.terms.short_block = e.target.value; }}></textarea>
+          </div>
+          <div>
+            <label class="text-xs font-medium block mb-1 text-gray-500">Full terms — behind the “Terms” link and in the email</label>
+            <textarea class="input" rows="10" value=${a.terms.full_terms} onInput=${e => { a.terms.full_terms = e.target.value; }}></textarea>
+          </div>
+          <div>
+            <label class="text-xs font-medium block mb-1 text-gray-500">Acknowledgement — the tick the claimant must accept (claim refused without it)</label>
+            <textarea class="input" rows="2" value=${a.terms.acknowledgement} onInput=${e => { a.terms.acknowledgement = e.target.value; }}></textarea>
+          </div>
+        </div>
+        <label class="flex items-center gap-2 text-sm mt-3">
+          <input type="checkbox" checked=${!!a.terms.requires_acknowledgement}
+                 onChange=${e => { a.terms.requires_acknowledgement = e.target.checked; renderApp(); }} />
+          Require the acknowledgement tick before the claim is accepted (vacation incentive only)
+        </label>
+        <label class="flex items-center gap-2 text-sm mt-2">
+          <input type="checkbox" checked=${!!a.terms.is_active}
+                 onChange=${e => { a.terms.is_active = e.target.checked; renderApp(); }} />
+          Active (untick to hide this type's terms everywhere)
+        </label>
+      </div>
+
+      <div class="card mb-4">
+        <div class="flex items-center justify-between mb-2">
+          <div class="text-sm font-semibold">FAQ</div>
+          <button class="btn btn-sm btn-outline" onClick=${addFaq}>+ Add question</button>
+        </div>
+        <div class="text-xs text-gray-500 mb-3">Shown under the terms on the result page. Only keep customer-facing questions; anything that names the provider must be rewritten or dropped.</div>
+        ${(a.faqs || []).length === 0 && html`<div class="text-sm text-gray-400">No FAQ rows for this type.</div>`}
+        ${(a.faqs || []).map((f, i) => html`<div class="grid gap-2 mb-3" style="grid-template-columns:1fr 2fr auto">
+          <input class="input" placeholder="Question" value=${f.question} onInput=${e => { f.question = e.target.value; }} />
+          <textarea class="input" rows="2" placeholder="Answer" value=${f.answer} onInput=${e => { f.answer = e.target.value; }}></textarea>
+          <button class="btn btn-sm btn-outline" onClick=${() => dropFaq(i)}>Remove</button>
+        </div>`)}
+      </div>
+
+      <div class="flex gap-2 mb-4">
+        <button class="btn btn-sm btn-blue" disabled=${st.busy === 'save'} onClick=${save}>${st.busy === 'save' ? 'Saving…' : 'Save terms & FAQ'}</button>
+      </div>
+    </div>`}
+  </div>`;
+};
+
 register({
   nav: [
   {
@@ -1425,6 +1597,12 @@ register({
     "icon": "\ud83c\udfe6"
   },
   {
+    "order": 10.6,
+    "id": "reward-terms",
+    "label": "Reward Terms & FAQ",
+    "icon": "\ud83d\udcdc"
+  },
+  {
     "order": 11,
     "id": "prizes",
     "label": "Prize Pools",
@@ -1449,7 +1627,7 @@ register({
     "icon": "\ud83c\udf9f"
   }
 ],
-  views: { 'reward-bank': RewardBank, 'viral': ViralActions, 'promo-codes': PromoCodes, 'loyalty-secret-codes': LoyaltySecretCodes, 'prizes': PrizePools, 'wins': WinsRedemptions, 'entries': EntriesAnswers, 'offers': Offers },
+  views: { 'reward-bank': RewardBank, 'reward-terms': RewardTerms, 'viral': ViralActions, 'promo-codes': PromoCodes, 'loyalty-secret-codes': LoyaltySecretCodes, 'prizes': PrizePools, 'wins': WinsRedemptions, 'entries': EntriesAnswers, 'offers': Offers },
 });
 
 
@@ -1458,6 +1636,7 @@ register({
    screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   "reward-bank": { title: "Reward Bank", desc: "Each reward is defined once for this account \u2014 every workspace inside it shares the bank \u2014 its name, value, how much stock exists and HOW it is delivered. Campaigns and points tiers point at a reward, so you wire and test the delivery once and every campaign follows; editing a campaign can never break a reward.", actions: ["Add a reward and choose how it is delivered", "Press Test delivery to send one for real", "Set the amount over which a reward needs your approval", "Approve or decline a reward that is waiting"] , guideHref: '/admin-guide.html#reward-bank' },
+  "reward-terms": { title: "Reward Terms & FAQ", desc: "The customer-facing legal text for each reward type \u2014 the always-visible block, the activation-fee line, the full terms behind the Terms link, the acknowledgement a vacation-incentive claimant must tick, and the FAQ shown under the terms. It is served from the database, so an edit here reaches the result page and the reward email with no deploy. It must never name the provider \u2014 use the fulfiler names RedeemVacations and Dining Advantage.", actions: ["Pick a reward type", "Edit the terms, fee line and acknowledgement", "Add or remove FAQ questions", "Save \u2014 the result page and emails use the new text immediately"] , guideHref: '/admin-guide.html#reward-terms' },
   "prizes": { title: "Prize Pools", desc: "The prizes your campaigns can award, and how many of each are left.", actions: ["Add a prize", "Set how many are available"] , guideHref: '/admin-guide.html#prizes' },
   "wins": { title: "Wins & Redemptions", desc: "Everyone who has won a prize in a campaign, with the redemption code they were shown and whether you have honoured it yet.", actions: ["Pick a campaign", "Read the code the winner was shown", "Mark a win redeemed when you hand the prize over"] , guideHref: '/admin-guide.html#wins' },
   "entries": { title: "Entries & Answers", desc: "The raw record of play, one row per entry: when it was made, who made it, what the result was and its delivery state. This is the row to check when an entry is disputed, rather than the summary counts.", actions: ["Find an entry", "Check its result and delivery state"] , guideHref: '/admin-guide.html#entries' },

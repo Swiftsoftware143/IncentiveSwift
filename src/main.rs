@@ -665,6 +665,21 @@ fn build_router(state: state::AppState) -> Router {
             "/api/v1/loyalty/points/redeem",
             post(crate::rewards::redeem_points),
         )
+        // Reward image + claim surface, PUBLIC (kanban t_bdb1eb18 follow-on). The image is rendered
+        // by a result page or an email `<img>` with no credential; the claim read/write is keyed by
+        // an unguessable delivery code minted at win time. Both live OUTSIDE the `/api/v1/rewards`
+        // nest so the session middleware cannot 401 a mail client or a winner mid-claim.
+        .route(
+            "/api/v1/reward-image/:reward_id",
+            get(crate::rewards::terms::get_reward_image),
+        )
+        .route(
+            "/api/v1/reward-claim/:code",
+            get(crate::rewards::terms::get_claim).post(crate::rewards::terms::post_claim),
+        )
+        // The served legal page for reward terms (owner 2026-12-15): portfolio/admin accounts link
+        // their result page's "Terms" here; every other account opens the same DB text in a modal.
+        .route("/legal", get(crate::rewards::terms::legal_page))
         // Viral campaign engine -- Phase 1 (public)
         .route(
             "/api/v1/earn/:channel_code",
