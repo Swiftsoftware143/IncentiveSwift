@@ -113,6 +113,37 @@ impl Terms {
             "is_active": self.is_active,
         })
     }
+
+    /// Merge the account-default override (a `legal_defaults.content` document) over the sample.
+    /// Only keys present in the document win; everything else keeps its sample value, so an account
+    /// can override just its fee line without re-pasting the whole certificate.
+    fn apply_default(&mut self, v: &Value) {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(|x| x.to_string());
+        if let Some(x) = s("title") {
+            self.title = x;
+        }
+        if let Some(x) = s("short_block") {
+            self.short_block = x;
+        }
+        if let Some(x) = s("fee_line") {
+            self.fee_line = x;
+        }
+        if let Some(x) = s("fee_amount") {
+            self.fee_amount = x;
+        }
+        if let Some(x) = s("full_terms") {
+            self.full_terms = x;
+        }
+        if let Some(x) = s("acknowledgement") {
+            self.acknowledgement = x;
+        }
+        if let Some(x) = v.get("requires_acknowledgement").and_then(Value::as_bool) {
+            self.requires_acknowledgement = x;
+        }
+        if let Some(x) = v.get("is_active").and_then(Value::as_bool) {
+            self.is_active = x;
+        }
+    }
 }
 
 const TERMS_SELECT_SQL: &str = "SELECT reward_type, title, short_block, fee_line, fee_amount, \
@@ -127,6 +158,47 @@ pub async fn load_terms(pool: &sqlx::PgPool, reward_type: &str) -> Option<Terms>
         .ok()
         .flatten()?;
     Some(Terms::from_row(&row))
+}
+
+/// The legal-library item a reward type's terms resolve through (CEO rule, bus seq 6129).
+fn item_key(reward_type: &str) -> String {
+    format!("reward_terms_{reward_type}")
+}
+
+/// The account-default level of the resolver: an account's own text for a reward type's terms,
+/// stored in `legal_defaults` and merged over the pre-populated sample by [`load_terms_for`].
+async fn load_account_default(
+    pool: &sqlx::PgPool,
+    account_id: Uuid,
+    reward_type: &str,
+) -> Option<Value> {
+    sqlx::query_scalar::<_, Value>(
+        "SELECT content FROM legal_defaults WHERE account_id = $1 AND item_key = $2",
+    )
+    .bind(account_id)
+    .bind(item_key(reward_type))
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten()
+}
+
+/// THE resolver — one function, evaluated at runtime by every consumer. Chain:
+/// surface (the caller names its reward type) -> item override (this account's `legal_defaults`
+/// row) -> account default (same row's fields) -> pre-populated sample (`reward_terms`). A field
+/// present in the account default wins; anything unset falls through to the sample.
+pub async fn load_terms_for(
+    pool: &sqlx::PgPool,
+    account_id: Option<Uuid>,
+    reward_type: &str,
+) -> Option<Terms> {
+    let mut t = load_terms(pool, reward_type).await?;
+    if let Some(aid) = account_id {
+        if let Some(ov) = load_account_default(pool, aid, reward_type).await {
+            t.apply_default(&ov);
+        }
+    }
+    Some(t)
 }
 
 pub async fn load_faqs(pool: &sqlx::PgPool, reward_type: &str) -> Vec<Value> {
@@ -157,17 +229,22 @@ pub async fn reward_surface(
     delivery_body: Option<String>,
 ) -> Value {
     let reward_type = reward_type_of(reward_name).unwrap_or("");
-    // The account flag that chooses how the terms are presented (kanban t_bdb1eb18 follow-on):
-    // portfolio/admin accounts link to the served legal page; every other account opens a modal.
-    // Read from the FLAG, never from a list of names — a new portfolio account picks it up for free.
-    let is_portfolio: bool = sqlx::query_scalar(
-        "SELECT a.is_portfolio FROM rewards r JOIN accounts a ON a.id = r.account_id \
+    // The account this reward belongs to, and the flag that chooses how the terms are presented
+    // (portfolio/admin link to the served legal page; every other account opens a modal). Both are
+    // read from the row, never from a list of names — a new portfolio account picks it up for free.
+    let account_row: Option<(Uuid, bool)> = sqlx::query_as(
+        "SELECT a.id, a.is_portfolio FROM rewards r JOIN accounts a ON a.id = r.account_id \
          WHERE r.id = $1",
     )
     .bind(reward_id)
-    .fetch_one(pool)
+    .fetch_optional(pool)
     .await
-    .unwrap_or(false);
+    .ok()
+    .flatten();
+    let (account_id, is_portfolio) = match account_row {
+        Some((aid, p)) => (Some(aid), p),
+        None => (None, false),
+    };
     let mut out = json!({
         "reward_type": reward_type,
         "custom_message": delivery_body.filter(|s| !s.trim().is_empty()),
@@ -180,7 +257,8 @@ pub async fn reward_surface(
         out["image_url"] = json!(image_url(reward_id));
     }
     if !reward_type.is_empty() {
-        if let Some(t) = load_terms(pool, reward_type).await {
+        // The ONE resolver: account default over the pre-populated sample (CEO rule, bus seq 6129).
+        if let Some(t) = load_terms_for(pool, account_id, reward_type).await {
             out["terms"] = t.to_json();
         }
         out["faqs"] = json!(load_faqs(pool, reward_type).await);
@@ -192,20 +270,31 @@ pub async fn reward_surface(
 // Console: list and edit the terms + FAQ
 // ---------------------------------------------------------------------------
 
-/// GET /api/v1/rewards/terms — every reward type's terms and FAQ, for the console editor.
+/// GET /api/v1/rewards/terms — every reward type's RESOLVED terms and FAQ, for the console editor.
+/// Each entry carries the resolved text (`terms`), the pre-populated sample it fell back to
+/// (`sample`), and which one won (`source`).
 pub async fn list_terms(
     State(state): State<AppState>,
-    Extension(_claims): Extension<Claims>,
+    Extension(claims): Extension<Claims>,
 ) -> ApiResult<Json<Value>> {
+    let account_id = claims.account_uuid()?;
     let mut terms = Vec::new();
     for ty in REWARD_TYPES {
-        let t = load_terms(&state.db, ty).await.unwrap_or_else(|| Terms {
+        let sample = load_terms(&state.db, ty).await.unwrap_or_else(|| Terms {
             reward_type: ty.to_string(),
             is_active: true,
             ..Terms::default()
         });
+        let has_default = load_account_default(&state.db, account_id, ty)
+            .await
+            .is_some();
+        let resolved = load_terms_for(&state.db, Some(account_id), ty)
+            .await
+            .unwrap_or_else(|| sample.clone());
         terms.push(json!({
-            "terms": t.to_json(),
+            "terms": resolved.to_json(),
+            "sample": sample.to_json(),
+            "source": if has_default { "account" } else { "sample" },
             "faqs": load_faqs(&state.db, ty).await,
         }));
     }
@@ -232,13 +321,16 @@ pub struct TermsInput {
 }
 
 /// PUT /api/v1/rewards/terms/:type — the ONE writer for a reward type's terms + FAQ. Absent fields
-/// keep their stored value; a present `faqs` list REPLACES the type's FAQ set.
+/// keep their stored value; a present `faqs` list REPLACES the type's FAQ set. The terms write goes
+/// to the ACCOUNT DEFAULT level of the legal library (`legal_defaults`), never to the shared
+/// sample — the sample is the pre-populated fallback every other account still reads (CEO 6129).
 pub async fn put_terms(
     State(state): State<AppState>,
-    Extension(_claims): Extension<Claims>,
+    Extension(claims): Extension<Claims>,
     Path(reward_type): Path<String>,
     Json(body): Json<TermsInput>,
 ) -> ApiResult<Json<Value>> {
+    let account_id = claims.account_uuid()?;
     let rt = reward_type.trim().to_string();
     if !REWARD_TYPES.contains(&rt.as_str()) {
         return Err(AppError::BadRequest(format!(
@@ -246,11 +338,14 @@ pub async fn put_terms(
             REWARD_TYPES.join(", ")
         )));
     }
-    let existing = load_terms(&state.db, &rt).await.unwrap_or_else(|| Terms {
-        reward_type: rt.clone(),
-        is_active: true,
-        ..Terms::default()
-    });
+    // Resolve the CURRENT text (account default over sample) so a partial save never drops a field.
+    let existing = load_terms_for(&state.db, Some(account_id), &rt)
+        .await
+        .unwrap_or_else(|| Terms {
+            reward_type: rt.clone(),
+            is_active: true,
+            ..Terms::default()
+        });
     let pick = |new: &Option<String>, old: String| -> String {
         new.as_ref()
             .map(|s| s.trim().to_string())
@@ -268,27 +363,27 @@ pub async fn put_terms(
         .unwrap_or(existing.requires_acknowledgement);
     let is_active = body.is_active.unwrap_or(existing.is_active);
 
+    let content = json!({
+        "title": title,
+        "short_block": short_block,
+        "fee_line": fee_line,
+        "fee_amount": fee_amount,
+        "full_terms": full_terms,
+        "acknowledgement": acknowledgement,
+        "requires_acknowledgement": requires_acknowledgement,
+        "is_active": is_active,
+    });
+
     let mut tx = state.db.begin().await?;
     sqlx::query(
-        "INSERT INTO reward_terms (reward_type, title, short_block, fee_line, fee_amount, \
-             full_terms, acknowledgement, requires_acknowledgement, is_active, updated_at) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now()) \
-         ON CONFLICT (reward_type) DO UPDATE SET \
-             title = EXCLUDED.title, short_block = EXCLUDED.short_block, \
-             fee_line = EXCLUDED.fee_line, fee_amount = EXCLUDED.fee_amount, \
-             full_terms = EXCLUDED.full_terms, acknowledgement = EXCLUDED.acknowledgement, \
-             requires_acknowledgement = EXCLUDED.requires_acknowledgement, \
-             is_active = EXCLUDED.is_active, updated_at = now()",
+        "INSERT INTO legal_defaults (account_id, item_key, content, updated_at) \
+         VALUES ($1, $2, $3, now()) \
+         ON CONFLICT (account_id, item_key) DO UPDATE SET \
+             content = EXCLUDED.content, updated_at = now()",
     )
-    .bind(&rt)
-    .bind(&title)
-    .bind(&short_block)
-    .bind(&fee_line)
-    .bind(&fee_amount)
-    .bind(&full_terms)
-    .bind(&acknowledgement)
-    .bind(requires_acknowledgement)
-    .bind(is_active)
+    .bind(account_id)
+    .bind(item_key(&rt))
+    .bind(content.to_string())
     .execute(&mut *tx)
     .await?;
 
@@ -312,7 +407,9 @@ pub async fn put_terms(
     }
     tx.commit().await?;
 
-    Ok(Json(json!({ "ok": true, "reward_type": rt })))
+    Ok(Json(
+        json!({ "ok": true, "reward_type": rt, "source": "account" }),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -414,7 +511,7 @@ async fn claim_row(
     let row = sqlx::query(
         "SELECT d.id, d.reward_id, d.code, d.status, d.recipient_email, d.acknowledged_at, \
                 d.activation_fee_opted, r.name AS reward_name, r.value_cents, r.kind, \
-                r.delivery_body \
+                r.delivery_body, r.account_id \
            FROM reward_deliveries d \
            JOIN rewards r ON r.id = d.reward_id \
           WHERE d.code = $1",
@@ -472,9 +569,12 @@ pub async fn post_claim(
 ) -> Result<Json<Value>, AppError> {
     let (row, reward_id) = claim_row(&state, &code).await?;
     let reward_name: String = row.get("reward_name");
+    let account_id: Uuid = row.get("account_id");
 
     if let Some(rt) = reward_type_of(&reward_name) {
-        if let Some(t) = load_terms(&state.db, rt).await {
+        // The ONE resolver, so an account default that flips the acknowledgement requirement is
+        // honoured here exactly as on the result page (CEO rule, bus seq 6129).
+        if let Some(t) = load_terms_for(&state.db, Some(account_id), rt).await {
             if t.requires_acknowledgement && !body.acknowledged {
                 let sentence = if t.acknowledgement.trim().is_empty() {
                     "Please tick the acknowledgement before you claim this reward.".to_string()
@@ -533,8 +633,19 @@ fn esc_html(s: &str) -> String {
 /// presentation differs, keyed off `accounts.is_portfolio`).
 pub async fn legal_page(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Query(params): Query<HashMap<String, String>>,
 ) -> Result<Html<String>, AppError> {
+    // Resolve the requesting tenant from the Host so a tenant-host /legal reflects that account's
+    // default, exactly like the result page does (CEO rule, bus seq 6129). On a platform host there
+    // is no tenant, so the page falls through to the pre-populated sample.
+    let host = crate::subdomains::request_host(&headers);
+    let tenant = crate::subdomains::resolve_host(&state.db, &host)
+        .await
+        .ok()
+        .flatten()
+        .map(|ws| ws.tenant_id);
+
     let requested = params
         .get("type")
         .map(|s| s.trim().to_string())
@@ -547,7 +658,8 @@ pub async fn legal_page(
     let mut sections = String::new();
     let mut any = false;
     for ty in &types {
-        let Some(t) = load_terms(&state.db, ty).await else {
+        // The ONE resolver: this tenant's account default over the pre-populated sample.
+        let Some(t) = load_terms_for(&state.db, tenant, ty).await else {
             continue;
         };
         if t.full_terms.trim().is_empty() && t.short_block.trim().is_empty() {

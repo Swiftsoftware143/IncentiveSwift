@@ -757,7 +757,9 @@ async fn append_terms(
     let Some(rt) = terms::reward_type_of(&job.reward_name) else {
         return (subject, body, html);
     };
-    let Some(t) = terms::load_terms(&state.db, rt).await else {
+    // The ONE resolver, so an account default edited in the console reaches the email with no
+    // deploy (CEO rule, bus seq 6129).
+    let Some(t) = terms::load_terms_for(&state.db, Some(job.tenant_id), rt).await else {
         return (subject, body, html);
     };
     let mut block = String::new();
