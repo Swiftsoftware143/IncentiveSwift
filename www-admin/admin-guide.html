@@ -1745,6 +1745,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li><strong>Open voting</strong> makes the gallery public at <code>/gallery/&lt;campaign&gt;</code>; until it is open, the page says voting has not started.</li>
       <li><strong>Votes per person</strong> caps how many times one voter may vote (0 means unlimited). A voter's identity is stored as a one-way hash, never as an address.</li>
       <li>The ranked tally on this screen is computed from the votes themselves, so it cannot drift from what voters did.</li>
+      <li>The same settings and the ranked tally are readable over MCP (<code>incentiveswift_gallery_results</code>), and open/close plus the vote cap can be set with <code>incentiveswift_set_gallery</code> — the same server functions the console and API use, so the three surfaces cannot disagree.</li>
     </ul>
   </div>
 </section>
