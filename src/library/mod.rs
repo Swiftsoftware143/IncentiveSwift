@@ -36,6 +36,7 @@ use uuid::Uuid;
 
 use crate::access::claims::{claims_middleware, Claims};
 use crate::error::AppError;
+use crate::r2_storage::R2;
 use crate::state::AppState;
 
 /// Route prefix of the authenticated library surface.
@@ -48,6 +49,29 @@ pub const BANKS: [&str; 5] = ["questions", "media", "messages", "destinations", 
 /// refuses anything outside this list in words, so a typo cannot create an unpickable row.
 pub const QUESTION_TYPES: [&str; 3] = ["single", "multi", "text"];
 pub const MEDIA_KINDS: [&str; 4] = ["reward_art", "logo", "banner", "general"];
+
+/// Object-key prefix of the media bank in the app's R2 bucket (kanban t_397e80be): every image
+/// object lives at `incentiveswift/<account_id>/<id>.<ext>` — never in Postgres, never on disk.
+pub const MEDIA_KEY_PREFIX: &str = "incentiveswift";
+
+/// The file extension a sniffed content type is stored under (the key carries it so the bucket
+/// serves the object with the right type even when a host ignores the stored header).
+fn media_ext_of(content_type: &str) -> &'static str {
+    match content_type {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        _ => "webp",
+    }
+}
+
+/// Where one media-bank item's bytes live in the bucket.
+pub fn media_object_key(account: Uuid, id: Uuid, content_type: &str) -> String {
+    format!(
+        "{MEDIA_KEY_PREFIX}/{account}/{id}.{}",
+        media_ext_of(content_type)
+    )
+}
 pub const MESSAGE_KINDS: [&str; 5] = [
     "reward_message",
     "email_subject",
@@ -200,9 +224,18 @@ pub fn media_url(id: Uuid, updated_at: chrono::DateTime<chrono::Utc>) -> String 
     format!("/api/v1/library-media/{}?v={}", id, updated_at.timestamp())
 }
 
-fn media_json(r: &PgRow) -> Value {
+/// One media-bank item as the console reads it. `url` stays the app's own stable (version-stamped)
+/// address — every existing email, reward card and picker already points there, and the route
+/// serves the bytes from R2. `r2_key` is the bucket object key and `r2_url` a short-lived signed
+/// direct link to the bucket object (kanban t_397e80be).
+fn media_json(r: &PgRow, r2: Option<&R2>) -> Value {
     let id: Uuid = r.get("id");
     let updated_at: chrono::DateTime<chrono::Utc> = r.get("updated_at");
+    let r2_key: Option<String> = r.try_get("r2_key").ok().flatten();
+    let r2_url = match (&r2_key, r2) {
+        (Some(k), Some(client)) => client.serve_url(k),
+        _ => None,
+    };
     json!({
         "id": id,
         "name": r.get::<String, _>("name"),
@@ -210,6 +243,8 @@ fn media_json(r: &PgRow) -> Value {
         "alt_text": r.get::<String, _>("alt_text"),
         "content_type": r.get::<String, _>("content_type"),
         "byte_size": r.get::<i32, _>("byte_size"),
+        "r2_key": r2_key,
+        "r2_url": r2_url,
         "url": media_url(id, updated_at),
         "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
         "updated_at": updated_at,
@@ -227,7 +262,7 @@ fn row_json(bank: &str, r: &PgRow) -> Value {
             "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
             "updated_at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
         }),
-        "media" => media_json(r),
+        "media" => media_json(r, None),
         "messages" => json!({
             "id": r.get::<Uuid, _>("id"),
             "name": r.get::<String, _>("name"),
@@ -274,46 +309,57 @@ fn bank_name(raw: &str) -> Result<String, AppError> {
 // THE ONE implementation, per bank — REST handlers and MCP tools both call these
 // ---------------------------------------------------------------------------
 
-/// List one bank for the account. Media lists METADATA only (bytes are never listed).
-pub async fn list_bank(pool: &PgPool, account: Uuid, bank: &str) -> Result<Value, AppError> {
+/// List one bank for the account. Media lists METADATA only (bytes are never listed); each item
+/// carries its `r2_key` and a short-lived `r2_url` when the bucket is wired.
+pub async fn list_bank(
+    pool: &PgPool,
+    account: Uuid,
+    bank: &str,
+    r2: Option<&R2>,
+) -> Result<Value, AppError> {
     let bank = bank_name(bank)?;
-    let rows: Vec<PgRow> =
-        match bank.as_str() {
-            "questions" => sqlx::query(
+    let rows: Vec<PgRow> = match bank.as_str() {
+        "questions" => {
+            sqlx::query(
                 "SELECT id, label, question_text, question_type, options, created_at, updated_at \
                    FROM library_questions WHERE account_id = $1 \
                   ORDER BY lower(label), created_at",
             )
             .bind(account)
             .fetch_all(pool)
-            .await?,
-            "media" => sqlx::query(
-                "SELECT id, name, kind, alt_text, content_type, byte_size, created_at, updated_at \
-                   FROM library_media WHERE account_id = $1 ORDER BY kind, lower(name)",
+            .await?
+        }
+        "media" => {
+            let rows = sqlx::query(
+                    "SELECT id, name, kind, alt_text, content_type, byte_size, r2_key, created_at, updated_at \
+                       FROM library_media WHERE account_id = $1 ORDER BY kind, lower(name)",
+                )
+                .bind(account)
+                .fetch_all(pool)
+                .await?;
+            let items: Vec<Value> = rows.iter().map(|r| media_json(r, r2)).collect();
+            return Ok(json!({ "bank": bank, "count": items.len(), "items": items }));
+        }
+        "messages" => {
+            sqlx::query(
+                "SELECT id, name, kind, subject, body, created_at, updated_at \
+                   FROM library_messages WHERE account_id = $1 ORDER BY kind, lower(name)",
             )
             .bind(account)
             .fetch_all(pool)
-            .await?,
-            "messages" => {
-                sqlx::query(
-                    "SELECT id, name, kind, subject, body, created_at, updated_at \
-                   FROM library_messages WHERE account_id = $1 ORDER BY kind, lower(name)",
-                )
-                .bind(account)
-                .fetch_all(pool)
-                .await?
-            }
-            "destinations" => {
-                sqlx::query(
-                    "SELECT id, name, kind, url, notes, created_at, updated_at \
+            .await?
+        }
+        "destinations" => {
+            sqlx::query(
+                "SELECT id, name, kind, url, notes, created_at, updated_at \
                    FROM library_destinations WHERE account_id = $1 ORDER BY lower(name)",
-                )
-                .bind(account)
-                .fetch_all(pool)
-                .await?
-            }
-            _ => Vec::new(),
-        };
+            )
+            .bind(account)
+            .fetch_all(pool)
+            .await?
+        }
+        _ => Vec::new(),
+    };
     if bank == "legal" {
         // The account's legal defaults, resolved through the is69 resolver (same list the Reward
         // Terms & FAQ screen reads): one entry per reward type, with the sample it falls back to.
@@ -467,7 +513,7 @@ async fn save_media(
     let current = match id {
         Some(id) => Some(
             sqlx::query(
-                "SELECT id, name, kind, alt_text, content_type, byte_size, created_at, updated_at \
+                "SELECT id, name, kind, alt_text, content_type, byte_size, r2_key, created_at, updated_at \
                    FROM library_media WHERE id = $1 AND account_id = $2",
             )
             .bind(id)
@@ -504,7 +550,7 @@ async fn save_media(
         Some(id) => sqlx::query(
             "UPDATE library_media SET name = $3, kind = $4, alt_text = $5, updated_at = now() \
               WHERE id = $1 AND account_id = $2 \
-             RETURNING id, name, kind, alt_text, content_type, byte_size, created_at, updated_at",
+             RETURNING id, name, kind, alt_text, content_type, byte_size, r2_key, created_at, updated_at",
         )
         .bind(id)
         .bind(account)
@@ -516,7 +562,7 @@ async fn save_media(
         None => sqlx::query(
             "INSERT INTO library_media (account_id, name, kind, alt_text, content_type, bytes, byte_size) \
              VALUES ($1, $2, $3, $4, '', ''::bytea, 0) \
-             RETURNING id, name, kind, alt_text, content_type, byte_size, created_at, updated_at",
+             RETURNING id, name, kind, alt_text, content_type, byte_size, r2_key, created_at, updated_at",
         )
         .bind(account)
         .bind(&name)
@@ -525,7 +571,7 @@ async fn save_media(
         .fetch_one(pool)
         .await?,
     };
-    Ok(row_json("media", &row))
+    Ok(media_json(&row, None))
 }
 
 async fn save_message(
@@ -736,11 +782,14 @@ async fn save_legal(pool: &PgPool, account: Uuid, body: &Value) -> Result<Value,
 }
 
 /// Remove ONE item from a bank (never the account's legal docs: those are edited, one per kind).
+/// A media row takes its R2 object with it (best effort — a failed bucket delete is logged, the
+/// row still goes, and nothing is ever left on local disk).
 pub async fn delete_item(
     pool: &PgPool,
     account: Uuid,
     bank: &str,
     id: Uuid,
+    r2: Option<&R2>,
 ) -> Result<u64, AppError> {
     let bank = bank_name(bank)?;
     // ONE const statement per bank (gate 5d: no run-time-built SQL — the table name is never
@@ -754,12 +803,30 @@ pub async fn delete_item(
                 .await?
                 .rows_affected()
         }
-        "media" => sqlx::query("DELETE FROM library_media WHERE id = $1 AND account_id = $2")
+        "media" => {
+            let key: Option<String> = sqlx::query_scalar(
+                "SELECT r2_key FROM library_media WHERE id = $1 AND account_id = $2",
+            )
             .bind(id)
             .bind(account)
-            .execute(pool)
+            .fetch_optional(pool)
             .await?
-            .rows_affected(),
+            .flatten();
+            let n = sqlx::query("DELETE FROM library_media WHERE id = $1 AND account_id = $2")
+                .bind(id)
+                .bind(account)
+                .execute(pool)
+                .await?
+                .rows_affected();
+            if n > 0 {
+                if let (Some(k), Some(client)) = (key.as_deref(), r2) {
+                    if let Err(e) = client.delete(k).await {
+                        tracing::warn!(key = %k, error = %e, "media object not removed from the bucket");
+                    }
+                }
+            }
+            n
+        }
         "messages" => sqlx::query("DELETE FROM library_messages WHERE id = $1 AND account_id = $2")
             .bind(id)
             .bind(account)
@@ -786,29 +853,58 @@ pub async fn delete_item(
     Ok(n)
 }
 
-/// Store (or replace) the bytes of ONE media-bank item. Every surface that points at this item
-/// (a reward, the sender logo, a banner) now shows the new image: "swap in one place".
+/// Store (or replace) the bytes of ONE media-bank item IN CLOUDFLARE R2 (kanban t_397e80be).
+/// Every surface that points at this item (a reward, the sender logo, a banner) now shows the new
+/// image: "swap in one place". The object lives at `incentiveswift/<account_id>/<id>.<ext>`; the
+/// row keeps only the pointer (`r2_key`), the sniffed type and the size — never the bytes.
 pub async fn set_media_image(
     pool: &PgPool,
     account: Uuid,
     id: Uuid,
     content_type: &str,
     bytes: &[u8],
+    r2: &R2,
 ) -> Result<Value, AppError> {
+    let previous_key: Option<String> =
+        sqlx::query_scalar("SELECT r2_key FROM library_media WHERE id = $1 AND account_id = $2")
+            .bind(id)
+            .bind(account)
+            .fetch_optional(pool)
+            .await?
+            .flatten();
+
+    let key = media_object_key(account, id, content_type);
+    r2.put(&key, bytes.to_vec(), content_type)
+        .await
+        .map_err(|e| {
+            AppError::ServiceUnavailable(format!("Could not store the image in cloud storage: {e}"))
+        })?;
+
     let row = sqlx::query(
-        "UPDATE library_media SET content_type = $3, bytes = $4, byte_size = $5, updated_at = now() \
+        "UPDATE library_media SET content_type = $3, r2_key = $4, bytes = ''::bytea, \
+                byte_size = $5, updated_at = now() \
           WHERE id = $1 AND account_id = $2 \
-         RETURNING id, name, kind, alt_text, content_type, byte_size, created_at, updated_at",
+         RETURNING id, name, kind, alt_text, content_type, byte_size, r2_key, created_at, updated_at",
     )
     .bind(id)
     .bind(account)
     .bind(content_type)
-    .bind(bytes)
+    .bind(&key)
     .bind(bytes.len() as i32)
     .fetch_optional(pool)
     .await?
     .ok_or_else(|| AppError::NotFound("Image not found in your media bank".into()))?;
-    Ok(row_json("media", &row))
+
+    // A replaced image whose extension changed leaves the old object behind — remove it so the
+    // bucket holds no orphan (best effort: the swap itself already succeeded).
+    if let Some(old) = previous_key.as_deref() {
+        if old != key {
+            if let Err(e) = r2.delete(old).await {
+                tracing::warn!(key = %old, error = %e, "old media object not removed from the bucket");
+            }
+        }
+    }
+    Ok(media_json(&row, Some(r2)))
 }
 
 // ---------------------------------------------------------------------------
@@ -888,7 +984,9 @@ async fn list_bank_route(
     Path(bank): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let tid = claims.account_uuid()?;
-    Ok(Json(list_bank(&state.db, tid, &bank).await?))
+    Ok(Json(
+        list_bank(&state.db, tid, &bank, state.r2.as_ref()).await?,
+    ))
 }
 
 async fn save_bank_route(
@@ -913,7 +1011,7 @@ async fn delete_bank_route(
     Path((bank, id)): Path<(String, Uuid)>,
 ) -> Result<Json<Value>, AppError> {
     let tid = claims.account_uuid()?;
-    let n = delete_item(&state.db, tid, &bank, id).await?;
+    let n = delete_item(&state.db, tid, &bank, id, state.r2.as_ref()).await?;
     Ok(Json(json!({ "status": "ok", "removed": n })))
 }
 
@@ -936,6 +1034,11 @@ pub async fn upload_media(
     request: Request,
 ) -> Result<Json<Value>, AppError> {
     let tid = claims.account_uuid()?;
+    // Refuse BEFORE minting a row: with no bucket wired the image has nowhere to go, and a row
+    // with no bytes is not a media item (kanban t_397e80be).
+    let r2 = state.r2.as_ref().ok_or_else(|| {
+        AppError::ServiceUnavailable("Cloud media storage is not configured".into())
+    })?;
     let mut meta = serde_json::Map::new();
     if let Some(n) = q.name.clone() {
         meta.insert("name".into(), json!(n));
@@ -954,11 +1057,11 @@ pub async fn upload_media(
         .ok_or_else(|| AppError::Internal("could not mint the media item".into()))?;
     let (content_type, bytes) =
         crate::image_store::read_request_image(&state, &headers, request).await?;
-    match set_media_image(&state.db, tid, id, &content_type, &bytes).await {
+    match set_media_image(&state.db, tid, id, &content_type, &bytes, r2).await {
         Ok(item) => Ok(Json(json!({ "status": "ok", "item": item }))),
         Err(e) => {
             // No half-written row: an item with no bytes is not a media item.
-            let _ = delete_item(&state.db, tid, "media", id).await;
+            let _ = delete_item(&state.db, tid, "media", id, None).await;
             Err(e)
         }
     }
@@ -973,6 +1076,9 @@ pub async fn replace_media_image(
     request: Request,
 ) -> Result<Json<Value>, AppError> {
     let tid = claims.account_uuid()?;
+    let r2 = state.r2.as_ref().ok_or_else(|| {
+        AppError::ServiceUnavailable("Cloud media storage is not configured".into())
+    })?;
     let owned: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM library_media WHERE id = $1 AND account_id = $2")
             .bind(id)
@@ -986,24 +1092,36 @@ pub async fn replace_media_image(
     }
     let (content_type, bytes) =
         crate::image_store::read_request_image(&state, &headers, request).await?;
-    let item = set_media_image(&state.db, tid, id, &content_type, &bytes).await?;
+    let item = set_media_image(&state.db, tid, id, &content_type, &bytes, r2).await?;
     Ok(Json(json!({ "status": "ok", "item": item })))
 }
 
 /// GET /api/v1/library-media/:id — PUBLIC by design: an email `<img>`, a result page or a
 /// certificate renders with no credential. Only ever returns the bytes one account uploaded, keyed
-/// by an unguessable uuid.
+/// by an unguessable uuid. The bytes are read from Cloudflare R2 at the row's `r2_key` (kanban
+/// t_397e80be); a legacy row with no key still serves the bytes it stored in Postgres.
 pub async fn media_image(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Response, AppError> {
-    let row: Option<(String, Vec<u8>)> =
-        sqlx::query_as("SELECT content_type, bytes FROM library_media WHERE id = $1")
+    let row: Option<(String, Vec<u8>, Option<String>)> =
+        sqlx::query_as("SELECT content_type, bytes, r2_key FROM library_media WHERE id = $1")
             .bind(id)
             .fetch_optional(&state.db)
             .await
             .map_err(|e| AppError::Internal(format!("DB error: {e}")))?;
-    let (content_type, bytes) = row.ok_or_else(|| AppError::NotFound("No such image".into()))?;
+    let (content_type, bytes, r2_key) =
+        row.ok_or_else(|| AppError::NotFound("No such image".into()))?;
+    if let Some(key) = r2_key {
+        let r2 = state.r2.as_ref().ok_or_else(|| {
+            AppError::ServiceUnavailable("Cloud media storage is not configured".into())
+        })?;
+        let bytes = r2.get(&key).await.map_err(|e| {
+            tracing::warn!(key = %key, error = %e, "media object could not be read from the bucket");
+            AppError::ServiceUnavailable("Could not read the image from cloud storage".into())
+        })?;
+        return crate::image_store::image_response(content_type, bytes);
+    }
     if bytes.is_empty() {
         return Err(AppError::NotFound("No image stored for this item".into()));
     }

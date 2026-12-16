@@ -8382,9 +8382,14 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                 Box::pin(async move {
                     let account = account_id(&ctx)?;
                     let bank = ctx.str_arg(&args, "bank")?;
-                    crate::library::list_bank(&pool, account, bank)
-                        .await
-                        .map_err(tool_err)
+                    crate::library::list_bank(
+                        &pool,
+                        account,
+                        bank,
+                        crate::r2_storage::shared(),
+                    )
+                    .await
+                    .map_err(tool_err)
                 })
             },
         );
@@ -8456,9 +8461,15 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
                     let raw_id = ctx.str_arg(&args, "id")?;
                     let id = Uuid::parse_str(raw_id)
                         .map_err(|_| ToolError::Invalid("id must be a uuid".into()))?;
-                    let removed = crate::library::delete_item(&pool, account, bank, id)
-                        .await
-                        .map_err(tool_err)?;
+                    let removed = crate::library::delete_item(
+                        &pool,
+                        account,
+                        bank,
+                        id,
+                        crate::r2_storage::shared(),
+                    )
+                    .await
+                    .map_err(tool_err)?;
                     Ok(json!({ "status": "ok", "removed": removed }))
                 })
             },

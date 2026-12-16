@@ -5,7 +5,7 @@
  *
  *   library-legal         the account's legal text, one per doc kind (campaign rules, privacy,
  *                         reward terms, acknowledgement line)
- *   library-media         reward art, logos, banners — bytes in the database, swap in one place
+ *   library-media         reward art, logos, banners — image stored in Cloudflare R2, swap in one place
  *   library-messages      reward messages, email subjects, SMS wording
  *   library-questions     reusable quiz questions WITH their scoring (points + tags per answer)
  *   library-destinations  named destination URLs
@@ -554,7 +554,7 @@ Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   },
   'library-media': {
     title: 'Media library',
-    desc: 'Reward art, logos and banners stored once on the account (the bytes live in the database). Swap an image here and every reward, email and page that uses it shows the new one.',
+    desc: 'Reward art, logos and banners stored once on the account (the image is kept in Cloudflare R2 cloud storage, not on the server). Swap an image here and every reward, email and page that uses it shows the new one.',
     actions: ['Name the image and pick its kind', 'Upload the file', 'Swap image on an item to replace it everywhere'],
     guideHref: '/admin-guide.html#libraries',
   },

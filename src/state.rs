@@ -17,6 +17,10 @@ pub struct AppState {
     pub login_throttle: crate::login_throttle::LoginThrottle,
     /// The MCP door (built here so the pool is available; mounted in `main.rs` at `POST /mcp`).
     pub mcp_door: std::sync::Arc<mcp_door::Door>,
+    /// Cloudflare R2 object storage for the account-level MEDIA bank (kanban t_397e80be). `None`
+    /// when the deployment has no bucket wired: the media upload refuses with 503 instead of
+    /// silently storing bytes anywhere else.
+    pub r2: Option<crate::r2_storage::R2>,
 }
 
 impl AppState {
@@ -71,6 +75,20 @@ impl AppState {
         // The lockout counters live in Postgres, so the handle carries the pool.
         let login_throttle = crate::login_throttle::LoginThrottle::new(pool.clone());
 
+        // Cloudflare R2 for the media bank (kanban t_397e80be). Absent configuration is not a
+        // boot error: the upload route answers 503 instead of storing bytes anywhere else.
+        let r2 = crate::r2_storage::R2::from_env();
+        match &r2 {
+            Some(client) => {
+                tracing::info!(bucket = %client.bucket(), "Media bank storage: Cloudflare R2");
+            }
+            None => {
+                tracing::warn!(
+                    "Media bank storage: NOT configured (R2_BUCKET/R2_ACCOUNT_ID/R2_ACCESS_KEY_ID/R2_SECRET_ACCESS_KEY missing) — media uploads will answer 503"
+                );
+            }
+        }
+
         Ok(Self {
             db: pool.clone(),
             pool,
@@ -78,6 +96,7 @@ impl AppState {
             http_client,
             login_throttle,
             mcp_door,
+            r2,
         })
     }
 
@@ -117,6 +136,7 @@ impl AppState {
             http_client,
             login_throttle,
             mcp_door,
+            r2: crate::r2_storage::R2::from_env(),
         })
     }
 }

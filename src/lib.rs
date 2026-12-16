@@ -75,6 +75,7 @@ pub mod quiz_defs;
 pub mod quiz_delivery;
 pub mod quiz_fields;
 pub mod quiz_player;
+pub mod r2_storage;
 pub mod referral_engine;
 pub mod referral_vesting;
 

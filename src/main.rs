@@ -125,6 +125,7 @@ mod quiz_defs;
 mod quiz_delivery;
 mod quiz_fields;
 mod quiz_player;
+pub mod r2_storage;
 mod referral_engine;
 pub mod referral_vesting;
 pub mod rewards;
