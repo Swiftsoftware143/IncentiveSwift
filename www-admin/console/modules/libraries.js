@@ -180,6 +180,17 @@ const MediaView = () => {
     try { await API.del('/library/media/' + it.id); st.msg = { kind: 'ok', text: 'Image removed.' }; await load(); }
     catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
   };
+  // Mint the account-scoped link for this one image (GET /library/media/:id/url). The server
+  // refuses any id outside the caller's own account, so this is the only way to obtain the link.
+  const link = async (it) => {
+    try {
+      const d = await API.get('/library/media/' + it.id + '/url');
+      const abs = window.location.origin + d.url;
+      try { await navigator.clipboard.writeText(abs); } catch (_) {}
+      st.msg = { kind: 'ok', text: 'Image link ready (copied): ' + abs };
+      renderApp();
+    } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
+  };
   return html`<div>
     <div class="mb-4"><h2 class="text-xl font-bold">Media library</h2>
       <p class="text-sm text-gray-500">Reward art, logos and banners stored once on the account — swap the image in one place and every reward, email and page that shows it updates.</p></div>
@@ -211,6 +222,7 @@ const MediaView = () => {
           <div class="flex items-center gap-2 flex-wrap">
             <label class="btn btn-sm">Swap image<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="hidden"
               onChange=${ev => { swap(it, ev.target.files && ev.target.files[0]); ev.target.value = ''; }} /></label>
+            ${it.r2_key ? html`<button class="btn btn-sm" onClick=${() => link(it)}>Copy link</button>` : ''}
             <button class="text-xs text-red-500" onClick=${() => del(it)}>Delete</button>
           </div>
         </div>`)}
@@ -555,7 +567,7 @@ Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   'library-media': {
     title: 'Media library',
     desc: 'Reward art, logos and banners stored once on the account (the image is kept in Cloudflare R2 cloud storage, not on the server). Swap an image here and every reward, email and page that uses it shows the new one.',
-    actions: ['Name the image and pick its kind', 'Upload the file', 'Swap image on an item to replace it everywhere'],
+    actions: ['Name the image and pick its kind', 'Upload the file', 'Swap image on an item to replace it everywhere', 'Copy link to get a signed address for one image'],
     guideHref: '/admin-guide.html#libraries',
   },
   'library-messages': {

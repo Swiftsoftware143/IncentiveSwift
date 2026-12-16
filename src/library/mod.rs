@@ -72,6 +72,60 @@ pub fn media_object_key(account: Uuid, id: Uuid, content_type: &str) -> String {
         media_ext_of(content_type)
     )
 }
+
+/// True only when `key` sits under the caller's OWN account prefix in the app's bucket. Every
+/// signed link and every bucket delete checks this, so a row can never hand a caller a link to
+/// (or delete) another account's object (kanban t_e5241354).
+pub fn media_key_owned_by(account: Uuid, key: &str) -> bool {
+    key.starts_with(&format!("{MEDIA_KEY_PREFIX}/{account}/"))
+}
+
+/// A signed bucket link for a key the caller owns. Any other key answers `None` — never a link.
+fn media_serve_url(r2: Option<&R2>, account: Uuid, key: &str) -> Option<String> {
+    if !media_key_owned_by(account, key) {
+        return None;
+    }
+    r2?.serve_url(key)
+}
+
+/// Secret that signs a media item's public share token. A dedicated `MEDIA_URL_SECRET` wins;
+/// otherwise the app's `JWT_SECRET` (already loaded in every deployment) signs it.
+fn media_url_secret() -> String {
+    std::env::var("MEDIA_URL_SECRET")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| {
+            std::env::var("JWT_SECRET")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        })
+        .unwrap_or_default()
+}
+
+/// The per-asset share token carried by the public media address (`?t=`). It is derived from the
+/// asset id with the server's secret, so a BARE asset id is never a usable address: requesting
+/// another account's `/api/v1/library-media/<id>` without its token answers 404 (kanban
+/// t_e5241354). A URL minted by the app (an email `<img>`, a reward card) carries its token and
+/// keeps rendering with no session, the same public-read rule as the reward image.
+pub fn media_public_token(id: Uuid) -> String {
+    use hmac::{Hmac, Mac};
+    use sha2::Sha256;
+    let mut mac = Hmac::<Sha256>::new_from_slice(media_url_secret().as_bytes())
+        .expect("HMAC accepts any key length");
+    mac.update(b"incentiveswift:media-public-v1:");
+    mac.update(id.as_bytes());
+    hex::encode(mac.finalize().into_bytes())
+}
+
+/// Compare a presented share token against the asset's own token without an early exit.
+pub fn media_token_ok(id: Uuid, presented: &str) -> bool {
+    let want = media_public_token(id);
+    want.len() == presented.len()
+        && want
+            .bytes()
+            .zip(presented.bytes())
+            .fold(true, |ok, (a, b)| ok & (a == b))
+}
 pub const MESSAGE_KINDS: [&str; 5] = [
     "reward_message",
     "email_subject",
@@ -94,6 +148,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         )
         .route("/media-upload", axum::routing::post(upload_media))
         .route("/media/:id/image", put(replace_media_image))
+        .route("/media/:id/url", get(media_signed_url_route))
         .route("/:bank", get(list_bank_route).post(save_bank_route))
         .route("/:bank/:id", axum::routing::delete(delete_bank_route))
         .layer(middleware::from_fn_with_state(state, claims_middleware))
@@ -219,22 +274,29 @@ pub fn clean_options(opts: &[Value]) -> Result<Value, AppError> {
 // Row -> JSON
 // ---------------------------------------------------------------------------
 
-/// The public URL one media item is served from (version-stamped so a swapped image is a new URL).
+/// The public URL one media item is served from (version-stamped so a swapped image is a new URL,
+/// and share-signed so a bare asset id is never a usable address).
 pub fn media_url(id: Uuid, updated_at: chrono::DateTime<chrono::Utc>) -> String {
-    format!("/api/v1/library-media/{}?v={}", id, updated_at.timestamp())
+    format!(
+        "/api/v1/library-media/{}?v={}&t={}",
+        id,
+        updated_at.timestamp(),
+        media_public_token(id)
+    )
 }
 
-/// One media-bank item as the console reads it. `url` stays the app's own stable (version-stamped)
-/// address — every existing email, reward card and picker already points there, and the route
-/// serves the bytes from R2. `r2_key` is the bucket object key and `r2_url` a short-lived signed
-/// direct link to the bucket object (kanban t_397e80be).
-fn media_json(r: &PgRow, r2: Option<&R2>) -> Value {
+/// One media-bank item as the console reads it. `url` stays the app's own stable (version-stamped,
+/// share-signed) address — every email, reward card and picker points there, and the route serves
+/// the bytes from R2. `r2_key` is the bucket object key and `r2_url` a short-lived signed direct
+/// link to the bucket object, minted ONLY when the key sits under the caller's own prefix
+/// (kanban t_397e80be, t_e5241354).
+fn media_json(r: &PgRow, r2: Option<&R2>, account: Uuid) -> Value {
     let id: Uuid = r.get("id");
     let updated_at: chrono::DateTime<chrono::Utc> = r.get("updated_at");
     let r2_key: Option<String> = r.try_get("r2_key").ok().flatten();
-    let r2_url = match (&r2_key, r2) {
-        (Some(k), Some(client)) => client.serve_url(k),
-        _ => None,
+    let r2_url = match r2_key.as_deref() {
+        Some(k) => media_serve_url(r2, account, k),
+        None => None,
     };
     json!({
         "id": id,
@@ -262,7 +324,7 @@ fn row_json(bank: &str, r: &PgRow) -> Value {
             "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
             "updated_at": r.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
         }),
-        "media" => media_json(r, None),
+        "media" => media_json(r, None, Uuid::nil()),
         "messages" => json!({
             "id": r.get::<Uuid, _>("id"),
             "name": r.get::<String, _>("name"),
@@ -337,7 +399,7 @@ pub async fn list_bank(
                 .bind(account)
                 .fetch_all(pool)
                 .await?;
-            let items: Vec<Value> = rows.iter().map(|r| media_json(r, r2)).collect();
+            let items: Vec<Value> = rows.iter().map(|r| media_json(r, r2, account)).collect();
             return Ok(json!({ "bank": bank, "count": items.len(), "items": items }));
         }
         "messages" => {
@@ -571,7 +633,7 @@ async fn save_media(
         .fetch_one(pool)
         .await?,
     };
-    Ok(media_json(&row, None))
+    Ok(media_json(&row, None, account))
 }
 
 async fn save_message(
@@ -820,7 +882,11 @@ pub async fn delete_item(
                 .rows_affected();
             if n > 0 {
                 if let (Some(k), Some(client)) = (key.as_deref(), r2) {
-                    if let Err(e) = client.delete(k).await {
+                    // Only ever remove an object that sits under THIS account's prefix: a stray
+                    // row pointing at another account's key must not delete their object.
+                    if !media_key_owned_by(account, k) {
+                        tracing::warn!(key = %k, "refusing to delete a bucket object outside the account prefix");
+                    } else if let Err(e) = client.delete(k).await {
                         tracing::warn!(key = %k, error = %e, "media object not removed from the bucket");
                     }
                 }
@@ -865,13 +931,16 @@ pub async fn set_media_image(
     bytes: &[u8],
     r2: &R2,
 ) -> Result<Value, AppError> {
-    let previous_key: Option<String> =
+    // Ownership FIRST: the row must exist for THIS account before a single byte is written to
+    // the bucket (kanban t_e5241354 — an unknown / another account's id never reaches R2).
+    let existing: Option<Option<String>> =
         sqlx::query_scalar("SELECT r2_key FROM library_media WHERE id = $1 AND account_id = $2")
             .bind(id)
             .bind(account)
             .fetch_optional(pool)
-            .await?
-            .flatten();
+            .await?;
+    let previous_key: Option<String> =
+        existing.ok_or_else(|| AppError::NotFound("Image not found in your media bank".into()))?;
 
     let key = media_object_key(account, id, content_type);
     r2.put(&key, bytes.to_vec(), content_type)
@@ -896,15 +965,18 @@ pub async fn set_media_image(
     .ok_or_else(|| AppError::NotFound("Image not found in your media bank".into()))?;
 
     // A replaced image whose extension changed leaves the old object behind — remove it so the
-    // bucket holds no orphan (best effort: the swap itself already succeeded).
+    // bucket holds no orphan (best effort: the swap itself already succeeded). The old key must
+    // belong to this account too.
     if let Some(old) = previous_key.as_deref() {
         if old != key {
-            if let Err(e) = r2.delete(old).await {
+            if !media_key_owned_by(account, old) {
+                tracing::warn!(key = %old, "refusing to delete a bucket object outside the account prefix");
+            } else if let Err(e) = r2.delete(old).await {
                 tracing::warn!(key = %old, error = %e, "old media object not removed from the bucket");
             }
         }
     }
-    Ok(media_json(&row, Some(r2)))
+    Ok(media_json(&row, Some(r2), account))
 }
 
 // ---------------------------------------------------------------------------
@@ -1097,13 +1169,26 @@ pub async fn replace_media_image(
 }
 
 /// GET /api/v1/library-media/:id — PUBLIC by design: an email `<img>`, a result page or a
-/// certificate renders with no credential. Only ever returns the bytes one account uploaded, keyed
-/// by an unguessable uuid. The bytes are read from Cloudflare R2 at the row's `r2_key` (kanban
+/// certificate renders with no credential. Only ever returns the bytes one account uploaded, and
+/// ONLY when the caller presents the item's own share token (`?t=`, minted into every URL the app
+/// hands out) — a bare asset id, such as another account's id, answers 404, never the file
+/// (kanban t_e5241354). The bytes are read from Cloudflare R2 at the row's `r2_key` (kanban
 /// t_397e80be); a legacy row with no key still serves the bytes it stored in Postgres.
+#[derive(Debug, Deserialize)]
+pub struct MediaServeQuery {
+    /// The per-asset share token carried by the media address.
+    pub t: Option<String>,
+}
+
 pub async fn media_image(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    Query(q): Query<MediaServeQuery>,
 ) -> Result<Response, AppError> {
+    let presented = q.t.as_deref().unwrap_or("");
+    if !media_token_ok(id, presented) {
+        return Err(AppError::NotFound("No such image".into()));
+    }
     let row: Option<(String, Vec<u8>, Option<String>)> =
         sqlx::query_as("SELECT content_type, bytes, r2_key FROM library_media WHERE id = $1")
             .bind(id)
@@ -1126,6 +1211,55 @@ pub async fn media_image(
         return Err(AppError::NotFound("No image stored for this item".into()));
     }
     crate::image_store::image_response(content_type, bytes)
+}
+
+/// Mint the account-scoped link for ONE media item — the ONE signing function
+/// (`GET /api/v1/library/media/:id/url`). Ownership is the gate: an id outside the caller's
+/// account answers 404 and NEVER a link, and the bucket object key must also sit under the
+/// caller's own prefix (kanban t_e5241354).
+pub async fn media_link(
+    pool: &PgPool,
+    account: Uuid,
+    id: Uuid,
+    r2: &R2,
+) -> Result<Value, AppError> {
+    let not_found = || AppError::NotFound("Image not found in your media bank".into());
+    let row: Option<(Option<String>, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        "SELECT r2_key, updated_at FROM library_media WHERE id = $1 AND account_id = $2",
+    )
+    .bind(id)
+    .bind(account)
+    .fetch_optional(pool)
+    .await?;
+    let (key, updated_at) = row.ok_or_else(not_found)?;
+    let key = key.ok_or_else(|| AppError::NotFound("No image stored for this item".into()))?;
+    if !media_key_owned_by(account, &key) {
+        tracing::warn!(key = %key, "media row points outside the account prefix; refusing a link");
+        return Err(not_found());
+    }
+    let signed_url = r2.serve_url(&key).ok_or_else(|| {
+        AppError::ServiceUnavailable("Could not sign a link for this image".into())
+    })?;
+    Ok(json!({
+        "id": id,
+        "url": media_url(id, updated_at),
+        "r2_key": key,
+        "signed_url": signed_url,
+        "expires_in": crate::r2_storage::SIGNED_URL_TTL_SECS,
+    }))
+}
+
+/// GET /api/v1/library/media/:id/url — a fresh link for one of the caller's OWN media items.
+pub async fn media_signed_url_route(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Value>, AppError> {
+    let tid = claims.account_uuid()?;
+    let r2 = state.r2.as_ref().ok_or_else(|| {
+        AppError::ServiceUnavailable("Cloud media storage is not configured".into())
+    })?;
+    Ok(Json(media_link(&state.db, tid, id, r2).await?))
 }
 
 /// GET /api/v1/library/sender-identity — the company name / colour / logo every email carries.
@@ -1210,9 +1344,23 @@ mod tests {
     fn media_url_is_version_stamped() {
         let id = Uuid::nil();
         let t = chrono::DateTime::<chrono::Utc>::from_timestamp(1_700_000_000, 0).expect("ts");
-        assert_eq!(
-            media_url(id, t),
-            format!("/api/v1/library-media/{id}?v=1700000000")
-        );
+        let url = media_url(id, t);
+        assert!(url.starts_with(&format!("/api/v1/library-media/{id}?v=1700000000&t=")));
+        let token = url.split("&t=").nth(1).unwrap_or("");
+        assert!(media_token_ok(id, token));
+        // A bare asset id (no token / another asset's token) is never a usable address.
+        assert!(!media_token_ok(id, ""));
+        assert!(!media_token_ok(Uuid::from_u128(1), token));
+    }
+
+    #[test]
+    fn media_key_must_sit_under_the_callers_account_prefix() {
+        let a = Uuid::from_u128(0xaaaa);
+        let b = Uuid::from_u128(0xbbbb);
+        let key = media_object_key(a, Uuid::from_u128(7), "image/png");
+        assert!(key.starts_with(&format!("incentiveswift/{a}/")));
+        assert!(media_key_owned_by(a, &key));
+        assert!(!media_key_owned_by(b, &key));
+        assert!(!media_key_owned_by(a, &format!("incentiveswift/{b}/x.png")));
     }
 }
