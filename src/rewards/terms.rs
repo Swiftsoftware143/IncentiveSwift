@@ -7,7 +7,8 @@
 //!   `vacation_incentive`): an always-visible short block, the activation-fee line + amount, the
 //!   full text behind the Terms link, and (for the vacation incentive) the acknowledgement the
 //!   claimant must tick before the claim is accepted.
-//! * [`reward_faqs`] — the cleaned customer FAQ, shown under the terms.
+//! * `reward_terms.faqs` — the cleaned customer FAQ list, stored INSIDE each type's document
+//!   (exactly three, one per reward type) and shown under the terms.
 //! * [`reward_images`] — one optional image per reward, bytes in the DB (see `crate::image_store`
 //!   for why), served PUBLIC so a result page and an email `<img>` both render without a session.
 //!
@@ -202,29 +203,25 @@ pub async fn load_terms_for(
 }
 
 pub async fn load_faqs(pool: &sqlx::PgPool, reward_type: &str) -> Vec<Value> {
-    let rows = sqlx::query(
-        "SELECT question, answer FROM reward_faqs WHERE reward_type = $1 ORDER BY sort_order, id",
-    )
-    .bind(reward_type)
-    .fetch_all(pool)
-    .await
-    .unwrap_or_default();
-    rows.iter()
-        .map(|r| {
-            json!({
-                "question": r.get::<String, _>("question"),
-                "answer": r.get::<String, _>("answer"),
-            })
-        })
-        .collect()
+    // The FAQ list lives INSIDE the reward type's sample document (`reward_terms.faqs`) — exactly
+    // three documents, one per reward type (owner correction 2026-12-15), no per-question rows.
+    let doc: Option<Value> =
+        sqlx::query_scalar("SELECT faqs FROM reward_terms WHERE reward_type = $1")
+            .bind(reward_type)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+    doc.map(|v| clean_faq_list(&v)).unwrap_or_default()
 }
 
-/// An account's FAQ list stored INSIDE the same banner document as its terms (`legal_defaults`).
-/// `None` means the account has not set a list of its own, so the sample still applies.
-fn faqs_from_content(v: &Value) -> Option<Vec<Value>> {
-    let arr = v.get("faqs")?.as_array()?;
-    let out: Vec<Value> = arr
-        .iter()
+/// The cleaned `{question, answer}` list inside one document's `faqs` JSON array. Skips an entry
+/// with no text on either side (the console can clear a question without leaving a stray blank).
+fn clean_faq_list(v: &Value) -> Vec<Value> {
+    let Some(arr) = v.as_array() else {
+        return vec![];
+    };
+    arr.iter()
         .filter_map(|f| {
             let q = f
                 .get("question")
@@ -244,8 +241,13 @@ fn faqs_from_content(v: &Value) -> Option<Vec<Value>> {
                 Some(json!({ "question": q, "answer": a }))
             }
         })
-        .collect();
-    Some(out)
+        .collect()
+}
+
+/// An account's FAQ list stored INSIDE the same banner document as its terms (`legal_defaults`).
+/// `None` means the account has not set a list of its own, so the sample still applies.
+fn faqs_from_content(v: &Value) -> Option<Vec<Value>> {
+    v.get("faqs").map(clean_faq_list)
 }
 
 /// The FAQ list for a reward type, resolved through the SAME chain as the terms: the account
@@ -582,8 +584,8 @@ pub async fn save_terms_for(
     // The FAQ Q&A list lives INSIDE this same banner document (ONE banner per reward type, never
     // loose FAQ rows). A present `faqs` list replaces the ACCOUNT'S own list; an absent one keeps
     // whatever the account already stored (the sample keeps applying when it stored none). The
-    // shared sample (`reward_faqs`) is NEVER written from an account save — every other account
-    // still reads it as the pre-populated fallback.
+    // shared sample (`reward_terms.faqs`) is NEVER written from an account save — every other
+    // account still reads it as the pre-populated fallback.
     let faqs_value: Option<Value> = match &body.faqs {
         Some(list) => {
             let cleaned: Vec<Value> = list

@@ -868,7 +868,7 @@ label.opt:hover{border-color:var(--brand)}
       html += '</div></div>';
       if (rterms) {
         html += '<div style="border-top:1px dashed #cbd5e1;padding-top:10px;margin-top:4px">';
-        html += '<div style="font-size:13px;font-weight:700;color:#0f172a">What to know before you claim</div>';
+        html += '<div style="font-size:13px;font-weight:700;color:#0f172a">Terms &amp; Rules</div>';
         if (rterms.short_block) { html += '<p style="font-size:13px;color:#334155;margin:6px 0 0">' + escapeHtml(rterms.short_block) + '</p>'; }
         var feeIsOptIn = rterms.fee_line && String(rterms.fee_line).indexOf('Check the box') === 0;
         if (rterms.fee_line && !feeIsOptIn) {
@@ -876,9 +876,9 @@ label.opt:hover{border-color:var(--brand)}
         }
         if (rterms.full_terms) {
           if (rb.is_portfolio) {
-            html += '<div style="margin-top:8px"><a href="/legal?type=' + encodeURIComponent(rb.reward_type || '') + '" target="_blank" rel="noopener" style="font-size:13px;color:#4f46e5;text-decoration:underline">Terms</a></div>';
+            html += '<div style="margin-top:8px"><a href="/legal?type=' + encodeURIComponent(rb.reward_type || '') + '" target="_blank" rel="noopener" style="font-size:13px;color:#4f46e5;text-decoration:underline">Terms &amp; Rules</a></div>';
           } else {
-            html += '<div style="margin-top:8px"><a href="#" id="termsLink" style="font-size:13px;color:#4f46e5;text-decoration:underline">Terms</a></div>';
+            html += '<div style="margin-top:8px"><a href="#" id="termsLink" style="font-size:13px;color:#4f46e5;text-decoration:underline">Terms &amp; Rules</a></div>';
           }
         }
         var rfaqs = rb.faqs || [];
@@ -966,7 +966,7 @@ label.opt:hover{border-color:var(--brand)}
       m.id = 'claimTermsModal';
       m.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.55);display:none;align-items:center;justify-content:center;z-index:99999;padding:16px';
       m.innerHTML = '<div style="background:#fff;border-radius:12px;max-width:560px;max-height:80vh;overflow:auto;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,0.25)">' +
-        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong style="font-size:15px;color:#0f172a">Terms</strong>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><strong style="font-size:15px;color:#0f172a">Terms &amp; Rules</strong>' +
         '<button type="button" id="claimTermsClose" style="border:0;background:none;font-size:22px;cursor:pointer;color:#64748b;line-height:1">&times;</button></div>' +
         '<div id="claimTermsBody" style="font-size:13px;color:#334155;line-height:1.55"></div></div>';
       document.body.appendChild(m);
