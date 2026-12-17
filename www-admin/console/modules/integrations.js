@@ -735,7 +735,6 @@ const IntegrationCenter = () => {
     st.loaded = true; renderApp();
   };
   const loadTargets = async () => { try { const data = await API.get('/integration-targets'); st.list = Array.isArray(data) ? data : (data.targets || []); renderApp(); } catch (e) { console.error(e); } };
-  if (!st._loaded) { st._loaded = true; loadCatalogue(); loadTargets(); refreshStatus(); }
 
   // Each card's CONNECTED state comes from that provider's own config endpoint — never invented.
   const refreshStatus = async () => {
@@ -750,6 +749,10 @@ const IntegrationCenter = () => {
     ]);
     st.statusLoaded = true; renderApp();
   };
+  // First render only — AFTER every loader it calls has been initialised (t_2af593d1: the call used
+  // to sit above this const, so opening the tab threw "Cannot access 'refreshStatus' before
+  // initialization" and the screen never loaded).
+  if (!st._loaded) { st._loaded = true; loadCatalogue(); loadTargets(); refreshStatus(); }
 
   const items = st.catalogue || [];
   const connectedCount = items.filter(p => st.connected[p.key] && st.connected[p.key].connected).length;
