@@ -264,7 +264,7 @@ const ADMIN_GROUPS = [
     { id: 'campaigns' }, { id: 'quizbuilder' }, { id: 'quizvers' }, { id: 'rules' }, { id: 'gallery' }, { id: 'kiosk' },
   ]},
   { id: 'loyalty-rewards', label: 'Loyalty & Rewards', items: [
-    { sub: 'Rewards' }, { id: 'viral' }, { id: 'promo-codes' }, { id: 'loyalty-secret-codes' }, { id: 'reward-bank' }, { id: 'prizes' }, { id: 'wins' }, { id: 'entries' }, { id: 'offers' },
+    { sub: 'Rewards' }, { id: 'viral' }, { id: 'promo-codes' }, { id: 'loyalty-secret-codes' }, { id: 'reward-bank' }, { id: 'reward-terms' }, { id: 'prizes' }, { id: 'wins' }, { id: 'entries' }, { id: 'offers' },
     { id: 'loyalty' }, { id: 'vip-tiers' }, { id: 'points-and-rewards' },
     { sub: 'Referrals' }, { id: 'growth' }, { id: 'badges' }, { id: 'referral-ladder' }, { id: 'referral-credits' }, { id: 'referral-fraud' },
   ]},
