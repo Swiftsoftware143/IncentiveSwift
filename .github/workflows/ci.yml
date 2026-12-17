@@ -28,6 +28,11 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
+      # Console module graph (kanban t_2af593d1): one canonical URL per ES module. A cache-bust
+      # query on a dynamic import makes a second module instance and duplicates its nav ids.
+      - name: Console module graph
+        run: python3 scripts/check-console-module-graph.py
+
       - name: Check formatting
         run: cargo fmt --check
 

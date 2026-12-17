@@ -41,17 +41,24 @@ const MODULES = [
   './modules/libraries.js'
 ];
 
-/* Cloudflare stores these modules at the edge for 4 h (measured 2026-12-07: the served
- * /console/modules/quizbuilder.min.js answered cf-cache-status HIT, age 2993 s, while this origin
- * already held the fixed bytes — so a published module fix stayed invisible after deploy). A
- * version suffix makes every module a NEW cache key, which the edge has to fetch from this origin.
- * Bump CACHE_BUST on every console publish; it costs one cold fetch per module, once.
- * (kanban t_6a859a59) */
-const CACHE_BUST = '?v=20261216a';
-
+/* DO NOT append a cache-bust query to these specifiers (kanban t_2af593d1).
+ *
+ * A `?v=…` suffix on the dynamic import makes the ENTRY module a different URL from the same
+ * module reached through a sibling's relative import (`./modules/dashboard.js?v=…` vs the plain
+ * `./accounts.js` that dashboard.js imports). The browser then evaluates that file TWICE, and each
+ * instance calls register(), so every nav id it owns is declared twice and the console fails its
+ * own boot check (measured live 2026-12-17: `[console] DUPLICATE NAV ID(s): campaigns, my-plan,
+ * plans, plan-tiers, tags, leads, contacts, reviews, calendar, call-logs, deals, impersonation,
+ * ops`).
+ *
+ * The query suffix is not needed for freshness anyway: the admin console is served with
+ * `Cache-Control: no-store` and Cloudflare answers `cf-cache-status: BYPASS` on BOTH mounts
+ * (`admin.incentiveswift.com/admin/console/...` and `app.incentiveswift.com/admin/console/...`,
+ * measured 2026-12-17), so every publish is fetched fresh without versioning the URL.
+ * One canonical URL per module = one instance per module. */
 for (const m of MODULES) {
   try {
-    await import(m + CACHE_BUST);
+    await import(m);
   } catch (e) {
     console.error('[console] module failed to load: ' + m, e);
   }
