@@ -139,10 +139,7 @@ pub async fn send_dining_voucher(
         .send()
         .await
         .map_err(|e| {
-            AppError::Internal(format!(
-                "Marketing Boost dining voucher request failed: {}",
-                e
-            ))
+            AppError::Internal(format!("Dining Advantage voucher request failed: {}", e))
         })?;
 
     let status = resp.status();
@@ -151,11 +148,14 @@ pub async fn send_dining_voucher(
     if status.is_success() {
         tracing::info!("Marketing Boost dining voucher sent for {}", email);
         serde_json::from_str(&text).map_err(|e| {
-            AppError::Internal(format!("Failed to parse Marketing Boost response: {}", e))
+            AppError::Internal(format!(
+                "Failed to parse the reward provider response: {}",
+                e
+            ))
         })
     } else {
         Err(AppError::Internal(format!(
-            "Marketing Boost dining voucher returned {}: {}",
+            "Dining Advantage voucher returned {}: {}",
             status, text
         )))
     }
@@ -199,10 +199,7 @@ pub async fn send_hotel_savings_card(
         .send()
         .await
         .map_err(|e| {
-            AppError::Internal(format!(
-                "Marketing Boost hotel savings card request failed: {}",
-                e
-            ))
+            AppError::Internal(format!("RedeemVacations hotel card request failed: {}", e))
         })?;
 
     let status = resp.status();
@@ -211,11 +208,14 @@ pub async fn send_hotel_savings_card(
     if status.is_success() {
         tracing::info!("Marketing Boost hotel savings card sent for {}", email);
         serde_json::from_str(&text).map_err(|e| {
-            AppError::Internal(format!("Failed to parse Marketing Boost response: {}", e))
+            AppError::Internal(format!(
+                "Failed to parse the reward provider response: {}",
+                e
+            ))
         })
     } else {
         Err(AppError::Internal(format!(
-            "Marketing Boost hotel savings card returned {}: {}",
+            "RedeemVacations hotel card returned {}: {}",
             status, text
         )))
     }
@@ -255,7 +255,7 @@ pub async fn send_vacation_incentive(
         .await
         .map_err(|e| {
             AppError::Internal(format!(
-                "Marketing Boost vacation incentive request failed: {}",
+                "RedeemVacations vacation incentive request failed: {}",
                 e
             ))
         })?;
@@ -266,11 +266,14 @@ pub async fn send_vacation_incentive(
     if status.is_success() {
         tracing::info!("Marketing Boost vacation incentive sent for {}", email);
         serde_json::from_str(&text).map_err(|e| {
-            AppError::Internal(format!("Failed to parse Marketing Boost response: {}", e))
+            AppError::Internal(format!(
+                "Failed to parse the reward provider response: {}",
+                e
+            ))
         })
     } else {
         Err(AppError::Internal(format!(
-            "Marketing Boost vacation incentive returned {}: {}",
+            "RedeemVacations vacation incentive returned {}: {}",
             status, text
         )))
     }
@@ -305,10 +308,7 @@ pub async fn fetch_destinations(
         .send()
         .await
         .map_err(|e| {
-            AppError::Internal(format!(
-                "Marketing Boost destination list request failed: {}",
-                e
-            ))
+            AppError::Internal(format!("Reward destination list request failed: {}", e))
         })?;
 
     let status = resp.status();
@@ -316,14 +316,14 @@ pub async fn fetch_destinations(
 
     if !status.is_success() {
         return Err(AppError::Internal(format!(
-            "Marketing Boost destination list returned {}: {}",
+            "Reward destination list returned {}: {}",
             status, text
         )));
     }
 
     let destinations: Value = serde_json::from_str(&text).map_err(|e| {
         AppError::Internal(format!(
-            "Failed to parse Marketing Boost destination list: {}",
+            "Failed to parse the reward destination list: {}",
             e
         ))
     })?;

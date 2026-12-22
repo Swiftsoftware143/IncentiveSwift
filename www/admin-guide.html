@@ -299,7 +299,7 @@ at any time.</p>
     <h3>Provider Keys Overview</h3>
     <p>The Integration Hub relies on provider API keys stored in the <strong>Provider Keys</strong> section. These keys enable third-party service integration for campaign dispatch:</p>
     <ul>
-      <li><strong>Marketing Boost</strong> — API key for email/SMS dispatch on wins and entries</li>
+      <li><strong>Reward delivery</strong> — API key for Dining Advantage voucher and RedeemVacations hotel-card delivery on wins and entries</li>
     </ul>
   </div>
   <div class="card">
@@ -1046,7 +1046,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     its old per-campaign behaviour, so nothing already running changes.</p>
     <p>Each portfolio account holds its eight standard rewards &mdash; four hotel cards and four dining
     vouchers &mdash; once in the bank, shared by every workspace in that account. An ordinary account has
-    no Marketing Boost connection and no standard set until one is wired for it.</p>
+    no reward-delivery connection and no standard set until one is wired for it.</p>
   </div>
   <div class="card">
     <h3>Test before you rely on it</h3>
@@ -1090,10 +1090,10 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     through the same delivery as a campaign win.</p>
   </div>
   <div class="card">
-    <h3 id="marketing-boost">Marketing Boost &mdash; hotel cards &amp; dining vouchers</h3>
-    <p>Every workspace starts with <strong>eight standard rewards</strong>: four <strong>hotel savings cards</strong> ($100, $200, $300, $500) and four <strong>dining vouchers</strong> ($25, $50, $100, $200). On a portfolio account these are delivered by <strong>Marketing Boost</strong>, which emails the card to the address the winner provided.</p>
-    <p>The connection is per account and lives on the <strong>Integration Center &rarr; Marketing Boost</strong> screen: paste the API key (stored encrypted, never shown back), check the <strong>sender</strong>, set the <strong>business number</strong> the account's cards are issued under, then press <strong>Test</strong>. The same state is readable over MCP (<code>incentiveswift_marketing_boost_status</code>), which never returns the key.</p>
-    <p>The console records the outcome as <strong>sent to Marketing Boost</strong> &mdash; never <em>delivered</em> &mdash; because Marketing Boost mails the card itself and sends back no receipt or claim link. <strong>Marketing Boost delivery is portfolio-accounts only</strong>: on any other account the eight rewards are shown on the win screen instead.</p>
+    <h3 id="marketing-boost">Reward delivery &mdash; Dining Advantage dining vouchers &amp; RedeemVacations hotel cards</h3>
+    <p>Every workspace starts with <strong>eight standard rewards</strong>: four <strong>hotel savings cards</strong> ($100, $200, $300, $500) and four <strong>dining vouchers</strong> ($25, $50, $100, $200). On a portfolio account the dining vouchers are delivered by <strong>Dining Advantage</strong> and the hotel savings cards by <strong>RedeemVacations</strong> (BookVIP.com), which email the card to the address the winner provided.</p>
+    <p>The connection is per account and lives on the <strong>Integration Center &rarr; Reward delivery</strong> screen: paste the API key (stored encrypted, never shown back), check the <strong>sender</strong>, set the <strong>business number</strong> the account's cards are issued under, then press <strong>Test</strong>. The same state is readable over MCP (<code>incentiveswift_marketing_boost_status</code>), which never returns the key.</p>
+    <p>The console records the outcome as <strong>sent to Dining Advantage</strong> or <strong>sent to RedeemVacations</strong> &mdash; never <em>delivered</em> &mdash; because the brand mails the card itself and sends back no receipt or claim link. <strong>Reward delivery is portfolio-accounts only</strong>: on any other account the eight rewards are shown on the win screen instead.</p>
   </div>
 </section>
 
@@ -1316,7 +1316,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li><strong>Delete</strong> is the only action that removes data, and it opens a warning first: the dialog states the real number of entries, leads and recorded results the campaign holds, and offers two ways out that destroy nothing — <strong>Download this campaign's data</strong> and <strong>Pause it instead</strong>. When your workspace is connected to CoreSwift the dialog also says the leads are already there and safe. Only typing <strong>DELETE</strong> and pressing the red button destroys the campaign.</li>
       <li><strong>Public address (path)</strong> is the last part of the player link, <code>/play/&lt;path&gt;</code> on the workspace's own address. It is editable on the campaign form, lower-cased on save, and refused with a sentence naming the campaign that already holds it when another campaign in the same workspace uses it. Blank keeps the generated code. Editing a live campaign's path moves the link, so tell anyone holding the old address.</li>
       <li><strong>Embed</strong> gives you the direct link, the iframe snippet or the widget script for the campaign's own page.</li>
-      <li>The campaign's theme, its delivery legs and its marketing boost are configured from the same screen.</li>
+      <li>The campaign's theme, its delivery legs and its reward delivery are configured from the same screen.</li>
       <li><strong>Redirects</strong> sits on every campaign row beside <strong>Delivery</strong> and decides where a visitor goes once they finish. A rule can answer a particular quiz answer, the wheel segment they landed on, a score band, an outcome (qualified, disqualified, won, lost), or a number of plays — so a wheel can send two different winning segments to two different pages without touching the odds. A specific answer or segment beats a score band or outcome. Rules are applied only after the entry, score, lead and prize are saved, so a redirect can never cost an entry. <strong>Test</strong> runs the rule through the same matcher the play page uses and shows the destination before you save; <strong>on</strong> switches a rule off without deleting it. When no rule matches, the visitor falls back to the campaign's delivery redirect, then its own Redirect URL, then the result screen — never a dead end.</li>
     </ul>
   </div>

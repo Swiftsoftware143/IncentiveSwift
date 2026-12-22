@@ -634,14 +634,14 @@ const LoyaltyPrograms = () => {
             <div class="flex items-end"><label class="flex items-center gap-1 text-sm"><input id="tier-field-approval" type="checkbox" checked=${appr} onChange=${e=>appr=e.target.checked} /> Requires approval</label></div>
           </div>
           <div><label class="text-sm font-medium block mb-1">Reward Tag</label><input id="tier-field-tag" class="input" placeholder="gold_badge" value=${tag} onInput=${e => tag=e.target.value} /></div>
-          <div><label class="text-sm font-medium block mb-1">Marketing Boost override <span class="text-gray-400">(optional JSON)</span></label><textarea id="tier-field-boost" class="input" rows="3" style="font-family:ui-monospace,monospace" placeholder='{"destinations":[]}' onInput=${e => boost=e.target.value}>${boost}</textarea></div>
+          <div><label class="text-sm font-medium block mb-1">Reward delivery override <span class="text-gray-400">(optional JSON)</span></label><textarea id="tier-field-boost" class="input" rows="3" style="font-family:ui-monospace,monospace" placeholder='{"destinations":[]}' onInput=${e => boost=e.target.value}>${boost}</textarea></div>
           <div class="flex gap-2 justify-end mt-4">
             <button class="btn btn-outline" onClick=${() => { hide(); }}>Cancel</button>
             <button id="tier-field-save" class="btn" onClick=${() => {
               if (!name.trim()) { alert('A reward tier needs a name.'); return; }
               if (!tag.trim()) { alert('A reward tier needs a reward tag — that is what the member is tagged with when the reward is approved.'); return; }
               let mb = null;
-              if (boost && boost.trim()) { try { mb = JSON.parse(boost); } catch (e) { alert('Marketing Boost override is not valid JSON — fix it before saving: ' + e.message); return; } }
+              if (boost && boost.trim()) { try { mb = JSON.parse(boost); } catch (e) { alert('Reward delivery override is not valid JSON — fix it before saving: ' + e.message); return; } }
               const payload = { name: name.trim(), points_required: pts, reward_tag: tag.trim(), requires_approval: appr, sort_order: sort };
               if (mb !== null) payload.marketing_boost = mb;
               saveTier(payload);

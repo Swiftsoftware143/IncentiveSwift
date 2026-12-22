@@ -30,7 +30,7 @@ const DINING_ENDPOINT: &str = "https://members.marketingboost.com/api/restaurant
 /// is refused with this and the win row is left queued for a retry — nothing is lost and a retry
 /// cannot double-send (the outbox claim is atomic).
 pub const NO_KEY_SENTENCE: &str =
-    "Marketing Boost is not connected yet — add your Marketing Boost \
+    "Reward delivery is not connected yet — add your Dining Advantage / RedeemVacations \
      API key in Integration Center before a card can be sent.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,8 +148,9 @@ pub async fn resolve_config(state: &AppState, account_id: Uuid) -> Result<Config
     })
 }
 
-/// Deliver one reward win through Marketing Boost. Returns the `rendered` record written onto the
-/// win row: `provider_outcome` is `"sent to Marketing Boost"` on success — never "delivered".
+/// Deliver one reward win through the consumer brands (Dining Advantage dining vouchers /
+/// RedeemVacations hotel cards). Returns the `rendered` record written onto the win row:
+/// `provider_outcome` is `"sent to Dining Advantage"` or `"sent to RedeemVacations"` — never "delivered".
 pub async fn deliver(
     state: &AppState,
     account_id: Uuid,
@@ -166,13 +167,13 @@ pub async fn deliver(
 
     let card = classify(reward_name).ok_or_else(|| {
         AppError::BadRequest(
-            "This reward is not a Marketing Boost hotel card or dining voucher.".to_string(),
+            "This reward is not a hotel savings card (RedeemVacations) or a dining voucher (Dining Advantage).".to_string(),
         )
     })?;
     let amount = amount_for(card, value_cents).ok_or_else(|| {
         AppError::BadRequest(format!(
-            "This reward's value ({}) is not one Marketing Boost can issue — pick one of the \
-             standard hotel card or dining voucher amounts.",
+            "This reward's value ({}) is not one we can issue — pick one of the standard \
+             hotel card ($100 / $200 / $300 / $500) or dining voucher ($25 / $50 / $100 / $200) amounts.",
             crate::rewards::money(value_cents)
         ))
     })?;
@@ -231,7 +232,11 @@ pub async fn deliver(
         &message,
     );
 
-    let response = post(state, endpoint, &cfg.api_key, &body).await?;
+    let brand = match card {
+        CardType::Hotel => "RedeemVacations",
+        CardType::Dining => "Dining Advantage",
+    };
+    let response = post(state, endpoint, &cfg.api_key, &body, brand).await?;
 
     Ok(json!({
         "delivery_kind": "marketing_boost",
@@ -243,7 +248,10 @@ pub async fn deliver(
         "sender": cfg.sender,
         "business_number": cfg.business_number,
         "endpoint": endpoint,
-        "provider_outcome": "sent to Marketing Boost",
+        "provider_outcome": match card {
+            CardType::Hotel => "sent to RedeemVacations",
+            CardType::Dining => "sent to Dining Advantage",
+        },
         "provider_response": response,
     }))
 }
@@ -255,6 +263,7 @@ async fn post(
     endpoint: &str,
     api_key: &str,
     body: &Value,
+    brand: &str,
 ) -> Result<Value, AppError> {
     let resp = state
         .http_client
@@ -263,12 +272,12 @@ async fn post(
         .json(body)
         .send()
         .await
-        .map_err(|e| AppError::Internal(format!("Marketing Boost request failed: {e}")))?;
+        .map_err(|e| AppError::Internal(format!("{brand} request failed: {e}")))?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
         return Err(AppError::Internal(format!(
-            "Marketing Boost returned {status}: {}",
+            "{brand} returned {status}: {}",
             text.chars().take(300).collect::<String>()
         )));
     }
@@ -280,10 +289,11 @@ async fn post(
         .and_then(Value::as_bool)
         .unwrap_or(true);
     if !ok {
+        let fallback = format!("{brand} refused the send");
         let msg = answer
             .get("message")
             .and_then(Value::as_str)
-            .unwrap_or("Marketing Boost refused the send");
+            .unwrap_or(fallback.as_str());
         return Err(AppError::BadRequest(msg.to_string()));
     }
     Ok(answer)

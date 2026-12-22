@@ -162,7 +162,7 @@ const OPS_PANELS = [
 ]
 },
 {
-"label": "Portfolio flag (Marketing Boost)",
+"label": "Portfolio flag (reward delivery)",
 "method": "PUT",
 "path": "/admin/tenants/:id/portfolio",
 "json": true,
@@ -170,7 +170,7 @@ const OPS_PANELS = [
 "id",
 "json"
 ],
-"hint": "{\"is_portfolio\":true}  \u2014 true lets the account deliver Marketing Boost rewards; false refuses it"
+"hint": "{\"is_portfolio\":true}  \u2014 true lets the account deliver Dining Advantage and RedeemVacations rewards; false refuses it"
 },
 {
 "label": "Credits rate (read)",

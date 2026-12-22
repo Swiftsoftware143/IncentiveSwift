@@ -1041,9 +1041,23 @@ const RB_KINDS = [['certificate', 'Certificate'], ['coupon', 'Coupon'], ['points
 const RB_DELIVERY = [
   ['none', 'Show the code on screen only'],
   ['email', 'Email the message and the code'],
+  ['marketing_boost', 'Brand reward delivery (Dining Advantage / RedeemVacations emails the card)'],
   ['claim_link', 'Call an integration and hand back its claim link'],
   ['webhook', 'POST the win to an integration']
 ];
+// The stored kind for a brand-delivered reward is `marketing_boost`; the screen only ever names
+// the consumer brands that issue the card: Dining Advantage (dining) / RedeemVacations (hotel).
+const rbBrandForReward = (r) => {
+  const n = String((r && r.name) || '').toLowerCase();
+  if (n.indexOf('hotel') >= 0) return 'RedeemVacations';
+  if (n.indexOf('dining') >= 0 || n.indexOf('restaurant') >= 0) return 'Dining Advantage';
+  return 'Dining Advantage / RedeemVacations';
+};
+const rbDeliveryText = (r) => {
+  if (r.delivery_kind === 'marketing_boost') return rbBrandForReward(r);
+  const m = RB_DELIVERY.filter(k => k[0] === r.delivery_kind)[0];
+  return (m ? m[1] : r.delivery_kind) + (r.integration_name ? ' → ' + r.integration_name : '');
+};
 const RB_STATUS = {
   awaiting_approval: 'Waiting for your approval',
   queued: 'Queued to send',
@@ -1191,15 +1205,17 @@ const RewardBank = () => {
 
   const test = async (r) => {
     let to = '';
-    if (r.delivery_kind === 'email') {
-      to = window.prompt('Send the test email to which address?', '') || '';
+    if (r.delivery_kind === 'email' || r.delivery_kind === 'marketing_boost') {
+      to = window.prompt(r.delivery_kind === 'marketing_boost'
+        ? 'Send the test ' + rbBrandForReward(r) + ' card to which email address?'
+        : 'Send the test email to which address?', '') || '';
       if (!to.trim()) return;
     }
     st.busy = 'test-' + r.id; st.err = ''; st.msg = ''; renderApp();
     try {
       const out = await API.post('/rewards/' + r.id + '/test', to ? { to: to.trim() } : {});
       if (out && out.ok) {
-        st.msg = 'Test delivery succeeded' + (out.delivery_kind ? ' (' + out.delivery_kind + ')' : '')
+        st.msg = 'Test delivery succeeded' + (out.delivery_kind ? ' (' + (out.delivery_kind === 'marketing_boost' ? rbBrandForReward(r) : out.delivery_kind) + ')' : '')
           + (out.claim_url ? ' — claim link: ' + out.claim_url : '') + '.';
       } else {
         st.err = (out && out.message) || 'The test did not succeed.';
@@ -1430,7 +1446,7 @@ const RewardBank = () => {
             : html`<div style="height:32px;width:32px;border-radius:6px;border:1px dashed #cbd5e1;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:14px">🖼</div>`}<div><strong>${r.name}</strong><div class="text-xs text-gray-500">${r.kind}</div></div></div></td>
           <td class="text-sm">${rbMoney(r.value_cents)}</td>
           <td class="text-sm">${r.points_price == null ? '—' : r.points_price}</td>
-          <td class="text-sm">${r.delivery_kind}${r.integration_name ? ' → ' + r.integration_name : ''}</td>
+          <td class="text-sm">${rbDeliveryText(r)}</td>
           <td class="text-sm">${r.inventory_cap == null ? 'unlimited' : r.inventory_used + ' / ' + r.inventory_cap}</td>
           <td class="text-sm">${r.auto_deliver ? 'yes' : 'asks first'}</td>
           <td class="text-sm">${r.is_active ? 'on' : 'off'}</td>

@@ -132,9 +132,9 @@ async fn account_credentials(
     }
 
     Err(AppError::BadRequest(
-        "Marketing Boost is not configured for this account. Add your Marketing Boost API key in \
-         Settings -> Integration Center (provider `marketing_boost`), or on a campaign's Marketing \
-         Boost tab. It is a per-tenant credential: there is no server-wide fallback."
+        "Reward delivery is not configured for this account. Add your Dining Advantage / \
+         RedeemVacations API key in Settings -> Integration Center -> Reward delivery, or on a \
+         campaign's Reward delivery panel. It is a per-tenant credential: there is no server-wide fallback."
             .to_string(),
     ))
 }
@@ -278,7 +278,7 @@ pub async fn test_config(
     .await?;
     Ok(Json(json!({
         "ok": true,
-        "message": "Marketing Boost answered — the key works.",
+        "message": "The reward service answered — the key works.",
         "destinations": destinations,
     })))
 }

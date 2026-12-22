@@ -7639,7 +7639,7 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         reg = reg.with_fn(
             ToolSpec::read(
                 "incentiveswift_marketing_boost_status",
-                "The account's Marketing Boost reward delivery connection: whether it is configured (a key is stored), the constant sender id, the account's business number, and whether the account is a portfolio account (Marketing Boost is portfolio-only). Never returns the API key.",
+                "The account's reward delivery connection (Dining Advantage dining vouchers, RedeemVacations hotel savings cards): whether it is configured (a key is stored), the constant sender id, the account's business number, and whether the account is a portfolio account (reward delivery is portfolio-only). Never returns the API key.",
             ),
             move |ctx, _args| {
                 let pool = pool.clone();

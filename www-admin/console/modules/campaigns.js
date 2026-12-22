@@ -507,9 +507,9 @@ const Campaigns = () => {
   // account's own Offer ID catalogue) had no caller either. This panel is that tab. Amounts and
   // trigger names are the ones the sender itself validates and matches on.
   const BOOST_TYPES = [
-    { value: 'dining_voucher', label: 'Dining voucher', amounts: [25, 50, 100, 200], defaultAmount: 50 },
-    { value: 'hotel_savings_card', label: 'Hotel savings card', amounts: [100, 200, 300, 500], defaultAmount: 200 },
-    { value: 'vacation_incentive', label: 'Vacation incentive', amounts: null, defaultAmount: null },
+    { value: 'dining_voucher', label: 'Dining voucher (Dining Advantage)', amounts: [25, 50, 100, 200], defaultAmount: 50 },
+    { value: 'hotel_savings_card', label: 'Hotel savings card (RedeemVacations)', amounts: [100, 200, 300, 500], defaultAmount: 200 },
+    { value: 'vacation_incentive', label: 'Vacation incentive (RedeemVacations)', amounts: null, defaultAmount: null },
   ];
   const boostTypeRow = () => BOOST_TYPES.filter(t => t.value === st.boostType)[0] || null;
   const openBoost = async (item) => {
@@ -537,7 +537,7 @@ const Campaigns = () => {
         st.boostRedeem = ev.indexOf('on_redeem') >= 0;
       }
     } catch (e) {
-      st.boostErr = 'Could not read this campaign Marketing Boost config: ' + e.message;
+      st.boostErr = 'Could not read this campaign reward-delivery config: ' + e.message;
     }
     st.boostLoaded = true; renderApp();
   };
@@ -583,7 +583,7 @@ const Campaigns = () => {
       st.boostCfg = (r && r.marketing_boost) || null;
       st.boostSaved = st.boostOn
         ? 'Saved. This campaign dispatches ' + body.incentive_type + ' on ' + body.trigger_events.join(' and ') + '.'
-        : 'Saved. Marketing Boost is off for this campaign.';
+        : 'Saved. Reward delivery is off for this campaign.';
       load();
     } catch (e) { st.boostErr = e.message; }
     renderApp();
@@ -879,7 +879,7 @@ const Campaigns = () => {
           <td class="font-medium">${c.name}</td>
           <td><span class="badge badge-blue">${(MECHANICS.find(m => m.id === c.type) || {}).label || c.type || '—'}</span>${needsPrizePool(c) && html` <span class="badge badge-yellow" data-needs-prize-pool=${c.slug} title="Nobody can play this campaign yet: the spin refuses because no prize pool is set. Open Prize Pools, add at least one prize, then share the link.">Needs a prize pool</span>`}${needsPersonalityQuestions(c) && html` <span class="badge badge-yellow" data-needs-personality-questions=${c.slug} title="Nobody can play this quiz yet: it has no questions. Edit the campaign, add questions to Config (each with two options), then share the link.">Needs questions</span>`}${needsQuizQuestions(c) && html` <span class="badge badge-yellow" data-needs-quiz-questions=${c.slug} title="Nobody can answer anything yet: this quiz has no questions, so a visitor presses the button and is told they did not win. Add questions on the campaign's Questions screen, then share the link.">Needs questions</span>`}</td>
           <td><span class="badge ${c.status === 'active' ? 'badge-green' : (c.status === 'paused' ? 'badge-yellow' : 'badge-blue')}" data-campaign-status=${c.slug} title=${c.status === 'active' ? 'Active — accepting entries on phones, tablets and embeds.' : (c.status === 'paused' ? 'Paused — nothing is accepted anywhere, the public link says so in your branding, and every entry, lead and result is kept.' : 'Draft — never published, so it is not public and accepts nothing.')}>${c.status === 'active' ? 'Active' : (c.status === 'paused' ? 'Paused' : 'Draft')}</span></td>
-          <td>${c.status === 'active' ? html`<button class="btn btn-sm btn-outline" data-pause-slug=${c.slug} title="Stop accepting entries everywhere. The shared link keeps working and says so in your branding; nothing is deleted." onClick=${() => setCampaignStatus(c, 'paused')}>Pause campaign</button>` : html`<button class="btn btn-sm btn-blue" data-publish-slug=${c.slug} title="Start accepting entries again, exactly where it left off. Every entry, lead and result is still here." onClick=${() => setCampaignStatus(c, 'active')}>Resume campaign</button>`}<button class="btn btn-sm btn-outline" data-export-slug=${c.slug} title="Download this campaign's data as a CSV: one row per entry with the lead, score, outcome, tags and date." onClick=${() => downloadCampaignData(c)}>Download data</button><button class="btn btn-sm btn-outline" onClick=${() => { show(c); }}>Edit</button><button class="btn btn-sm btn-outline" data-clone-slug=${c.slug} onClick=${() => cloneCampaign(c)}>Clone</button><button class="btn btn-sm btn-outline" data-embed-slug=${c.slug} onClick=${() => openEmbed(c)}>Embed</button><button class="btn btn-sm btn-outline" data-fields-slug=${c.slug} onClick=${() => openFields(c)}>Fields</button><button class="btn btn-sm btn-outline" data-deliver-slug=${c.slug} onClick=${() => openDelivery(c)}>Delivery</button><button class="btn btn-sm btn-outline" data-redirects-slug=${c.slug} onClick=${() => openRedirects(c)}>Redirects</button><button class="btn btn-sm btn-outline" data-links-slug=${c.slug} onClick=${() => openLinks(c)}>Connections</button><button class="btn btn-sm btn-outline" data-boost-slug=${c.slug} onClick=${() => openBoost(c)}>Marketing Boost</button>${c.type === 'raffle' && html`<button class="btn btn-sm btn-outline" data-draw-slug=${c.slug} onClick=${() => openDraw(c)}>Draw winner</button>`}<button class="btn btn-sm btn-red" data-delete-slug=${c.slug} onClick=${() => openDelete(c)}>Delete</button></td>
+          <td>${c.status === 'active' ? html`<button class="btn btn-sm btn-outline" data-pause-slug=${c.slug} title="Stop accepting entries everywhere. The shared link keeps working and says so in your branding; nothing is deleted." onClick=${() => setCampaignStatus(c, 'paused')}>Pause campaign</button>` : html`<button class="btn btn-sm btn-blue" data-publish-slug=${c.slug} title="Start accepting entries again, exactly where it left off. Every entry, lead and result is still here." onClick=${() => setCampaignStatus(c, 'active')}>Resume campaign</button>`}<button class="btn btn-sm btn-outline" data-export-slug=${c.slug} title="Download this campaign's data as a CSV: one row per entry with the lead, score, outcome, tags and date." onClick=${() => downloadCampaignData(c)}>Download data</button><button class="btn btn-sm btn-outline" onClick=${() => { show(c); }}>Edit</button><button class="btn btn-sm btn-outline" data-clone-slug=${c.slug} onClick=${() => cloneCampaign(c)}>Clone</button><button class="btn btn-sm btn-outline" data-embed-slug=${c.slug} onClick=${() => openEmbed(c)}>Embed</button><button class="btn btn-sm btn-outline" data-fields-slug=${c.slug} onClick=${() => openFields(c)}>Fields</button><button class="btn btn-sm btn-outline" data-deliver-slug=${c.slug} onClick=${() => openDelivery(c)}>Delivery</button><button class="btn btn-sm btn-outline" data-redirects-slug=${c.slug} onClick=${() => openRedirects(c)}>Redirects</button><button class="btn btn-sm btn-outline" data-links-slug=${c.slug} onClick=${() => openLinks(c)}>Connections</button><button class="btn btn-sm btn-outline" data-boost-slug=${c.slug} onClick=${() => openBoost(c)}>Reward delivery</button>${c.type === 'raffle' && html`<button class="btn btn-sm btn-outline" data-draw-slug=${c.slug} onClick=${() => openDraw(c)}>Draw winner</button>`}<button class="btn btn-sm btn-red" data-delete-slug=${c.slug} onClick=${() => openDelete(c)}>Delete</button></td>
         </tr>`)}
         ${filtered.length === 0 && html`<tr><td colspan="4" class="text-center ${S.loadError ? 'text-red-500' : 'text-gray-400'} py-8">${S.loadError ? 'Not loaded - the request failed, so this is not a count of your records. The reason is at the top of the screen.' : 'No campaigns yet — press + New Campaign above to create your first one.'}</td></tr>`}
       </tbody></table>
@@ -1206,13 +1206,13 @@ const Campaigns = () => {
     </div>`}
     ${st.boostItem && html`<div class="modal" id="boostModal" onClick=${e => e.target === e.currentTarget && (closeBoost())}>
       <div class="modal-content" style="max-width:760px">
-        <h3 class="text-lg font-bold mb-1">Marketing Boost — ${st.boostItem.name}</h3>
-        <p class="text-xs text-gray-500 mb-4">Email/SMS dispatch through Marketing Boost when this campaign resolves. Saved into this campaign own config, beside your IQS and CoreSwift keys, which are left untouched. The API key is the one on your Marketing Boost row in the Integration Center.</p>
+        <h3 class="text-lg font-bold mb-1">Reward delivery — ${st.boostItem.name}</h3>
+        <p class="text-xs text-gray-500 mb-4">Email/SMS reward dispatch when this campaign resolves: Dining Advantage dining vouchers and RedeemVacations hotel savings cards. Saved into this campaign own config, beside your IQS and CoreSwift keys, which are left untouched. The API key is the one on your Reward delivery row in the Integration Center.</p>
         ${!st.boostLoaded && html`<div class="text-xs text-gray-400" id="boostLoading">Reading the current config...</div>`}
         ${st.boostErr && html`<div class="text-red-500 text-sm mb-3" id="boostErr">${st.boostErr}</div>`}
         ${st.boostSaved && html`<div class="text-xs text-green-600 mb-3" id="boostSaved">${st.boostSaved}</div>`}
         ${st.boostLoaded && html`<div>
-          <label class="flex items-center gap-2 text-sm mb-3"><input type="checkbox" id="boostOn" checked=${st.boostOn} onChange=${e => { st.boostOn = e.target.checked; st.boostSaved = ''; renderApp(); }} /> Send a Marketing Boost incentive for this campaign</label>
+          <label class="flex items-center gap-2 text-sm mb-3"><input type="checkbox" id="boostOn" checked=${st.boostOn} onChange=${e => { st.boostOn = e.target.checked; st.boostSaved = ''; renderApp(); }} /> Send a reward for this campaign</label>
           ${st.boostOn && html`<div>
             <div class="grid grid-cols-2 gap-3">
               <div><label class="text-xs font-medium block mb-1 text-gray-500">Incentive</label>
@@ -1222,7 +1222,7 @@ const Campaigns = () => {
               ${st.boostType === 'vacation_incentive'
                 ? html`<div><label class="text-xs font-medium block mb-1 text-gray-500">Destination (Offer ID)</label>
                     <div class="flex gap-2"><input class="input" id="boostDest" placeholder="e.g. 41" value=${st.boostDest} onInput=${e => { st.boostDest = e.target.value; }} /><button class="btn btn-outline" id="boostLoadDests" onClick=${loadBoostDests}>Load list</button></div>
-                    ${st.boostDestsErr && html`<div class="text-xs text-amber-600 mt-1" id="boostDestsErr">Marketing Boost did not answer: ${st.boostDestsErr}</div>`}
+                    ${st.boostDestsErr && html`<div class="text-xs text-amber-600 mt-1" id="boostDestsErr">The reward service did not answer: ${st.boostDestsErr}</div>`}
                     ${st.boostDests && html`<div class="text-xs mt-1"><select class="input" id="boostDestPick" onChange=${e => { if (e.target.value) { st.boostDest = e.target.value; renderApp(); } }}><option value="">${st.boostDests.length} destination${st.boostDests.length === 1 ? '' : 's'} on this account</option>${st.boostDests.map(d => html`<option value=${String(d.id)}>${d.id} - ${d.name}${d.country ? ' (' + d.country + ')' : ''}</option>`)}</select></div>`}
                   </div>`
                 : html`<div><label class="text-xs font-medium block mb-1 text-gray-500">Amount</label>
@@ -1231,8 +1231,8 @@ const Campaigns = () => {
                     </select></div>`}
             </div>
             <div class="grid grid-cols-2 gap-3 mt-3">
-              <div><label class="text-xs font-medium block mb-1 text-gray-500">Sender (optional)</label><input class="input" id="boostSender" placeholder="your sender id from Marketing Boost" value=${st.boostSender} onInput=${e => { st.boostSender = e.target.value; }} /></div>
-              <div><label class="text-xs font-medium block mb-1 text-gray-500">Business (optional)</label><input class="input" id="boostBusiness" placeholder="your business id from Marketing Boost" value=${st.boostBusiness} onInput=${e => { st.boostBusiness = e.target.value; }} /></div>
+              <div><label class="text-xs font-medium block mb-1 text-gray-500">Sender (optional)</label><input class="input" id="boostSender" placeholder="your sender id from your reward account" value=${st.boostSender} onInput=${e => { st.boostSender = e.target.value; }} /></div>
+              <div><label class="text-xs font-medium block mb-1 text-gray-500">Business (optional)</label><input class="input" id="boostBusiness" placeholder="your business id from your reward account" value=${st.boostBusiness} onInput=${e => { st.boostBusiness = e.target.value; }} /></div>
             </div>
             <div class="mt-3"><label class="text-xs font-medium block mb-1 text-gray-500">Send it when</label>
               <label class="flex items-center gap-2 text-xs"><input type="checkbox" id="boostWin" checked=${st.boostWin} onChange=${e => { st.boostWin = e.target.checked; st.boostSaved = ''; renderApp(); }} /> the player wins</label>
@@ -1243,7 +1243,7 @@ const Campaigns = () => {
         </div>`}
         <div class="flex gap-2 justify-end mt-4">
           <button class="btn btn-outline" id="boostClose" onClick=${closeBoost}>Close</button>
-          <button class="btn" id="boostSave" onClick=${saveBoost}>Save Marketing Boost</button>
+          <button class="btn" id="boostSave" onClick=${saveBoost}>Save reward delivery</button>
         </div>
       </div>
     </div>`}

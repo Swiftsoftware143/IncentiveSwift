@@ -343,7 +343,7 @@ pub async fn set_marketing_boost(
             let hook = body.webhook_url.as_deref().unwrap_or("").trim().to_string();
             if hook.is_empty() {
                 return Err(AppError::BadRequest(
-                    "Marketing Boost needs an incentive_type (dining_voucher, hotel_savings_card, \
+                    "Reward delivery needs an incentive_type (dining_voucher, hotel_savings_card, \
                      vacation_incentive) or a webhook_url — a config with neither can never fire."
                         .to_string(),
                 ));
@@ -355,7 +355,7 @@ pub async fn set_marketing_boost(
                 "vacation_incentive" => &[],
                 other => {
                     return Err(AppError::BadRequest(format!(
-                        "Unknown Marketing Boost incentive_type '{}'. Valid: dining_voucher, \
+                        "Unknown reward-delivery incentive_type '{}'. Valid: dining_voucher, \
                          hotel_savings_card, vacation_incentive.",
                         other
                     )))
@@ -364,7 +364,7 @@ pub async fn set_marketing_boost(
             if let Some(amount) = body.amount {
                 if !valid_amounts.is_empty() && !valid_amounts.contains(&amount) {
                     return Err(AppError::BadRequest(format!(
-                        "Marketing Boost {} accepts amounts {:?}, not {}.",
+                        "Reward delivery ({}) accepts amounts {:?}, not {}.",
                         incentive, valid_amounts, amount
                     )));
                 }
@@ -415,7 +415,7 @@ pub async fn set_marketing_boost(
         }
 
         // Label
-        let label = body.label.unwrap_or_else(|| "Marketing Boost".to_string());
+        let label = body.label.unwrap_or_else(|| "Reward delivery".to_string());
         m.insert("label".to_string(), json!(label));
 
         json!(m)
@@ -471,7 +471,7 @@ pub async fn get_marketing_boost(
         _ => Ok(Json(json!({
             "campaign_slug": slug,
             "marketing_boost": null,
-            "message": "Marketing Boost is not configured for this campaign."
+            "message": "Reward delivery is not configured for this campaign."
         }))),
     }
 }

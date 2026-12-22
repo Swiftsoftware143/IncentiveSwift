@@ -404,7 +404,7 @@ pub(crate) async fn ensure_marketing_boost_portfolio(
         .unwrap_or(false);
     if !is_portfolio {
         return Err(AppError::Forbidden(
-            "Marketing Boost is only available on portfolio accounts.".to_string(),
+            "Reward delivery is only available on portfolio accounts.".to_string(),
         ));
     }
     Ok(())

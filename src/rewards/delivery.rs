@@ -602,7 +602,7 @@ async fn send_job(state: &AppState, job: &Job) -> Result<SendOk, AppError> {
         "marketing_boost" => {
             // The portfolio gate already ran above; the connector then refuses cleanly if there
             // is no key yet, and records the provider outcome on the win row. On success the row
-            // says "sent to Marketing Boost" — never "delivered".
+            // says "sent to Dining Advantage" / "sent to RedeemVacations" — never "delivered".
             let outcome = super::marketing_boost::deliver(
                 state,
                 job.tenant_id,

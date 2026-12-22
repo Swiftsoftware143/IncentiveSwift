@@ -104,7 +104,7 @@ mod tests {
         let config = json!({
             "marketing_boost": {
                 "enabled": true,
-                "label": "Marketing Boost",
+                "label": "Reward delivery",
                 "events": ["on_win"],
                 "webhook_url": "https://probe.invalid/pub",
                 "auth_header_name": "X-Probe",
@@ -120,7 +120,7 @@ mod tests {
         let projected = public_config(&config);
         let boost = &projected["marketing_boost"];
         assert_eq!(boost["enabled"], json!(true));
-        assert_eq!(boost["label"], json!("Marketing Boost"));
+        assert_eq!(boost["label"], json!("Reward delivery"));
         for field in [
             "webhook_url",
             "auth_header_name",

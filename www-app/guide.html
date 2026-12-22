@@ -189,7 +189,7 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
       <a href="#iqs-form-sections" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🧩</span> Grouped Form Sections</a>
       <div class="section-title">Integrations</div>
       <a href="#integration-hub" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🔗</span> Integration Hub</a>
-      <a href="#marketing-boost" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📈</span> Marketing Boost</a>
+      <a href="#marketing-boost" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🎁</span> Reward delivery</a>
       <a href="#webhooks" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📡</span> Webhooks &amp; Security</a>
       <div class="section-title">Analytics &amp; Settings</div>
       <a href="#analytics" class="nav-item" onclick="closeMobile()"><span class="nav-icon">📈</span> Analytics</a>
@@ -233,7 +233,7 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
         <div class="feature-card">
           <div class="fc-icon">🔗</div>
           <h4>Integration Hub</h4>
-          <p>Connect to Marketing Boost, webhooks, and external APIs — dispatch data on every win or entry</p>
+          <p>Connect to webhooks and external APIs — and deliver winner rewards (Dining Advantage dining vouchers, RedeemVacations hotel savings cards) on every win or entry</p>
         </div>
         <div class="feature-card">
           <div class="fc-icon">📊</div>
@@ -924,7 +924,7 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
       <p>Navigate to <strong>Integrations</strong> in the sidebar. Here you can:</p>
       <ul>
         <li><strong>Add Integration Targets</strong> — External endpoints or services that receive data</li>
-        <li><strong>Configure Provider Keys</strong> — API keys for connected services (Marketing Boost, Telnyx, DeepSeek/OpenAI for Chat Funnel AI replies, etc.)</li>
+        <li><strong>Configure Provider Keys</strong> — API keys for connected services (Reward delivery — Dining Advantage &amp; RedeemVacations, Telnyx, DeepSeek/OpenAI for Chat Funnel AI replies, etc.)</li>
         <li><strong>Link Integrations to Campaigns</strong> — Toggle which integrations fire for each campaign</li>
         <li><strong>Monitor Webhook Security</strong> — View domain allowlists and daily usage</li>
       </ul>
@@ -938,35 +938,35 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
         <thead><tr><th>Type</th><th>When It Fires</th><th>Data Sent</th></tr></thead>
         <tbody>
           <tr><td>Webhook</td><td>Entry or Win</td><td>JSON payload with user info, campaign, prize, score</td></tr>
-          <tr><td>Marketing Boost</td><td>Win/Entry</td><td>Offer ID + user contact info for email/SMS dispatch</td></tr>
+          <tr><td>Reward delivery (Dining Advantage, RedeemVacations)</td><td>Win/Entry</td><td>Offer ID + user contact info for email/SMS dispatch</td></tr>
           <tr><td>Custom API</td><td>Entry or Win</td><td>Configurable payload to any HTTPS endpoint</td></tr>
         </tbody>
       </table>
 
-      <h2 id="marketing-boost">📈 Marketing Boost</h2>
-      <p>Marketing Boost is an integrated email/SMS marketing dispatch service. When a user wins a prize or enters a campaign, Marketing Boost can automatically send them a targeted email or SMS offer.</p>
+      <h2 id="marketing-boost">🎁 Reward delivery — Dining Advantage &amp; RedeemVacations</h2>
+      <p>IncentiveSwift delivers winner rewards through the consumer brands: <strong>Dining Advantage</strong> for dining vouchers and <strong>RedeemVacations</strong> (BookVIP.com) for hotel savings cards. When a user wins a prize, the brand emails the card to the address the player provided.</p>
 
-      <h3>Setting Up Marketing Boost</h3>
+      <h3>Setting Up Reward Delivery</h3>
       <ol class="step-list">
-        <li><strong>Go to Provider Keys</strong><p>Navigate to <strong>Integrations</strong> → <strong>Provider Keys</strong> and add your Marketing Boost API key (provider <strong>marketing_boost</strong>).</p></li>
-        <li><strong>Open the campaign</strong><p>On <strong>Campaigns</strong>, press <strong>Marketing Boost</strong> on the campaign you want to send for. The panel reads that campaign's current settings first, so it never shows you another campaign's configuration.</p></li>
-        <li><strong>Choose the incentive</strong><p>Tick <em>Send a Marketing Boost incentive for this campaign</em> and pick one: <strong>Dining voucher</strong> ($25 / $50 / $100 / $200), <strong>Hotel savings card</strong> ($100 / $200 / $300 / $500), or <strong>Vacation incentive</strong> — which needs a <strong>Destination (Offer ID)</strong>: press <strong>Load list</strong> to read the destinations your own Marketing Boost account offers, or type the id. <strong>Sender</strong> and <strong>Business</strong> are optional and fall back to your Provider Keys row.</p></li>
-        <li><strong>Choose when it sends</strong><p>Tick <em>the player wins</em> and/or <em>the player redeems a reward</em>, then press <strong>Save Marketing Boost</strong>.</p></li>
-        <li><strong>Done</strong><p>Every time that campaign resolves on a ticked event, Marketing Boost is dispatched for that player's contact details. An entry with no email address is skipped and written to the platform log, never sent to the vendor.</p></li>
+        <li><strong>Go to Provider Keys</strong><p>Navigate to <strong>Integrations</strong> → <strong>Reward delivery</strong> and paste your reward-delivery API key (saved encrypted, never shown back).</p></li>
+        <li><strong>Open the campaign</strong><p>On <strong>Campaigns</strong>, press <strong>Reward delivery</strong> on the campaign you want to send for. The panel reads that campaign's current settings first, so it never shows you another campaign's configuration.</p></li>
+        <li><strong>Choose the incentive</strong><p>Tick <em>Send a reward for this campaign</em> and pick one: <strong>Dining voucher</strong> — Dining Advantage ($25 / $50 / $100 / $200), <strong>Hotel savings card</strong> — RedeemVacations ($100 / $200 / $300 / $500), or <strong>Vacation incentive</strong> — RedeemVacations, which needs a <strong>Destination (Offer ID)</strong>: press <strong>Load list</strong> to read the destinations your reward account offers, or type the id. <strong>Sender</strong> and <strong>Business</strong> are optional and fall back to your Integrations row.</p></li>
+        <li><strong>Choose when it sends</strong><p>Tick <em>the player wins</em> and/or <em>the player redeems a reward</em>, then press <strong>Save reward delivery</strong>.</p></li>
+        <li><strong>Done</strong><p>Every time that campaign resolves on a ticked event, the reward is dispatched for that player's contact details. An entry with no email address is skipped and written to the platform log, never sent to the vendor.</p></li>
       </ol>
 
       <h3>Key Resolution Chain</h3>
-      <p>When dispatching to Marketing Boost, the system resolves the API key in this order:</p>
+      <p>When dispatching a reward, the system resolves the API key in this order:</p>
       <ol>
         <li><strong>Integration Target's own key</strong> — if set directly on the target</li>
         <li><strong>Portfolio company settings</strong> — if the target is shared by a portfolio company</li>
-        <li><strong>Provider Keys table</strong> — the user's global Marketing Boost key</li>
+        <li><strong>Provider Keys table</strong> — the user's global reward-delivery key</li>
       </ol>
 
       <h3>Reward delivery — hotel cards &amp; dining vouchers</h3>
-      <p>Every workspace starts with <strong>eight standard rewards</strong>: four <strong>hotel savings cards</strong> ($100, $200, $300, $500) and four <strong>dining vouchers</strong> ($25, $50, $100, $200). When a player wins one, Marketing Boost emails the card to the address the player provided.</p>
-      <p>The console records the outcome as <strong>sent to Marketing Boost</strong> — never <em>delivered</em> — because Marketing Boost mails the card itself and sends back no receipt.</p>
-      <p>Marketing Boost delivery is available on <strong>portfolio accounts only</strong>; on any other account the rewards are shown on the win screen instead.</p>
+      <p>Every workspace starts with <strong>eight standard rewards</strong>: four <strong>hotel savings cards</strong> issued by <strong>RedeemVacations</strong> ($100, $200, $300, $500) and four <strong>dining vouchers</strong> issued by <strong>Dining Advantage</strong> ($25, $50, $100, $200). When a player wins one, the brand emails the card to the address the player provided.</p>
+      <p>The console records the outcome as <strong>sent to RedeemVacations</strong> or <strong>sent to Dining Advantage</strong> — never <em>delivered</em> — because the brand mails the card itself and sends back no receipt.</p>
+      <p>Reward delivery is available on <strong>portfolio accounts only</strong>; on any other account the rewards are shown on the win screen instead.</p>
 
       <h2 id="webhooks">📡 Webhooks &amp; Security</h2>
       <p>Webhook integrations let you send data to any external service when events happen in IncentiveSwift.</p>
