@@ -316,6 +316,32 @@ async fn get_program(state: &AppState, program_id: &str) -> Result<ProgramInfo, 
     })
 }
 
+/// The tenant that owns a loyalty member's rows.
+///
+/// `loyalty_checkins.tenant_id` is NOT NULL and its insert trigger (`isw_set_tenant_id`) only
+/// resolves a tenant through `tenant_scope_map`: for `loyalty_checkins` that parent is
+/// `entry_id -> entries`. A standalone check-in has NO entry, so the trigger leaves the column
+/// alone and the insert died on 23502 (`null value in column "tenant_id"`) — the public QR/web
+/// check-in answered 500 (kanban t_8c2e6865). Read the tenant from the member's own row, falling
+/// back to the programme's account when a legacy member predates the tenant column, and write it
+/// explicitly. This is the account `loyalty_programs.tenant_id = account_id` the member belongs to.
+async fn member_tenant_id(state: &AppState, member_id: &str) -> Result<Uuid, AppError> {
+    let tenant: Option<Uuid> = sqlx::query_scalar(
+        "SELECT COALESCE(m.tenant_id, p.tenant_id)
+           FROM loyalty_members m
+           LEFT JOIN loyalty_programs p ON p.id = m.program_id
+          WHERE m.id = $1::uuid",
+    )
+    .bind(member_id)
+    .fetch_optional(&state.db)
+    .await?
+    .flatten();
+
+    tenant.ok_or_else(|| {
+        AppError::Internal("loyalty member has no tenant to stamp a check-in with".to_string())
+    })
+}
+
 /// The member's current points balance, used to resolve the tier they hold.
 pub async fn member_balance(state: &AppState, member_id: &str) -> Result<i64, AppError> {
     let balance: i32 = sqlx::query_scalar(
@@ -645,13 +671,17 @@ async fn record_checkin(
     // points_awarded is the amount actually credited (base x tier multiplier).
     // loyalty_checkins has no column for the base value, so the arithmetic is
     // preserved in the loyalty_activity row written alongside it.
+    // tenant_id is NOT NULL and the insert trigger only derives it from `entry_id`; a standalone
+    // check-in has none, so stamp the member's tenant explicitly (kanban t_8c2e6865).
+    let tenant_id = member_tenant_id(state, member_id).await?;
     sqlx::query(
-        "INSERT INTO loyalty_checkins (member_id, points_awarded, method, checked_in_at)
-         VALUES ($1::uuid, $2, $3, now())",
+        "INSERT INTO loyalty_checkins (member_id, points_awarded, method, checked_in_at, tenant_id)
+         VALUES ($1::uuid, $2, $3, now(), $4)",
     )
     .bind(member_id)
     .bind(award.awarded)
     .bind(method)
+    .bind(tenant_id)
     .execute(&state.db)
     .await?;
 
@@ -1184,14 +1214,18 @@ async fn record_entry_checkin(
     method: &str,
     entry_id: &str,
 ) -> Result<(), AppError> {
+    // The trigger fills tenant_id from entry_id on this arm; still stamp it explicitly so both
+    // arms of the table's writer are identical and a NULL entry_id never leaves the column bare.
+    let tenant_id = member_tenant_id(state, member_id).await?;
     sqlx::query(
-        "INSERT INTO loyalty_checkins (member_id, points_awarded, method, entry_id, checked_in_at)
-         VALUES ($1::uuid, $2, $3, $4, now())",
+        "INSERT INTO loyalty_checkins (member_id, points_awarded, method, entry_id, checked_in_at, tenant_id)
+         VALUES ($1::uuid, $2, $3, $4, now(), $5)",
     )
     .bind(member_id)
     .bind(award.awarded)
     .bind(method)
     .bind(entry_id.parse::<uuid::Uuid>().ok())
+    .bind(tenant_id)
     .execute(&state.db)
     .await?;
 
@@ -1232,13 +1266,15 @@ pub async fn award_points_from_action(
 
     // loyalty_checkins has no `notes` column — the channel code and the
     // base-vs-multiplied arithmetic go to loyalty_activity instead.
+    let tenant_id = member_tenant_id(state, &member_id).await?;
     sqlx::query(
-        "INSERT INTO loyalty_checkins (member_id, points_awarded, method, checked_in_at)
-         VALUES ($1::uuid, $2, $3, now())",
+        "INSERT INTO loyalty_checkins (member_id, points_awarded, method, checked_in_at, tenant_id)
+         VALUES ($1::uuid, $2, $3, now(), $4)",
     )
     .bind(&member_id)
     .bind(award.awarded)
     .bind(action_type)
+    .bind(tenant_id)
     .execute(&state.db)
     .await?;
 
