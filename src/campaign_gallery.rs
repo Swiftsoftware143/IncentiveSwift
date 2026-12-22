@@ -21,16 +21,16 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use uuid::Uuid;
 
-async fn campaign_id(
+pub(crate) async fn campaign_id(
     state: &AppState,
     slug: &str,
     tenant: Option<Uuid>,
-) -> Result<(Uuid, String), AppError> {
+) -> Result<(Uuid, String, Uuid), AppError> {
     // A tenant host may only open ITS OWN campaign (kanban t_a3b25c31): on
     // `<sub>.incentiveswift.com` a slug belonging to another workspace answers the same 404 as a
     // slug that does not exist, so a hostname can never be walked into another customer's pages.
     let row = sqlx::query(
-        "SELECT id, name FROM campaigns \
+        "SELECT id, name, account_id FROM campaigns \
           WHERE slug = $1 AND status = 'active' \
             AND ($2::uuid IS NULL OR workspace_id = $2)",
     )
@@ -39,7 +39,7 @@ async fn campaign_id(
     .fetch_optional(&state.db)
     .await?
     .ok_or_else(|| AppError::NotFound("Campaign not found".into()))?;
-    Ok((row.get("id"), row.get("name")))
+    Ok((row.get("id"), row.get("name"), row.get("account_id")))
 }
 
 pub async fn settings(db: &sqlx::PgPool, cid: Uuid) -> Result<(bool, i32), AppError> {
@@ -53,26 +53,50 @@ pub async fn settings(db: &sqlx::PgPool, cid: Uuid) -> Result<(bool, i32), AppEr
         .unwrap_or((false, 1)))
 }
 
-/// The gallery rows: one per entry, newest first, with the vote count and the entrant's first name.
+/// The PUBLIC gallery rows: one per APPROVED entry, most votes first, with the photo when the
+/// entry has one (`photo_url` is the token-signed address the app minted for that entry).
 pub async fn standings(db: &sqlx::PgPool, cid: Uuid) -> Result<Vec<Value>, AppError> {
+    gallery_rows(db, cid, Some("approved")).await
+}
+
+/// Every entry of a campaign in ANY moderation state — the operator's own view (results screen).
+/// Same row shape as [`standings`], and ordered by votes descending then oldest first.
+pub async fn all_entries(db: &sqlx::PgPool, cid: Uuid) -> Result<Vec<Value>, AppError> {
+    gallery_rows(db, cid, None).await
+}
+
+async fn gallery_rows(
+    db: &sqlx::PgPool,
+    cid: Uuid,
+    only_status: Option<&str>,
+) -> Result<Vec<Value>, AppError> {
     let rows = sqlx::query(
-        r#"SELECT e.id, ct.first_name, e.outcome, e.created_at,
+        r#"SELECT e.id, ct.first_name, e.outcome, e.created_at, e.photo_r2_key, e.photo_alt,
+                  e.moderation_status, e.moderation_reason,
                   (SELECT COUNT(*) FROM campaign_gallery_votes v WHERE v.entry_id = e.id) AS votes
            FROM entries e LEFT JOIN contacts ct ON ct.id = e.contact_id
-           WHERE e.campaign_id = $1
+           WHERE e.campaign_id = $1 AND ($2::text IS NULL OR e.moderation_status = $2)
            ORDER BY votes DESC, e.created_at ASC"#,
     )
     .bind(cid)
+    .bind(only_status)
     .fetch_all(db)
     .await?;
     Ok(rows
         .iter()
         .map(|r| {
+            let id: Uuid = r.get("id");
+            let key: Option<String> = r.get("photo_r2_key");
             json!({
-                "entry_id": r.get::<Uuid, _>("id"),
+                "entry_id": id,
                 "name": r.get::<Option<String>, _>("first_name").unwrap_or_else(|| "Entrant".into()),
                 "outcome": r.get::<Option<String>, _>("outcome"),
                 "votes": r.get::<i64, _>("votes"),
+                "caption": r.get::<Option<String>, _>("photo_alt").unwrap_or_default(),
+                "photo_url": key.as_ref().map(|_| crate::campaign_gallery_photo::photo_url(id)),
+                "moderation_status": r.get::<String, _>("moderation_status"),
+                "moderation_reason": r.get::<Option<String>, _>("moderation_reason"),
+                "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
             })
         })
         .collect())
@@ -85,14 +109,14 @@ pub async fn get_gallery(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let tenant = tenant_scope(&state, &headers).await?;
-    let (cid, name) = campaign_id(&state, &slug, tenant).await?;
+    let (cid, name, _account_id) = campaign_id(&state, &slug, tenant).await?;
     let (enabled, per_voter) = settings(&state.db, cid).await?;
     Ok(Json(json!({
         "campaign": name,
         "enabled": enabled,
         "votes_per_voter": per_voter,
         "entries": if enabled { standings(&state.db, cid).await? } else { vec![] },
-        "guide": "A judged contest: entrants appear here, people vote, and the tally decides the winner. Turn it on and set how many votes each person gets.",
+        "guide": "A judged photo contest: people enter with a photo, an operator approves each photo before it is public, people vote, and the tally decides the winner. Turn it on and set how many votes each person gets.",
     })))
 }
 
@@ -114,7 +138,7 @@ pub async fn cast_vote(
     anti_fraud::guard_capture("gallery_vote", &headers, body.email.as_deref())?;
 
     let tenant = tenant_scope(&state, &headers).await?;
-    let (cid, _) = campaign_id(&state, &slug, tenant).await?;
+    let (cid, _, _) = campaign_id(&state, &slug, tenant).await?;
     let (enabled, per_voter) = settings(&state.db, cid).await?;
     if !enabled {
         return Err(AppError::BadRequest(
@@ -124,18 +148,27 @@ pub async fn cast_vote(
     let eid =
         Uuid::parse_str(&entry_id).map_err(|_| AppError::BadRequest("Invalid entry id".into()))?;
 
-    // The entry must belong to THIS campaign — a foreign id is a 404, never a write.
-    let owns: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM entries WHERE id = $1 AND campaign_id = $2)",
+    // The entry must belong to THIS campaign — a foreign id is a 404, never a write — and only an
+    // APPROVED entry is public enough to be voted on: a photo awaiting moderation (or a rejected
+    // one) cannot collect votes.
+    let status: Option<String> = sqlx::query_scalar(
+        "SELECT moderation_status FROM entries WHERE id = $1 AND campaign_id = $2",
     )
     .bind(eid)
     .bind(cid)
-    .fetch_one(&state.db)
+    .fetch_optional(&state.db)
     .await?;
-    if !owns {
-        return Err(AppError::NotFound(
-            "That entry is not in this campaign.".into(),
-        ));
+    match status.as_deref() {
+        Some("approved") => {}
+        Some("pending") => return Err(AppError::BadRequest(
+            "This entry is waiting for the organiser to approve it, so it cannot be voted on yet."
+                .into(),
+        )),
+        _ => {
+            return Err(AppError::NotFound(
+                "That entry is not in this campaign.".into(),
+            ))
+        }
     }
 
     let voter_key = match body
@@ -231,88 +264,50 @@ pub async fn put_settings(
 }
 
 /// GET /api/v1/campaigns/{slug}/gallery/results — operator tally (ranked, with counts).
+///
+/// `results` is the ranked tally of APPROVED entries only (what the public gallery ranks and what
+/// the winner is decided on); `pending` is the moderation queue (new photo entries, not yet
+/// public); `rejected` keeps the refused photos with the operator's reason.
 pub async fn results(
     State(state): State<AppState>,
     user: crate::security::auth::AuthenticatedUser,
     Path(slug): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &slug, &user).await?;
-    let rows = standings(&state.db, campaign.id).await?;
-    Ok(Json(json!({ "campaign": campaign.name, "results": rows })))
+    let rows = all_entries(&state.db, campaign.id).await?;
+    let pick = |want: &str| -> Vec<Value> {
+        rows.iter()
+            .filter(|r| r["moderation_status"].as_str() == Some(want))
+            .cloned()
+            .collect()
+    };
+    Ok(Json(json!({
+        "campaign": campaign.name,
+        "results": pick("approved"),
+        "pending": pick("pending"),
+        "rejected": pick("rejected"),
+    })))
 }
 
-/// GET /gallery/{slug} — PUBLIC page an entrant opens to vote.
+/// GET /gallery/{slug} — PUBLIC page an entrant opens to enter with a photo and vote.
 pub async fn gallery_page(
     State(state): State<AppState>,
     Path(slug): Path<String>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, AppError> {
     let tenant = tenant_scope(&state, &headers).await?;
-    let (cid, name) = campaign_id(&state, &slug, tenant).await?;
-    // The badge's plan gate is the OWNING ACCOUNT's entitlement (fleet rule ARCHITECTURE 4.18).
-    let account_id: Uuid = sqlx::query_scalar("SELECT account_id FROM campaigns WHERE id = $1")
-        .bind(cid)
-        .fetch_one(&state.db)
-        .await?;
+    let (cid, name, account_id) = campaign_id(&state, &slug, tenant).await?;
     let (enabled, per_voter) = settings(&state.db, cid).await?;
     let rows = if enabled {
         standings(&state.db, cid).await?
     } else {
         vec![]
     };
-    let mut body = String::new();
-    body.push_str(&format!("<h1>{}</h1>", esc(&name)));
-    if !enabled {
-        body.push_str("<p>Voting is not open for this campaign yet.</p>");
-    } else {
-        body.push_str(&format!(
-            "<p class=\"hint\">Each person gets {} vote(s).</p>",
-            if per_voter > 0 {
-                per_voter.to_string()
-            } else {
-                "unlimited".into()
-            }
-        ));
-        body.push_str("<ol class=\"gallery\">");
-        for r in &rows {
-            body.push_str(&format!(
-                "<li><div class=\"who\">{}</div><div class=\"votes\">{} vote(s)</div>\
-                 <button data-entry=\"{}\" class=\"vote\">Vote</button></li>",
-                esc(r["name"].as_str().unwrap_or("Entrant")),
-                r["votes"].as_i64().unwrap_or(0),
-                esc(r["entry_id"].as_str().unwrap_or(""))
-            ));
-        }
-        body.push_str("</ol>");
-    }
-    let html = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>{name}</title><style>body{{font:16px/1.6 system-ui,sans-serif;max-width:44rem;margin:2rem auto;padding:0 1rem}}\
-         li{{margin:.6rem 0;display:flex;gap:.75rem;align-items:center}}li .who{{flex:1}}\
-         .vote{{background:#2563eb;color:#fff;border:0;border-radius:.4rem;padding:.35rem .8rem;cursor:pointer}}\
-         .hint{{color:#64748b;font-size:14px}}</style></head><body>{body}\
-         <script>document.querySelectorAll('.vote').forEach(function(b){{b.addEventListener('click',function(){{\
-         fetch('/api/v1/campaigns/{slug}/gallery/'+b.dataset.entry+'/vote',{{method:'POST',headers:{{'content-type':'application/json'}},body:'{{}}'}})\
-         .then(function(r){{return r.json()}}).then(function(d){{ if(d.votes!==undefined){{b.previousElementSibling.textContent=d.votes+' vote(s)';}} else {{alert(d.error||'Vote failed');}} }});}});}});</script>\
-         </body></html>"
-    );
-    // The customer's page carries their own (blank when they have none) icon — never ours — and the
-    // powered-by badge, whose plan gate is derived per request.
-    let html = html.replacen(
-        "</head>",
-        &format!("{}</head>", crate::public_badge::icon_tag(None)),
-        1,
-    );
-    let show = crate::public_badge::shows_for(&state, account_id).await;
-    let html = crate::public_badge::inject(&html, crate::public_badge::Surface::Gallery, show);
+    let html = crate::campaign_gallery_page::render(
+        &state, &name, &slug, account_id, enabled, per_voter, &rows,
+    )
+    .await;
     Ok(Html(html))
-}
-
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 /// sha256 hex without pulling a new dependency: the app already ships a hasher for tokens.
@@ -327,7 +322,10 @@ fn sha256_hex(input: &str) -> String {
 /// `None` on the platform's own hosts keeps the path-based surface working exactly as before.
 /// The scope is the WORKSPACE (David, 2026-12-11), not the account: two workspaces of one business
 /// may not see each other's campaigns.
-async fn tenant_scope(state: &AppState, headers: &HeaderMap) -> Result<Option<Uuid>, AppError> {
+pub(crate) async fn tenant_scope(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Option<Uuid>, AppError> {
     let host = crate::subdomains::request_host(headers);
     Ok(crate::subdomains::resolve_host(&state.db, &host)
         .await?

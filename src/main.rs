@@ -61,6 +61,8 @@ pub mod branding;
 mod campaign_clock;
 mod campaign_emails;
 mod campaign_gallery;
+mod campaign_gallery_page;
+mod campaign_gallery_photo;
 mod campaign_path;
 /// Logic-based completion redirects (kanban t_0e525c6f) — the bin crate declares its own module
 /// tree, so this must appear here as well as in `lib.rs`.
@@ -1381,6 +1383,21 @@ fn build_router(state: state::AppState) -> Router {
         .route(
             "/api/v1/campaigns/:slug/gallery/:entry_id/vote",
             post(crate::campaign_gallery::cast_vote),
+        )
+        // Photo contests (kanban t_db284739): a public entrant uploads ONE photo (stored in R2 under
+        // the account's prefix, pending until an operator approves it), the operator moderates it,
+        // and the photo itself is served token-signed straight from the bucket.
+        .route(
+            "/api/v1/campaigns/:slug/gallery/entries",
+            post(crate::campaign_gallery_photo::submit_entry),
+        )
+        .route(
+            "/api/v1/campaigns/:slug/gallery/entries/:entry_id/moderate",
+            post(crate::campaign_gallery_photo::moderate),
+        )
+        .route(
+            "/api/v1/gallery-photo/:entry_id",
+            get(crate::campaign_gallery_photo::serve_photo),
         )
         .route("/gallery/:slug", get(crate::campaign_gallery::gallery_page))
         .route(

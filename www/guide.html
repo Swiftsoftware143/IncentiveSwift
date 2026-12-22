@@ -171,6 +171,7 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
       <a href="#plans-billing" class="nav-item" onclick="closeMobile()"><span class="nav-icon">💳</span> Plans &amp; Billing</a>
       <div class="section-title">Campaigns</div>
       <a href="#campaign-types" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🎮</span> Campaign Types</a>
+      <a href="#photo-contest" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🏆</span> Judged Photo Contests</a>
       <a href="#loyalty-overview" class="nav-item" onclick="closeMobile()"><span class="nav-icon">🏪</span> Loyalty Program</a>
       <a href="#loyalty-float" class="nav-item" onclick="closeMobile()"><span class="nav-icon">💵</span> Float rule</a>
       <a href="#creating-campaigns" class="nav-item" onclick="closeMobile()"><span class="nav-icon">➕</span> Creating Campaigns</a>
@@ -398,6 +399,42 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
       <p>These two hand the campaign to your loyalty programme: a participant who takes part earns points, and the campaign can enrol them at the same time. Read the loyalty section below before you pick one &mdash; the points rate and the offers live there, not on the campaign.</p>
 
       <p>Two mechanics you may have read about elsewhere &mdash; a three-reel <em>Slots</em> machine and a multi-tier <em>Wheel of Fortune</em> &mdash; are not offered in the builder. If a campaign of that kind is what you need, use Spin Wheel with more segments; it is the same wheel with the odds you set.</p>
+
+      <!-- ==================== PHOTO CONTEST SECTION ==================== -->
+      <h2 id="photo-contest">🏆 Judged Photo Contests</h2>
+      <p>A judged contest is a campaign whose winner is picked by <strong>votes</strong>, not by a wheel. Run it as a <strong>photo contest</strong> and people enter by uploading a picture: the gallery shows each approved photo with the entrant&rsquo;s name and caption, visitors vote for their favourite, and the ranking decides the winner.</p>
+
+      <h3>Opening the contest</h3>
+      <ol class="step-list">
+        <li><strong>Open Judged contests</strong><p>In the console, open <strong>Judged contests</strong>, pick the campaign, tick <strong>Contest open</strong> and press <strong>Save</strong>. The public page is <code>/gallery/&lt;campaign&gt;</code> &mdash; that is the link you share.</p></li>
+        <li><strong>Set how many votes each person gets</strong><p><strong>Votes per person</strong> caps one visitor&rsquo;s votes (0 means unlimited). A voter is remembered by a scrambled key &mdash; their email address if they give one, otherwise their connection &mdash; never by their name or address in plain text.</p></li>
+      </ol>
+
+      <h3>How someone enters with a photo</h3>
+      <ol class="step-list">
+        <li>They open the gallery link and fill in <strong>Enter the contest</strong>: their name, an optional email, an optional caption, and their photo.</li>
+        <li><strong>The photo must be a JPEG, PNG, GIF or WebP, up to 2&nbsp;MB</strong> &mdash; one photo per entry. The caption is what someone who cannot see the picture reads instead, so a short &ldquo;what is in this photo&rdquo; is a good idea (up to 140 characters).</li>
+        <li>They press <strong>Enter with this photo</strong>. The picture goes into cloud storage under the business&rsquo;s own folder &mdash; never onto our server &mdash; and the entry waits there.</li>
+        <li><strong>Nothing appears publicly yet.</strong> Every new photo waits for the organiser to approve it (the next step). A photo that is still waiting cannot be voted on.</li>
+      </ol>
+
+      <h3>Approving or rejecting a photo (the organiser&rsquo;s job)</h3>
+      <ol class="step-list">
+        <li>The box <strong>Awaiting approval</strong> on the <strong>Judged contests</strong> screen lists every new photo with a thumbnail, the entrant&rsquo;s name and their caption.</li>
+        <li><strong>Approve</strong> puts the photo in the public gallery immediately &mdash; people can vote on it.</li>
+        <li><strong>Reject</strong> asks for a reason first: type it in the box beside the photo, then press Reject. The photo is hidden from the gallery and from voters, and the reason stays with the entry.</li>
+        <li>Rejected photos are listed under <strong>Rejected</strong> with the reason; <strong>Approve instead</strong> puts one back in the contest if you change your mind.</li>
+      </ol>
+
+      <h3>How people vote, and how the winner is chosen</h3>
+      <ol class="step-list">
+        <li>Each photo card in the gallery has a <strong>Vote</strong> button and its vote count. A visitor presses Vote and the count on the card updates.</li>
+        <li>If the contest allows one vote per person, a second press from the same visitor is refused with &ldquo;You have used all 1 of your votes.&rdquo;</li>
+        <li>The <strong>Ranked tally</strong> in the console lists approved photos from most votes to fewest &mdash; that order is computed from the votes themselves, so it can never disagree with what voters did. The winner is the entry at the top.</li>
+      </ol>
+      <div class="alert alert-info">
+        <strong>Good to know:</strong> entering with a photo does not email anybody, and a photo is never shown before approval. Unticking <strong>Contest open</strong> stops new entries and new votes; photos already approved and their votes stay exactly as they were.
+      </div>
 
       <h2 id="mcp">🤖 MCP &mdash; connect your AI tools</h2>
       <p><strong>MCP</strong> is the open standard an AI client (Claude Code, Cursor, Hermes, or your own agent) speaks to read your business data. IncentiveSwift runs one on the fleet server, so you do not install anything: you paste one endpoint and one key into the client, and it can read this workspace. It is <strong>read-only</strong> &mdash; the server offers no tool that creates, changes or deletes anything, so a misbehaving assistant cannot touch your data.</p>
@@ -663,7 +700,7 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
         <div class="feature-card">
           <div class="fc-icon">❓</div>
           <h4>12+ Question Types</h4>
-          <p>Single choice, multiple choice, text, email, phone, rating, date, file upload, consent, slider, dropdown, image choice, matrix/grid</p>
+          <p>Single choice, multiple choice, text, email, phone, rating, date, consent, slider, dropdown, image choice, matrix/grid, numeric, URL</p>
         </div>
         <div class="feature-card">
           <div class="fc-icon">📊</div>
@@ -702,7 +739,7 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
       </ul>
 
       <h2 id="iqs-question-types">❓ Question Types</h2>
-      <p>IQS supports 13 question types, each designed for specific data collection needs:</p>
+      <p>IQS supports 14 question types, each designed for specific data collection needs:</p>
 
       <table>
         <thead><tr><th>Type</th><th>Icon</th><th>Best For</th><th>Config Options</th></tr></thead>
@@ -715,7 +752,7 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
           <tr><td>Phone</td><td>📞</td><td>Phone number with country code</td><td>Country code selector</td></tr>
           <tr><td>Rating</td><td>⭐</td><td>Star rating (1-5, 1-10)</td><td>Max rating value</td></tr>
           <tr><td>Date</td><td>📅</td><td>Appointment or birth date</td><td>Include time toggle</td></tr>
-          <tr><td>File Upload</td><td>📁</td><td>Resume, photo, document</td><td>Allowed extensions, max size</td></tr>
+          <tr><td>URL</td><td>🔗</td><td>A link — website, profile, or a file hosted elsewhere</td><td>Valid <code>https://</code> address</td></tr>
           <tr><td>Consent</td><td>📋</td><td>GDPR/terms agreement</td><td>Custom consent label</td></tr>
           <tr><td style="color:var(--accent)">Slider</td><td>🎚️</td><td>0-100 scale (satisfaction, likelihood)</td><td>Min, max, step size</td></tr>
           <tr><td style="color:var(--accent)">Dropdown</td><td>📋</td><td>Long option lists in compact format</td><td>Options with scores &amp; tags</td></tr>

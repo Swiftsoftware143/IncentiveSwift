@@ -197,6 +197,18 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     "/api/v1/quizzes/:slug/version",
     "/api/v1/quizzes/:slug/responses",
     "/api/v1/campaigns/:slug/gallery/:entry_id/vote",
+    // Photo contests (kanban t_db284739): a member of the public enters with ONE photo and the
+    // gallery page shows it. Both are participant surfaces by design — the entrant has no account.
+    // The write is bounded by the same guard as the vote (anti_fraud::guard_capture), the image is
+    // read by its magic bytes and capped at the app's 2 MB image envelope, and the entry stays
+    // hidden (`pending`) until an operator approves it. Its moderation twin
+    // (`…/gallery/entries/:entry_id/moderate`, an extra path segment) is NOT public: it takes an
+    // authenticated operator and is deliberately absent from this list.
+    "/api/v1/campaigns/:slug/gallery/entries",
+    // The photo itself, served token-signed: the `?t=` token derived from the entry id with the
+    // server's secret is the credential, the same rule as the media bank's public address
+    // (`/api/v1/library-media/:id`). A bare entry id answers 404.
+    "/api/v1/gallery-photo/:entry_id",
     "/gallery/:slug",
     // The public quiz player page (/q/<slug>): a visitor must be able to open a quiz without an
     // account — the page itself only renders the published definition.
@@ -1097,9 +1109,17 @@ mod tests {
             // device token, never a user session, so both page routes must answer anonymously.
             "/s/some-slug",
             "/surface/some-slug",
+            // Photo contests (kanban t_db284739): the entrant's upload and the token-signed photo.
+            "/api/v1/campaigns/some-slug/gallery/entries",
+            "/api/v1/gallery-photo/0a1b2c3d",
         ] {
             assert!(is_public_route(p), "{p} must stay reachable anonymously");
         }
+        // The moderation arm is an OPERATOR write and must stay private — it is a longer path, so
+        // the public upload template must not swallow it.
+        assert!(!is_public_route(
+            "/api/v1/campaigns/some-slug/gallery/entries/0a1b2c3d/moderate"
+        ));
     }
 
     /// Segment matching, not string prefixing: a template must not swallow a longer or differently

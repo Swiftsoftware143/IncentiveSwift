@@ -1769,14 +1769,18 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
   </div>
 </section>
 <section id="gallery">
-  <h2 class="sec-title"><span class="sec-num">S42</span> 🏆 Judged contests</h2>
+  <h2 class="sec-title"><span class="sec-num">S42</span> 🏆 Judged photo contests</h2>
   <div class="card">
-    <p>A skill-based contest: entries appear in a public gallery, people vote, and the tally decides the winner. Use this instead of a random draw when the best entry should win.</p>
+    <p>A skill-based <strong>photo contest</strong>: people enter with a photo, you approve or reject each photo, the approved entries appear in a public gallery, visitors vote, and the tally decides the winner. Use this instead of a random draw when the best picture should win.</p>
     <ul>
-      <li><strong>Open voting</strong> makes the gallery public at <code>/gallery/&lt;campaign&gt;</code>; until it is open, the page says voting has not started.</li>
-      <li><strong>Votes per person</strong> caps how many times one voter may vote (0 means unlimited). A voter's identity is stored as a one-way hash, never as an address.</li>
-      <li>The ranked tally on this screen is computed from the votes themselves, so it cannot drift from what voters did.</li>
-      <li>The same settings and the ranked tally are readable over MCP (<code>incentiveswift_gallery_results</code>), and open/close plus the vote cap can be set with <code>incentiveswift_set_gallery</code> — the same server functions the console and API use, so the three surfaces cannot disagree.</li>
+      <li><strong>Contest open</strong> is the one switch: while it is off the public page says the contest is not open yet and refuses entries and votes; while it is on, anyone with <code>/gallery/&lt;campaign&gt;</code> can enter with a photo and vote.</li>
+      <li><strong>Who can upload:</strong> anyone the gallery link is shared with &mdash; no account or sign-in is needed (a public entrant door, rate-limited like every other public capture). Each entry is one photo plus the entrant&rsquo;s display name, an optional email and an optional caption. You upload nothing here; you approve or reject what arrives.</li>
+      <li><strong>Limits:</strong> one photo per entry; JPEG, PNG, GIF or WebP (the type is read from the file&rsquo;s own bytes, never its name &mdash; an SVG or a renamed HTML file is refused); up to 2&nbsp;MB; display name up to 80 characters; caption up to 140 characters and used as the photo&rsquo;s alt text (a missing caption becomes &ldquo;Photo by &lt;name&gt;&rdquo;).</li>
+      <li><strong>Where the photo lives:</strong> in Cloudflare R2 cloud storage under the account&rsquo;s own bucket prefix (<code>incentiveswift/&lt;account&gt;/contest-&lt;id&gt;.&lt;ext&gt;</code>) &mdash; never in the database and never on the server&rsquo;s disk. The gallery page loads it through the app&rsquo;s token-signed photo address; a bare entry id is not a usable picture URL.</li>
+      <li><strong>Moderation:</strong> a new photo entry is saved <strong>pending</strong>. It is invisible in the public gallery and cannot be voted on until you press <strong>Approve</strong> in <strong>Awaiting approval</strong>. <strong>Reject</strong> needs a reason, which is stored with the entry; a rejected photo stays hidden (listed under <strong>Rejected</strong> with the reason, and <strong>Approve instead</strong> reverses the decision). Entries without a photo are approved by default, exactly as before.</li>
+      <li><strong>Votes per person</strong> caps how many times one voter may vote (0 means unlimited); a voter is remembered as a one-way hash, never as an address. Only approved entries accept votes.</li>
+      <li>The <strong>Ranked tally</strong> on this screen lists approved entries from most votes to fewest and is computed from the votes themselves, so it cannot drift from what voters did.</li>
+      <li>The same settings and the ranked tally are readable over MCP (<code>incentiveswift_gallery_results</code>), and open/close plus the vote cap can be set with <code>incentiveswift_set_gallery</code> &mdash; the same server functions the console and API use, so the three surfaces cannot disagree.</li>
     </ul>
   </div>
 </section>
