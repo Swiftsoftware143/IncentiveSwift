@@ -450,7 +450,11 @@ async fn pay_locked(
     }
 
     let message = match status.as_str() {
-        "sent" => "Your participation reward is on its way — check your email.",
+        // `queued` is the outbox row after an immediate send attempt whose provider call did not
+        // come back `sent` — the worker keeps retrying it, so the entrant is told it is on its way.
+        "sent" | "queued" | "sending" => {
+            "Your participation reward is on its way — check your email."
+        }
         "awaiting_approval" => {
             "Your participation reward is waiting for the organiser to approve it."
         }
