@@ -1002,7 +1002,7 @@ const IntegrationModal = ({ st, show, hide, save }) => {
   </div>`;
 };
 
-// ---- MARKETING BOOST (reward delivery) ----
+// ---- REWARD DELIVERY (Dining Advantage / RedeemVacations) ----
 
 const MarketingBoost = () => {
   const st = viewState('marketing-boost', { cfg: null, loaded: false, msg: null, err: null, busy: false, testing: false, test: null, business: '', key: '' });
