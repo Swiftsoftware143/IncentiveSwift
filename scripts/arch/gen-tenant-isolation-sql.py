@@ -195,6 +195,7 @@ GLOBAL = {
     "integration_provider_presets": "provider catalogue",
     "integration_catalogue": "the Integration Center's provider catalogue — the five connectable providers, platform-wide",
     "reward_terms": "shared per-reward-type terms + FAQ copy (one document per reward type, platform-wide sample; per-account overrides live in legal_defaults)",
+    "reward_fee_defaults": "platform fee schedule for the eight standard rewards, read by seed_standard only; no owner column, no customer rows",
     "features": "feature catalogue",
     "tier_features": "plan catalogue join",
     "plans": "public price list",

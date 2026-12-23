@@ -1494,14 +1494,15 @@ const RewardBank = () => {
         </div>
       </div>
       <table class="table"><thead><tr>
-        <th>Reward</th><th>Value</th><th>Points</th><th>Delivery</th><th>Stock</th><th>Auto</th><th>State</th><th></th>
+        <th>Reward</th><th>Value</th><th>Fee</th><th>Points</th><th>Delivery</th><th>Stock</th><th>Auto</th><th>State</th><th></th>
       </tr></thead><tbody>
-        ${rewards.length === 0 && html`<tr><td colspan="8" class="text-sm text-gray-400">No rewards yet — press “+ New reward”.</td></tr>`}
+        ${rewards.length === 0 && html`<tr><td colspan="9" class="text-sm text-gray-400">No rewards yet — press “+ New reward”.</td></tr>`}
         ${rewards.map(r => html`<tr>
           <td><div class="flex items-center gap-2">${r.image_url
             ? html`<img src=${r.image_url} alt="" style="height:32px;width:32px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0" />`
             : html`<div style="height:32px;width:32px;border-radius:6px;border:1px dashed #cbd5e1;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:14px">🖼</div>`}<div><strong>${r.name}</strong><div class="text-xs text-gray-500">${r.kind}</div></div></div></td>
           <td class="text-sm">${rbMoney(r.value_cents)}</td>
+          <td class="text-sm">${r.fee_amount ? r.fee_amount : '—'}</td>
           <td class="text-sm">${r.points_price == null ? '—' : r.points_price}</td>
           <td class="text-sm">${rbDeliveryText(r)}</td>
           <td class="text-sm">${r.inventory_cap == null ? 'unlimited' : r.inventory_used + ' / ' + r.inventory_cap}</td>
@@ -1762,7 +1763,7 @@ register({
    David's rule: the guide lives where the user does the thing. Keeping it here means the
    screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
-  "reward-bank": { title: "Reward Bank", desc: "Each reward is defined once for this account \u2014 every workspace inside it shares the bank \u2014 its name, value, how much stock exists and HOW it is delivered. Campaigns and points tiers point at a reward, so you wire and test the delivery once and every campaign follows; editing a campaign can never break a reward. Press Award on a row to give that reward to any email address by hand \u2014 a contest winner or anyone you choose \u2014 through the same delivery queue, stock count and approval rule as a win.", actions: ["Add a reward and choose how it is delivered", "Press Preview to see what a test would send without sending anything", "Press Test delivery to send one for real", "Press Retry on a failed delivery to put the same row back in the queue", "Press Award to give this reward to a person by email", "Set the amount over which a reward needs your approval", "Approve or decline a reward that is waiting"] , guideHref: '/admin-guide.html#reward-bank' },
+  "reward-bank": { title: "Reward Bank", desc: "Each reward is defined once for this account \u2014 every workspace inside it shares the bank \u2014 its name, value, how much stock exists and HOW it is delivered. Campaigns and points tiers point at a reward, so you wire and test the delivery once and every campaign follows; editing a campaign can never break a reward. Press Award on a row to give that reward to any email address by hand \u2014 a contest winner or anyone you choose \u2014 through the same delivery queue, stock count and approval rule as a win.", actions: ["Add a reward and choose how it is delivered", "Set the exact fee the customer sees at redemption \u2014 the Fee column on each row", "Press Preview to see what a test would send without sending anything", "Press Test delivery to send one for real", "Press Retry on a failed delivery to put the same row back in the queue", "Press Award to give this reward to a person by email", "Set the amount over which a reward needs your approval", "Approve or decline a reward that is waiting"] , guideHref: '/admin-guide.html#reward-bank' },
   "reward-terms": { title: "Reward Terms & FAQ", desc: "The customer-facing legal text for each reward type \u2014 the always-visible block, the activation-fee line, the full terms behind the Terms link, the acknowledgement a vacation-incentive claimant must tick, and the FAQ shown under the terms. It is served from the database, so an edit here reaches the result page and the reward email with no deploy. It must never name the provider \u2014 use the fulfiler names RedeemVacations and Dining Advantage.", actions: ["Pick a reward type", "Edit the terms, fee line and acknowledgement", "Add or remove FAQ questions", "Save \u2014 the result page and emails use the new text immediately"] , guideHref: '/admin-guide.html#reward-terms' },
   "prizes": { title: "Prize Pools", desc: "The prizes your campaigns can award, and how many of each are left.", actions: ["Add a prize", "Set how many are available"] , guideHref: '/admin-guide.html#prizes' },
   "wins": { title: "Wins & Redemptions", desc: "Everyone who has won a prize in a campaign, with the redemption code they were shown and whether you have honoured it yet.", actions: ["Pick a campaign", "Read the code the winner was shown", "Mark a win redeemed when you hand the prize over"] , guideHref: '/admin-guide.html#wins' },

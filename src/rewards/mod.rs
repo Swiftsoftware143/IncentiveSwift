@@ -323,9 +323,15 @@ pub async fn seed_standard(state: &AppState, tid: Uuid) -> Result<(), AppError> 
         return Ok(());
     }
     for (name, cents) in STANDARD_REWARDS {
+        // The exact fee/taxes amount is per-reward data (owner 2026-12-15, is70): a new account's
+        // eight standard rewards start with the default their name carries in
+        // `reward_fee_defaults` (platform data, is79) — no dollar figure lives in this file. An
+        // existing row is never touched (ON CONFLICT DO NOTHING), so an owner edit sticks.
         sqlx::query(
-            "INSERT INTO rewards (tenant_id, account_id, name, kind, value_cents, delivery_kind, auto_deliver) \
-             VALUES ($1, $1, $2, 'certificate', $3, 'marketing_boost', true) \
+            "INSERT INTO rewards (tenant_id, account_id, name, kind, value_cents, delivery_kind, \
+                                  auto_deliver, fee_amount) \
+             VALUES ($1, $1, $2, 'certificate', $3, 'marketing_boost', true, \
+                     (SELECT fee_amount FROM reward_fee_defaults WHERE lower(reward_name) = lower($2))) \
              ON CONFLICT DO NOTHING",
         )
         .bind(tid)
