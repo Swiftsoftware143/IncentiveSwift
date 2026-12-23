@@ -1075,7 +1075,7 @@ const RewardBank = () => {
     busy: '', msg: '', err: '', draft: null, threshold: '',
     // Account-level library banks (kanban t_86868d36): pick a reward image or a saved message
     // instead of retyping / re-uploading it.
-    media: [], messages: [], pickMedia: '', pickMsg: ''
+    media: [], messages: [], pickMedia: '', pickMsg: '', preview: null
   });
 
   const load = async () => {
@@ -1204,23 +1204,45 @@ const RewardBank = () => {
     st.busy = ''; renderApp();
   };
 
-  const test = async (r) => {
+  const test = async (r, dry) => {
     let to = '';
     if (r.delivery_kind === 'email' || r.delivery_kind === 'marketing_boost') {
-      to = window.prompt(r.delivery_kind === 'marketing_boost'
-        ? 'Send the test ' + rbBrandForReward(r) + ' card to which email address?'
-        : 'Send the test email to which address?', '') || '';
-      if (!to.trim()) return;
+      to = window.prompt(dry
+        ? 'Preview the test ' + (r.delivery_kind === 'marketing_boost' ? rbBrandForReward(r) + ' card' : 'email') + ' for which email address? (Nothing is sent.)'
+        : (r.delivery_kind === 'marketing_boost'
+          ? 'Send the test ' + rbBrandForReward(r) + ' card to which email address?'
+          : 'Send the test email to which address?'), '') || '';
+      if (!dry && !to.trim()) return;
     }
-    st.busy = 'test-' + r.id; st.err = ''; st.msg = ''; renderApp();
+    st.busy = (dry ? 'preview-' : 'test-') + r.id; st.err = ''; st.msg = ''; st.preview = null; renderApp();
     try {
-      const out = await API.post('/rewards/' + r.id + '/test', to ? { to: to.trim() } : {});
-      if (out && out.ok) {
+      const body = {};
+      if (to.trim()) body.to = to.trim();
+      if (dry) body.dry_run = true;
+      const out = await API.post('/rewards/' + r.id + '/test', body);
+      if (dry && out && out.dry_run) {
+        st.preview = out.preview || {};
+        st.msg = 'Preview only — nothing was sent.';
+      } else if (out && out.ok) {
         st.msg = 'Test delivery succeeded' + (out.delivery_kind ? ' (' + (out.delivery_kind === 'marketing_boost' ? rbBrandForReward(r) : out.delivery_kind) + ')' : '')
           + (out.claim_url ? ' — claim link: ' + out.claim_url : '') + '.';
       } else {
         st.err = (out && out.message) || 'The test did not succeed.';
       }
+    } catch (e) { st.err = e.message; }
+    st.busy = ''; renderApp();
+  };
+
+  /* Re-queue a FAILED delivery on the SAME row (kanban t_dac169c6): same code, same atomic claim,
+   * so it can only ever be sent once. */
+  const retry = async (d) => {
+    st.busy = 'retry-' + d.id; st.err = ''; st.msg = ''; renderApp();
+    try {
+      const out = await API.post('/rewards/deliveries/' + d.id + '/retry');
+      st.msg = out && out.status === 'sent'
+        ? 'Retried — the reward was sent to ' + (d.recipient_email || 'the winner') + '.'
+        : 'Retried — the same row is back in the queue and will try again' + ((out && out.note) ? ' (' + out.note + ')' : '') + '; it can only send once.';
+      await load();
     } catch (e) { st.err = e.message; }
     st.busy = ''; renderApp();
   };
@@ -1317,6 +1339,25 @@ const RewardBank = () => {
 
     ${st.err && html`<div class="card mb-4" style="border-left:4px solid #dc2626"><div class="text-sm text-red-600">${st.err}</div></div>`}
     ${st.msg && html`<div class="card mb-4" style="border-left:4px solid #16a34a"><div class="text-sm text-green-700">${st.msg}</div></div>`}
+    ${st.preview && html`<div class="card mb-4" style="border-left:4px solid #2563eb">
+      <div class="flex items-center justify-between mb-2">
+        <div class="text-sm font-semibold">Test preview — nothing was sent</div>
+        <button class="btn btn-sm btn-outline" onClick=${() => { st.preview = null; renderApp(); }}>Close</button>
+      </div>
+      <div class="text-xs text-gray-500 mb-2">
+        This is exactly what a real send would go out with. Press Test delivery to send one for real.
+      </div>
+      <div class="text-sm"><strong>Reward:</strong> ${(st.preview.reward_name || '') + ' — ' + (st.preview.delivery_kind || '')}${st.preview.recipient ? ' → ' + st.preview.recipient : ''}</div>
+      ${st.preview.subject && html`<div class="text-sm mt-2"><strong>Subject:</strong> ${st.preview.subject}</div>`}
+      ${st.preview.body && html`<div class="mt-2"><div class="text-xs font-medium text-gray-500 mb-1">Message</div><pre style="white-space:pre-wrap;font-size:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px;max-height:220px;overflow:auto">${st.preview.body}</pre></div>`}
+      ${st.preview.url && html`<div class="text-sm mt-2"><strong>Posts to:</strong> <span class="text-xs">${st.preview.url}</span></div>`}
+      ${st.preview.payload && html`<div class="mt-2"><div class="text-xs font-medium text-gray-500 mb-1">Payload</div><pre style="white-space:pre-wrap;font-size:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px;max-height:220px;overflow:auto">${JSON.stringify(st.preview.payload, null, 2)}</pre></div>`}
+      ${st.preview.provider_request && html`<div class="mt-2">
+        <div class="text-sm"><strong>Would send a ${st.preview.provider_request.brand} card — ${st.preview.provider_request.connected ? 'key is connected' : 'no API key connected yet (a real send would be refused)'}</strong></div>
+        <div class="text-xs text-gray-500 mt-1">Endpoint: ${st.preview.provider_request.endpoint}</div>
+        <pre style="white-space:pre-wrap;font-size:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px;max-height:220px;overflow:auto">${JSON.stringify(st.preview.provider_request.request, null, 2)}</pre>
+      </div>`}
+    </div>`}
 
     <div class="card mb-4">
       <div class="text-sm font-semibold mb-1">Approval before sending</div>
@@ -1467,7 +1508,8 @@ const RewardBank = () => {
           <td class="text-sm">${r.is_active ? 'on' : 'off'}</td>
           <td>
             <div class="flex gap-2 justify-end">
-              <button class="btn btn-sm btn-outline" disabled=${st.busy === 'test-' + r.id} onClick=${() => test(r)}>${st.busy === 'test-' + r.id ? 'Testing…' : 'Test delivery'}</button>
+              <button class="btn btn-sm btn-outline" disabled=${st.busy === 'preview-' + r.id} onClick=${() => test(r, true)}>${st.busy === 'preview-' + r.id ? 'Previewing…' : 'Preview'}</button>
+              <button class="btn btn-sm btn-outline" disabled=${st.busy === 'test-' + r.id} onClick=${() => test(r, false)}>${st.busy === 'test-' + r.id ? 'Testing…' : 'Test delivery'}</button>
               <button class="btn btn-sm btn-outline" disabled=${!r.is_active || st.busy === 'award-' + r.id} onClick=${() => award(r)}>${st.busy === 'award-' + r.id ? 'Giving…' : 'Award'}</button>
               <button class="btn btn-sm btn-outline" onClick=${() => edit(r)}>Edit</button>
               <button class="btn btn-sm btn-outline" disabled=${st.busy === 'toggle-' + r.id} onClick=${() => toggle(r)}>${r.is_active ? 'Turn off' : 'Turn on'}</button>
@@ -1509,17 +1551,18 @@ const RewardBank = () => {
         <div class="text-xs text-gray-500 mt-1">One row per reward win. Approving flips that same row — it can never send twice.</div>
       </div>
       <table class="table"><thead><tr>
-        <th>When</th><th>Reward</th><th>Campaign</th><th>Winner</th><th>Status</th><th>Code</th><th>Claim link</th>
+        <th>When</th><th>Reward</th><th>Campaign</th><th>Winner</th><th>Status</th><th>Code</th><th>Claim link</th><th></th>
       </tr></thead><tbody>
-        ${recent.length === 0 && html`<tr><td colspan="7" class="text-sm text-gray-400">No reward has been won yet.</td></tr>`}
+        ${recent.length === 0 && html`<tr><td colspan="8" class="text-sm text-gray-400">No reward has been won yet.</td></tr>`}
         ${recent.map(d => html`<tr>
           <td class="text-xs text-gray-500">${(d.created_at || '').replace('T', ' ').slice(0, 16)}</td>
           <td class="text-sm">${d.reward_name} ${d.value_label}</td>
           <td class="text-sm">${d.campaign_name || '—'}</td>
           <td class="text-sm">${d.recipient_email || '—'}</td>
-          <td class="text-sm">${RB_STATUS[d.status] || d.status}${d.last_error ? html`<div class="text-xs text-red-600">${d.last_error}</div>` : ''}</td>
+          <td class="text-sm">${RB_STATUS[d.status] || d.status}${d.attempts ? html`<span class="text-xs text-gray-500"> · ${d.attempts} attempt${d.attempts === 1 ? '' : 's'}</span>` : ''}${d.last_error ? html`<div class="text-xs text-red-600">${d.last_error}</div>` : ''}</td>
           <td class="text-xs">${d.code}</td>
           <td class="text-xs">${d.claim_url ? html`<a href=${d.claim_url} target="_blank" rel="noopener">open</a>` : '—'}</td>
+          <td>${d.status === 'failed' && html`<button class="btn btn-sm btn-blue" disabled=${st.busy === 'retry-' + d.id} onClick=${() => retry(d)}>${st.busy === 'retry-' + d.id ? 'Retrying…' : 'Retry'}</button>`}</td>
         </tr>`)}
       </tbody></table>
     </div>
@@ -1718,7 +1761,7 @@ register({
    David's rule: the guide lives where the user does the thing. Keeping it here means the
    screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
-  "reward-bank": { title: "Reward Bank", desc: "Each reward is defined once for this account \u2014 every workspace inside it shares the bank \u2014 its name, value, how much stock exists and HOW it is delivered. Campaigns and points tiers point at a reward, so you wire and test the delivery once and every campaign follows; editing a campaign can never break a reward. Press Award on a row to give that reward to any email address by hand \u2014 a contest winner or anyone you choose \u2014 through the same delivery queue, stock count and approval rule as a win.", actions: ["Add a reward and choose how it is delivered", "Press Test delivery to send one for real", "Press Award to give this reward to a person by email", "Set the amount over which a reward needs your approval", "Approve or decline a reward that is waiting"] , guideHref: '/admin-guide.html#reward-bank' },
+  "reward-bank": { title: "Reward Bank", desc: "Each reward is defined once for this account \u2014 every workspace inside it shares the bank \u2014 its name, value, how much stock exists and HOW it is delivered. Campaigns and points tiers point at a reward, so you wire and test the delivery once and every campaign follows; editing a campaign can never break a reward. Press Award on a row to give that reward to any email address by hand \u2014 a contest winner or anyone you choose \u2014 through the same delivery queue, stock count and approval rule as a win.", actions: ["Add a reward and choose how it is delivered", "Press Preview to see what a test would send without sending anything", "Press Test delivery to send one for real", "Press Retry on a failed delivery to put the same row back in the queue", "Press Award to give this reward to a person by email", "Set the amount over which a reward needs your approval", "Approve or decline a reward that is waiting"] , guideHref: '/admin-guide.html#reward-bank' },
   "reward-terms": { title: "Reward Terms & FAQ", desc: "The customer-facing legal text for each reward type \u2014 the always-visible block, the activation-fee line, the full terms behind the Terms link, the acknowledgement a vacation-incentive claimant must tick, and the FAQ shown under the terms. It is served from the database, so an edit here reaches the result page and the reward email with no deploy. It must never name the provider \u2014 use the fulfiler names RedeemVacations and Dining Advantage.", actions: ["Pick a reward type", "Edit the terms, fee line and acknowledgement", "Add or remove FAQ questions", "Save \u2014 the result page and emails use the new text immediately"] , guideHref: '/admin-guide.html#reward-terms' },
   "prizes": { title: "Prize Pools", desc: "The prizes your campaigns can award, and how many of each are left.", actions: ["Add a prize", "Set how many are available"] , guideHref: '/admin-guide.html#prizes' },
   "wins": { title: "Wins & Redemptions", desc: "Everyone who has won a prize in a campaign, with the redemption code they were shown and whether you have honoured it yet.", actions: ["Pick a campaign", "Read the code the winner was shown", "Mark a win redeemed when you hand the prize over"] , guideHref: '/admin-guide.html#wins' },

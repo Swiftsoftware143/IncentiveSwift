@@ -256,6 +256,39 @@ pub async fn deliver(
     }))
 }
 
+/// Dry-run view of a Marketing Boost send: the endpoint and the exact JSON body the connector WOULD
+/// POST, plus whether the account has a key. Never calls the provider (kanban t_dac169c6).
+pub async fn preview(
+    state: &AppState,
+    account_id: Uuid,
+    reward_name: &str,
+    value_cents: i32,
+    recipient_email: Option<&str>,
+) -> Result<Value, AppError> {
+    let cfg = resolve_config(state, account_id).await?;
+    let card = classify(reward_name).ok_or_else(|| {
+        AppError::BadRequest(
+            "This reward is not a hotel savings card (RedeemVacations) or a dining voucher (Dining Advantage)."
+                .to_string(),
+        )
+    })?;
+    let amount = amount_for(card, value_cents).ok_or_else(|| {
+        AppError::BadRequest(format!(
+            "This reward's value ({}) is not one we can issue — pick one of the standard hotel card \
+             ($100 / $200 / $300 / $500) or dining voucher ($25 / $50 / $100 / $200) amounts.",
+            crate::rewards::money(value_cents)
+        ))
+    })?;
+    let email = recipient_email.unwrap_or_default().trim().to_string();
+    let body = build_request(&cfg.sender, &cfg.business_number, "", &email, amount, "");
+    Ok(json!({
+        "connected": cfg.key_set,
+        "brand": match card { CardType::Hotel => "RedeemVacations", CardType::Dining => "Dining Advantage" },
+        "endpoint": endpoint_for(card),
+        "request": body,
+    }))
+}
+
 /// POST the reward to the provider. A 2xx with `status:false` in the body is a refusal (the
 /// provider's `message`), and so is any non-2xx. A 2xx with `status:true` is the success shape.
 async fn post(

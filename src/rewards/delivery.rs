@@ -26,7 +26,13 @@ use uuid::Uuid;
 use super::terms;
 
 const TICK_SECS: u64 = 5;
-const MAX_ATTEMPTS: i32 = 5;
+/// Attempts before a delivery is given up on and marked `failed`. A console Retry starts a new run
+/// on the SAME row (kanban t_dac169c6) — it never creates a second job or a second code.
+const MAX_ATTEMPTS: i32 = 6;
+/// Backoff between automatic retries, keyed by the attempts already made (inlined as a literal in
+/// the sweep's own query so no SQL is assembled at run time). Five ticks of five seconds burned
+/// every attempt in ~25 seconds, so a provider outage or a rotated key lost the card. Attempts 1..=5
+/// now wait 30 s, 2 m, 5 m, 15 m and 30 m — about 53 minutes for an outage to clear.
 
 #[derive(Debug, Clone)]
 pub struct Scope {
@@ -374,6 +380,12 @@ async fn sweep(state: &AppState) -> Result<usize, AppError> {
     for _ in 0..5 {
         let ids: Vec<Uuid> = sqlx::query_scalar(
             "SELECT id FROM reward_deliveries WHERE status = 'queued' \
+             AND (attempts = 0 OR updated_at <= now() - CASE attempts \
+                  WHEN 1 THEN interval '30 seconds' \
+                  WHEN 2 THEN interval '2 minutes' \
+                  WHEN 3 THEN interval '5 minutes' \
+                  WHEN 4 THEN interval '15 minutes' \
+                  ELSE interval '30 minutes' END) \
              ORDER BY created_at ASC LIMIT 5",
         )
         .fetch_all(&state.db)
@@ -905,6 +917,7 @@ pub async fn send_test(
     tenant_id: Uuid,
     reward_id: Uuid,
     to: Option<&str>,
+    dry_run: bool,
 ) -> Result<Value, AppError> {
     let r = sqlx::query(
         "SELECT id, name, kind, value_cents, delivery_kind, \
@@ -946,10 +959,22 @@ pub async fn send_test(
         delivery_body: r.get("delivery_body"),
         claim_link_path: r.get("claim_link_path"),
     };
-    if job.delivery_kind == "email" && job.recipient_email.is_none() {
+    if job.delivery_kind == "email" && job.recipient_email.is_none() && !dry_run {
         return Err(AppError::BadRequest(
             "Type an email address to send the test to.".into(),
         ));
+    }
+    // Dry run (kanban t_dac169c6): render exactly what a real send would send and make NO provider
+    // call and NO mail call, so an operator can check the copy before spending a real voucher.
+    if dry_run {
+        let preview = preview_job(state, &job).await?;
+        return Ok(json!({
+            "ok": true,
+            "dry_run": true,
+            "delivery_kind": job.delivery_kind,
+            "preview": preview,
+            "message": "Preview only — nothing was sent.",
+        }));
     }
     match send_job(state, &job).await {
         Ok(ok) => Ok(json!({
@@ -965,4 +990,68 @@ pub async fn send_test(
             "message": e.to_string(),
         })),
     }
+}
+
+/// What a real send WOULD render and post, with no network call at all. The API key is never part
+/// of the answer — only the endpoint, the JSON body and the rendered copy.
+async fn preview_job(state: &AppState, job: &Job) -> Result<Value, AppError> {
+    let ws = scope_for(state, job.tenant_id, job.workspace_id).await?;
+    let (subject, body, html) = render(state, job, &ws).await?;
+    let mut out = json!({
+        "delivery_kind": job.delivery_kind,
+        "reward_name": job.reward_name,
+        "recipient": job.recipient_email,
+        "subject": subject,
+        "body": body,
+        "html": html,
+    });
+    match job.delivery_kind.as_str() {
+        "none" | "email" => {}
+        "claim_link" | "webhook" => {
+            let mut payload = json!({
+                "note": "This reward has no integration saved — pick one on the Rewards screen.",
+            });
+            if let Some(integration) = job.delivery_integration_id {
+                let target = sqlx::query(
+                    "SELECT webhook_url, provider_metadata FROM integration_targets \
+                     WHERE id = $1 AND tenant_id = $2",
+                )
+                .bind(integration)
+                .bind(job.tenant_id)
+                .fetch_optional(&state.db)
+                .await?;
+                match target {
+                    Some(t) => {
+                        let metadata = t
+                            .get::<Option<Value>, _>("provider_metadata")
+                            .unwrap_or_else(|| json!({}));
+                        payload = outbound_payload(state, job, &ws, &metadata).await?;
+                        out["url"] = json!(t.get::<Option<String>, _>("webhook_url"));
+                    }
+                    None => {
+                        payload = json!({
+                            "note": "The reward's integration is gone — pick one on the Rewards screen.",
+                        });
+                    }
+                }
+            }
+            out["payload"] = payload;
+        }
+        "marketing_boost" => {
+            out["provider_request"] = super::marketing_boost::preview(
+                state,
+                job.tenant_id,
+                &job.reward_name,
+                job.value_cents,
+                job.recipient_email.as_deref(),
+            )
+            .await?;
+        }
+        other => {
+            return Err(AppError::BadRequest(format!(
+                "Unknown reward delivery kind '{other}'"
+            )))
+        }
+    }
+    Ok(out)
 }

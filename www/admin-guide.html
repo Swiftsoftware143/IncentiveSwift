@@ -1050,10 +1050,22 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
   </div>
   <div class="card">
     <h3>Test before you rely on it</h3>
-    <p>Every reward row has a <strong>Test delivery</strong> button. It runs the same code path a real win
-    takes &mdash; one real email, or one real call to the integration &mdash; and reports what came back,
-    including the claim link the provider returned. Press it before the reward is used live: a reward whose
-    test fails has never sent anything, and the console says so in words rather than pretending.</p>
+    <p>Every reward row has a <strong>Preview</strong> button and a <strong>Test delivery</strong> button.
+    <strong>Preview</strong> shows exactly what would go out &mdash; the message, and the request that would be
+    sent &mdash; and sends nothing at all, so nothing is spent. <strong>Test delivery</strong> runs the same
+    code path a real win takes &mdash; one real email, or one real call to the integration &mdash; and
+    reports what came back, including the claim link the provider returned. Press it before the reward is
+    used live: a reward whose test fails has never sent anything, and the console says so in words rather
+    than pretending.</p>
+  </div>
+  <div class="card">
+    <h3>If a delivery fails</h3>
+    <p>A send that fails is retried automatically with a growing pause &mdash; 30 seconds, then 2, 5, 15 and
+    30 minutes &mdash; so a short provider outage or a key rotated mid-flight does not lose the prize. If it
+    still has not gone after the last attempt the row is marked <strong>Failed</strong> and the reason is
+    shown under it. Fix the cause (reconnect the key, check the integration), then press <strong>Retry</strong>
+    on that row: the same row is put back in the queue with the same code, so it can only ever be sent once,
+    and it will reach <strong>Sent</strong> as soon as the provider accepts it.</p>
   </div>
   <div class="card">
     <h3>Approval above a threshold</h3>

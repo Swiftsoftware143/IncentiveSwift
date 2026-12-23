@@ -21,6 +21,7 @@
 //!   GET    /api/v1/rewards/deliveries             the ledger (approvals + sends)
 //!   POST   /api/v1/rewards/deliveries/:id/approve approve (flips the SAME job to queued)
 //!   POST   /api/v1/rewards/deliveries/:id/deny    decline
+//!   POST   /api/v1/rewards/deliveries/:id/retry   re-queue a FAILED row (same row, once)
 //!   GET    /api/v1/rewards/settings               approval threshold
 //!   PUT    /api/v1/rewards/settings               set it
 //!   GET    /api/v1/rewards/integrations           delivery destinations to pick from
@@ -56,6 +57,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/deliveries", get(list_deliveries))
         .route("/deliveries/:id/approve", post(approve_delivery))
         .route("/deliveries/:id/deny", post(deny_delivery))
+        .route("/deliveries/:id/retry", post(retry_delivery))
         .route("/integrations", get(list_integrations))
         .route("/tiers", get(list_tiers).post(attach_tier))
         .route("/terms", get(terms::list_terms))
@@ -962,9 +964,13 @@ pub async fn deny_delivery(
 pub struct TestInput {
     #[serde(default)]
     pub to: Option<String>,
+    /// Preview only — render the message and the payload, make no provider or mail call.
+    #[serde(default)]
+    pub dry_run: bool,
 }
 
-/// POST /api/v1/rewards/:id/test — the SAME arm that a win takes, run once for real.
+/// POST /api/v1/rewards/:id/test — the SAME arm that a win takes, run once for real
+/// (`dry_run: true` renders the preview and sends nothing).
 pub async fn test_delivery(
     State(state): State<AppState>,
     Extension(claims): Extension<Claims>,
@@ -973,12 +979,57 @@ pub async fn test_delivery(
 ) -> ApiResult<Json<Value>> {
     let tid = tenant(&claims)?;
     reward_row(&state, tid, id).await?;
-    let to = body
-        .and_then(|Json(b)| b.to)
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let result = delivery::send_test(&state, tid, id, to.as_deref()).await?;
+    let (to, dry_run) = body
+        .map(|Json(b)| {
+            (
+                b.to.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+                b.dry_run,
+            )
+        })
+        .unwrap_or((None, false));
+    let result = delivery::send_test(&state, tid, id, to.as_deref(), dry_run).await?;
     Ok(Json(result))
+}
+
+/// POST /api/v1/rewards/deliveries/:id/retry — put a FAILED delivery back in the ONE queue
+/// (kanban t_dac169c6). It is the SAME row with the SAME code, and the send takes the same atomic
+/// `WHERE status = 'queued'` claim, so it can never deliver twice. Attempts reset so the row gets a
+/// full retry cycle again; who retried it is recorded in `approved_by`.
+pub async fn retry_delivery(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    let tid = tenant(&claims)?;
+    let (workspace_id, _) = active_workspace(&state, &claims, tid).await?;
+    let flipped: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE reward_deliveries SET status = 'queued', attempts = 0, last_error = NULL, \
+             approved_by = $3, updated_at = now() \
+         WHERE id = $1 AND workspace_id = $2 AND status = 'failed' RETURNING id",
+    )
+    .bind(id)
+    .bind(workspace_id)
+    .bind(&claims.email)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some(id) = flipped else {
+        return Err(AppError::Conflict(
+            "Only a failed reward delivery can be retried — this one is already queued or sent."
+                .into(),
+        ));
+    };
+    // Send now instead of waiting for the next tick; the atomic claim means this cannot double-send.
+    let outcome = delivery::claim_and_send(&state, id).await;
+    let status: String = sqlx::query_scalar("SELECT status FROM reward_deliveries WHERE id = $1")
+        .bind(id)
+        .fetch_one(&state.db)
+        .await?;
+    match outcome {
+        Ok(()) => Ok(Json(json!({ "retried": true, "status": status }))),
+        Err(e) => Ok(Json(
+            json!({ "retried": true, "status": status, "note": e.to_string() }),
+        )),
+    }
 }
 
 // ---------------------------------------------------------------------------
