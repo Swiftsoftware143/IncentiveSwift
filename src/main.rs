@@ -63,6 +63,8 @@ mod campaign_emails;
 mod campaign_gallery;
 mod campaign_gallery_page;
 mod campaign_gallery_photo;
+/// Automatic participation reward for a judged photo contest (kanban t_5952bfee).
+mod campaign_participation;
 mod campaign_path;
 /// Logic-based completion redirects (kanban t_0e525c6f) — the bin crate declares its own module
 /// tree, so this must appear here as well as in `lib.rs`.

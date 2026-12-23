@@ -115,12 +115,14 @@ pub async fn get_gallery(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let tenant = tenant_scope(&state, &headers).await?;
-    let (cid, name, _account_id) = campaign_id(&state, &slug, tenant).await?;
+    let (cid, name, account_id) = campaign_id(&state, &slug, tenant).await?;
     let (enabled, per_voter) = settings(&state.db, cid).await?;
+    let participation = crate::campaign_participation::settings(&state.db, cid, account_id).await?;
     Ok(Json(json!({
         "campaign": name,
         "enabled": enabled,
         "votes_per_voter": per_voter,
+        "participation_reward": participation.to_json(),
         "entries": if enabled { standings(&state.db, cid).await? } else { vec![] },
         "guide": "A judged photo contest: people enter with a photo, an operator approves each photo before it is public, people vote, and the tally decides the winner. Turn it on and set how many votes each person gets.",
     })))
@@ -226,6 +228,15 @@ pub struct GalleryBody {
     pub enabled: bool,
     #[serde(default = "one")]
     pub votes_per_voter: i32,
+    /// Automatic participation reward (kanban t_5952bfee). The three fields travel together from
+    /// the console; a caller that sends none of them leaves the contest's participation settings
+    /// untouched (the MCP `set_gallery` tool relies on that for its optional args).
+    #[serde(default)]
+    pub participation_reward_enabled: Option<bool>,
+    #[serde(default)]
+    pub participation_reward_id: Option<Uuid>,
+    #[serde(default)]
+    pub participation_reward_cap: Option<i32>,
 }
 fn one() -> i32 {
     1
@@ -266,6 +277,20 @@ pub async fn put_settings(
 ) -> Result<Json<Value>, AppError> {
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &slug, &user).await?;
     set_settings(&state.db, campaign.id, body.enabled, body.votes_per_voter).await?;
+    if body.participation_reward_enabled.is_some()
+        || body.participation_reward_id.is_some()
+        || body.participation_reward_cap.is_some()
+    {
+        crate::campaign_participation::set_participation(
+            &state.db,
+            campaign.id,
+            campaign.account_id,
+            body.participation_reward_enabled.unwrap_or(false),
+            body.participation_reward_id,
+            body.participation_reward_cap,
+        )
+        .await?;
+    }
     Ok(Json(json!({ "saved": true })))
 }
 
@@ -281,11 +306,52 @@ pub async fn results(
 ) -> Result<Json<Value>, AppError> {
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &slug, &user).await?;
     let rows = all_entries(&state.db, campaign.id).await?;
-    // Which entries have already been paid a bank reward (kanban t_3d47ac22) — the tally shows
-    // the code beside the winner so the operator can see at a glance who is paid and who is not.
+    // Which entries have already been paid a bank reward BY HAND (kanban t_3d47ac22) — the tally
+    // shows the code beside the winner so the operator can see at a glance who is paid and who is
+    // not. Automatic participation rewards are shown separately below, so a row that already got
+    // its participation card still offers the manual door for the grand prize.
     let paid = awarded_by_entry(&state.db, &user.account_id, campaign.id).await?;
+    // Automatic participation rewards (kanban t_5952bfee): the latest attempt per entry plus a
+    // paid / out-of-stock count, so an out-of-stock attempt is visible on the screen.
+    let participation =
+        crate::campaign_participation::settings(&state.db, campaign.id, campaign.account_id)
+            .await?;
+    let part_rows = crate::campaign_participation::deliveries_by_entry(
+        &state.db,
+        campaign.account_id,
+        campaign.id,
+    )
+    .await?;
+    let mut part_by_entry: std::collections::HashMap<Uuid, (String, String)> =
+        std::collections::HashMap::new();
+    for (e, code, st) in &part_rows {
+        part_by_entry
+            .entry(*e)
+            .or_insert_with(|| (code.clone(), st.clone()));
+    }
+    let refused = |st: &str| matches!(st, "out_of_stock" | "denied" | "failed");
+    let part_summary = json!({
+        "enabled": participation.enabled,
+        "reward_id": participation.reward_id,
+        "reward_name": participation.reward_name,
+        "reward_id_in_use": participation.reward_id.or(participation.default_reward_id),
+        "reward_name_in_use": participation.reward_name.clone().or(participation.default_reward_name.clone()),
+        "cap": participation.cap,
+        "paid": part_rows.iter().filter(|(_, _, st)| !refused(st)).count(),
+        "out_of_stock": part_rows.iter().filter(|(_, _, st)| st == "out_of_stock").count(),
+    });
     let decorate = |mut r: Value| -> Value {
-        if let Some(id) = r.get("entry_id").and_then(Value::as_str) {
+        let id = r
+            .get("entry_id")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if let Some(id) = id.as_deref() {
+            if let Ok(eid) = Uuid::parse_str(id) {
+                if let Some((code, st)) = part_by_entry.get(&eid) {
+                    r["participation_status"] = json!(st);
+                    r["participation_code"] = json!(code);
+                }
+            }
             if let Some(code) = paid
                 .iter()
                 .find(|(e, _)| e.to_string() == id)
@@ -305,6 +371,7 @@ pub async fn results(
     };
     Ok(Json(json!({
         "campaign": campaign.name,
+        "participation": part_summary,
         "results": pick("approved"),
         "pending": pick("pending"),
         "rejected": pick("rejected"),
@@ -325,6 +392,7 @@ async fn awarded_by_entry(
            FROM reward_deliveries d JOIN entries e ON e.id = d.entry_id \
           WHERE e.campaign_id = $1 AND d.tenant_id = $2 \
             AND d.status NOT IN ('out_of_stock','denied','failed') \
+            AND COALESCE(d.rendered->>'award_source', 'operator') <> 'participation' \
           ORDER BY d.created_at DESC",
     )
     .bind(campaign_id)
@@ -349,13 +417,32 @@ pub async fn gallery_page(
     let tenant = tenant_scope(&state, &headers).await?;
     let (cid, name, account_id) = campaign_id(&state, &slug, tenant).await?;
     let (enabled, per_voter) = settings(&state.db, cid).await?;
+    // Tell the entrant what entering pays BEFORE they upload (kanban t_5952bfee) — only when the
+    // contest has the automatic participation reward switched on and is not paused by a 0 cap.
+    let participation = crate::campaign_participation::settings(&state.db, cid, account_id).await?;
+    let hint = if participation.enabled && participation.cap != Some(0) {
+        participation
+            .reward_name
+            .clone()
+            .or_else(|| participation.default_reward_name.clone())
+            .map(|n| format!("Everyone who enters with a name and email gets a reward: {n}."))
+    } else {
+        None
+    };
     let rows = if enabled {
         standings(&state.db, cid).await?
     } else {
         vec![]
     };
     let html = crate::campaign_gallery_page::render(
-        &state, &name, &slug, account_id, enabled, per_voter, &rows,
+        &state,
+        &name,
+        &slug,
+        account_id,
+        enabled,
+        per_voter,
+        hint.as_deref(),
+        &rows,
     )
     .await;
     Ok(Html(html))

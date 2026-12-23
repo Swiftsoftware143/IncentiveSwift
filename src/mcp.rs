@@ -8370,10 +8370,15 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
                     let rows = crate::campaign_gallery::standings(&pool, campaign.id)
                         .await
                         .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    let participation =
+                        crate::campaign_participation::settings(&pool, campaign.id, account)
+                            .await
+                            .map_err(|e| ToolError::Unavailable(e.to_string()))?;
                     Ok(json!({
                         "campaign": { "id": campaign.id, "slug": campaign.slug, "name": campaign.name },
                         "enabled": enabled,
                         "votes_per_voter": per_voter,
+                        "participation_reward": participation.to_json(),
                         "results": rows,
                     }))
                 })
@@ -8385,14 +8390,17 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
         reg = reg.with_fn(
             ToolSpec::write(
                 "incentiveswift_set_gallery",
-                "Open or close a campaign's judged-contest gallery and set how many votes each person gets (0 = unlimited). The ONE server function the REST gallery PUT handler calls too.",
+                "Open or close a campaign's judged-contest gallery and set how many votes each person gets (0 = unlimited). Also sets the automatic participation reward: the switch, the reward each entrant gets (omit to use the reward bank's lowest-value active reward) and the per-contest cap on how many entrants are paid (omit for no cap, 0 to pause). The ONE server function the REST gallery PUT handler calls too.",
             )
             .schema(json!({
                 "type": "object",
                 "properties": {
                     "campaign": { "type": "string", "description": "campaign id or slug" },
                     "enabled": { "type": "boolean" },
-                    "votes_per_voter": { "type": "integer", "description": "0 = unlimited" }
+                    "votes_per_voter": { "type": "integer", "description": "0 = unlimited" },
+                    "participation_reward_enabled": { "type": "boolean", "description": "ON = every entrant who gives a name + email is sent the assigned reward once per contest" },
+                    "participation_reward_id": { "type": ["string", "null"], "description": "reward id from this account's Reward Bank, or null for the bank default" },
+                    "participation_reward_cap": { "type": ["integer", "null"], "description": "how many entrants this contest pays, or null for no cap (0 pauses)" }
                 },
                 "required": ["campaign", "enabled"],
                 "additionalProperties": false
@@ -8419,10 +8427,63 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
                     )
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                    // Participation reward args are optional: a caller that sends none keeps the
+                    // contest's current participation settings untouched.
+                    if args.get("participation_reward_enabled").is_some()
+                        || args.get("participation_reward_id").is_some()
+                        || args.get("participation_reward_cap").is_some()
+                    {
+                        let current =
+                            crate::campaign_participation::settings(&pool, campaign.id, account)
+                                .await
+                                .map_err(tool_err)?;
+                        let part_enabled = args
+                            .get("participation_reward_enabled")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(current.enabled);
+                        let part_reward_id = match args.get("participation_reward_id") {
+                            None => current.reward_id,
+                            Some(Value::Null) => None,
+                            Some(v) => Some(
+                                v.as_str()
+                                    .and_then(|s| uuid::Uuid::parse_str(s).ok())
+                                    .ok_or_else(|| {
+                                        ToolError::Invalid(
+                                            "participation_reward_id must be a reward id or null"
+                                                .into(),
+                                        )
+                                    })?,
+                            ),
+                        };
+                        let part_cap = match args.get("participation_reward_cap") {
+                            None => current.cap,
+                            Some(Value::Null) => None,
+                            Some(v) => Some(v.as_i64().map(|n| n as i32).ok_or_else(|| {
+                                ToolError::Invalid(
+                                    "participation_reward_cap must be an integer or null".into(),
+                                )
+                            })?),
+                        };
+                        crate::campaign_participation::set_participation(
+                            &pool,
+                            campaign.id,
+                            account,
+                            part_enabled,
+                            part_reward_id,
+                            part_cap,
+                        )
+                        .await
+                        .map_err(tool_err)?;
+                    }
+                    let participation =
+                        crate::campaign_participation::settings(&pool, campaign.id, account)
+                            .await
+                            .map_err(tool_err)?;
                     Ok(json!({
                         "campaign": { "id": campaign.id, "slug": campaign.slug, "name": campaign.name },
                         "enabled": enabled,
                         "votes_per_voter": per_voter,
+                        "participation_reward": participation.to_json(),
                         "saved": true,
                     }))
                 })

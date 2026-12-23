@@ -63,6 +63,7 @@ pub async fn render(
     account_id: Uuid,
     enabled: bool,
     per_voter: i32,
+    participation_hint: Option<&str>,
     rows: &[Value],
 ) -> String {
     let mut body = String::new();
@@ -86,12 +87,22 @@ pub async fn render(
         body.push_str(
             "<section class=\"enter\"><h2>Enter the contest</h2>\
              <p class=\"hint\" style=\"margin-bottom:0\">One photo — JPEG, PNG, GIF or WebP, up to 2&nbsp;MB. \
-             New photos appear in the gallery once the organiser approves them.</p>\
-             <form id=\"enter-form\" enctype=\"multipart/form-data\">\
+             New photos appear in the gallery once the organiser approves them.</p>",
+        );
+        // What entering pays (kanban t_5952bfee) — rendered only when the contest has the automatic
+        // participation reward switched on; the text comes from the contest's own settings.
+        if let Some(hint) = participation_hint {
+            body.push_str(&format!(
+                "<p class=\"hint\" style=\"margin:6px 0 0\"><strong>{}</strong></p>",
+                esc(hint)
+            ));
+        }
+        body.push_str(
+            "<form id=\"enter-form\" enctype=\"multipart/form-data\">\
              <div class=\"grid\">\
              <label class=\"field\">Your name (shown under your photo)\
              <input name=\"first_name\" maxlength=\"80\" required autocomplete=\"name\"></label>\
-             <label class=\"field\">Email (optional — so the organiser can reach you)\
+             <label class=\"field\">Email (optional — where a reward or reply can reach you)\
              <input name=\"email\" type=\"email\" maxlength=\"200\" autocomplete=\"email\"></label>\
              <label class=\"field\">Caption (optional — what the photo shows)\
              <input name=\"caption\" maxlength=\"140\"></label>\

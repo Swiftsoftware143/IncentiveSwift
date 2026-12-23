@@ -63,6 +63,8 @@ pub mod campaign_emails;
 pub mod campaign_gallery;
 pub mod campaign_gallery_page;
 pub mod campaign_gallery_photo;
+/// Automatic participation reward for a judged photo contest (kanban t_5952bfee).
+pub mod campaign_participation;
 pub mod campaign_path;
 pub mod campaign_redirects;
 pub mod campaign_rules;

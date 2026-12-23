@@ -347,12 +347,35 @@ pub async fn submit_entry(
         return Err(e.into());
     }
 
+    // Automatic participation reward (kanban t_5952bfee): the entry is stored, now let the
+    // contest's own settings decide whether this entrant is paid. Runs AFTER the photo is safely
+    // saved and never fails the entry — a reward problem is reported, not raised.
+    let participation_reward = crate::campaign_participation::on_entry_submitted(
+        &state,
+        cid,
+        account_id,
+        entry_id,
+        contact_id,
+        sub.email.as_deref(),
+    )
+    .await;
+    let mut message = "Thanks — your photo is waiting for the organiser to approve it before it appears in the gallery.".to_string();
+    if let Some(note) = participation_reward
+        .as_ref()
+        .and_then(|r| r.get("message"))
+        .and_then(Value::as_str)
+    {
+        message.push(' ');
+        message.push_str(note);
+    }
+
     Ok(Json(json!({
         "submitted": true,
         "entry_id": entry_id,
         "campaign": name,
         "moderation_status": "pending",
-        "message": "Thanks — your photo is waiting for the organiser to approve it before it appears in the gallery.",
+        "message": message,
+        "participation_reward": participation_reward,
     })))
 }
 

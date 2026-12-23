@@ -333,6 +333,53 @@ pub async fn issue(
     }))
 }
 
+/// Record an `out_of_stock` delivery row for a reward the bank could not hand out — the SAME row
+/// shape [`issue`] writes when the reward's own stock is gone, for the case where a caller's own
+/// ceiling (a contest's per-participant cap) is what ran out. The attempt is never silently
+/// dropped: the row carries the reason in `last_error` and the console shows it. Returns the code
+/// that identifies the attempt.
+pub(crate) async fn record_out_of_stock(
+    db: &sqlx::PgPool,
+    tenant_id: Uuid,
+    workspace_id: Uuid,
+    reward_id: Uuid,
+    campaign_id: Option<Uuid>,
+    contact_id: Option<Uuid>,
+    entry_id: Option<Uuid>,
+    recipient_email: Option<&str>,
+    reward_name: &str,
+    reason: &str,
+) -> Result<String, AppError> {
+    let value_cents: i32 =
+        sqlx::query_scalar("SELECT value_cents FROM rewards WHERE id = $1 AND account_id = $2")
+            .bind(reward_id)
+            .bind(tenant_id)
+            .fetch_optional(db)
+            .await?
+            .unwrap_or(0);
+    let code = mint_code();
+    sqlx::query(
+        "INSERT INTO reward_deliveries (tenant_id, workspace_id, reward_id, campaign_id, \
+             contact_id, entry_id, value_cents, code, recipient_email, status, \
+             rendered, last_error) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'out_of_stock',$10,$11)",
+    )
+    .bind(tenant_id)
+    .bind(workspace_id)
+    .bind(reward_id)
+    .bind(campaign_id)
+    .bind(contact_id)
+    .bind(entry_id)
+    .bind(value_cents)
+    .bind(&code)
+    .bind(recipient_email)
+    .bind(json!({ "reward_name": reward_name }))
+    .bind(reason)
+    .execute(db)
+    .await?;
+    Ok(code)
+}
+
 async fn notify_owner_of_approval(
     state: &AppState,
     tenant_id: Uuid,

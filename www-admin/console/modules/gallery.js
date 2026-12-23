@@ -9,10 +9,21 @@ import { AwardSelect, awardReward, activeRewards } from './award.js';
 
 const PHOTO_LIMIT = 'JPEG, PNG, GIF or WebP, up to 2 MB.';
 
+/* The sentence beside a tally row for an automatic participation reward (kanban t_5952bfee). */
+const partLabel = (r) => {
+  const s = r.participation_status;
+  const code = r.participation_code ? ' — ' + r.participation_code : '';
+  if (s === 'out_of_stock') return 'Participation reward: out of stock — not sent';
+  if (s === 'awaiting_approval') return 'Participation reward: awaiting approval' + code;
+  if (s === 'sent' || s === 'queued' || s === 'sending') return 'Participation reward: sent' + code;
+  return 'Participation reward: ' + s + code;
+};
+
 const GalleryView = () => {
-  const st = viewState('gallery', { campaigns: [], slug: '', enabled: false, per: 1, results: [], pending: [], rejected: [], rewards: [], pick: {}, msg: null, loaded: false, reason: {}, busy: '' });
+  const st = viewState('gallery', { campaigns: [], slug: '', enabled: false, per: 1, part: {}, partSummary: null, results: [], pending: [], rejected: [], rewards: [], pick: {}, msg: null, loaded: false, reason: {}, busy: '' });
   st.reason = st.reason || {};
   st.pick = st.pick || {};
+  st.part = st.part || {};
 
   const load = async () => {
     try {
@@ -32,6 +43,16 @@ const GalleryView = () => {
         API.get('/rewards').catch(() => ({ rewards: [] })),
       ]);
       st.enabled = !!g.enabled; st.per = g.votes_per_voter ?? 1;
+      const p = (g && g.participation_reward) || {};
+      st.part = {
+        enabled: !!p.enabled,
+        reward_id: p.reward_id || '',
+        reward_name: p.reward_name || '',
+        cap: (p.cap === null || p.cap === undefined) ? '' : String(p.cap),
+        default_reward_id: p.default_reward_id || '',
+        default_reward_name: p.default_reward_name || '',
+      };
+      st.partSummary = (r && r.participation) || null;
       st.results = (r && r.results) || [];
       st.pending = (r && r.pending) || [];
       st.rejected = (r && r.rejected) || [];
@@ -43,7 +64,15 @@ const GalleryView = () => {
 
   const save = async () => {
     try {
-      await API.put('/campaigns/' + encodeURIComponent(st.slug) + '/gallery', { enabled: st.enabled, votes_per_voter: Number(st.per) || 0 });
+      const capRaw = String(st.part.cap ?? '').trim();
+      const cap = capRaw === '' ? null : Number(capRaw);
+      await API.put('/campaigns/' + encodeURIComponent(st.slug) + '/gallery', {
+        enabled: st.enabled,
+        votes_per_voter: Number(st.per) || 0,
+        participation_reward_enabled: !!st.part.enabled,
+        participation_reward_id: st.part.reward_id || null,
+        participation_reward_cap: (cap === null || Number.isNaN(cap)) ? null : cap,
+      });
       st.msg = { kind: 'ok', text: st.enabled ? 'The contest is open — the public gallery is live.' : 'The contest is closed.' };
       await loadOne();
     } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
@@ -125,6 +154,23 @@ const GalleryView = () => {
       <label class="text-xs text-gray-500">Votes per person (0 = unlimited)
         <input type="number" class="border rounded px-2 py-1.5 text-sm block w-28 mt-1" value=${st.per} onInput=${e => st.per = e.target.value} />
       </label>
+      <div class="mt-4 pt-3 border-t">
+        <label class="text-sm flex items-center gap-2 mb-2"><input type="checkbox" checked=${!!st.part.enabled} onChange=${e => st.part.enabled = e.target.checked} data-participation-toggle /> Automatic participation reward — every entrant who gives a photo, name and email gets the reward below, once per contest</label>
+        <div class="flex flex-wrap gap-3 items-end">
+          <label class="text-xs text-gray-500">Reward each participant gets
+            <select class="border rounded px-2 py-1.5 text-sm block mt-1" value=${st.part.reward_id || ''} onChange=${e => st.part.reward_id = e.target.value} data-participation-reward>
+              <option value="">Default — ${st.part.default_reward_name || 'none available'}</option>
+              ${(st.rewards || []).map(x => html`<option value=${x.id}>${x.name}${x.value_label ? ' (' + x.value_label + ')' : ''}</option>`)}
+              ${st.part.reward_id && !(st.rewards || []).some(x => x.id === st.part.reward_id)
+                ? html`<option value=${st.part.reward_id}>${st.part.reward_name || 'Saved reward'} — no longer active in your Reward Bank</option>` : null}
+            </select>
+          </label>
+          <label class="text-xs text-gray-500">How many participants can be paid (blank = no limit, 0 = pause)
+            <input type="number" min="0" class="border rounded px-2 py-1.5 text-sm block w-36 mt-1" value=${st.part.cap ?? ''} placeholder="no limit" onInput=${e => st.part.cap = e.target.value} data-participation-cap />
+          </label>
+        </div>
+        <p class="text-xs text-gray-500 mt-2">A participant is paid automatically when they enter with a photo and give a name and email — once per participant per contest. ${st.part.default_reward_name ? 'With no reward picked, the default is ' + st.part.default_reward_name + ' (the lowest-value active reward in your Reward Bank).' : ''} A submission without an email still counts; it just pays nothing automatically. When the reward's stock or this contest's limit is used up, the attempt is recorded as “out of stock” and shown on the tally below — never dropped. The grand prize is still given by hand from the ranked tally.</p>
+      </div>
       <button class="btn btn-sm mt-3" onClick=${save}>Save</button>
       ${st.slug ? html`<a class="text-xs underline ml-3" href=${'https://app.incentiveswift.com/gallery/' + st.slug} target="_blank" rel="noopener">Open the public gallery</a>` : null}
       <p class="text-xs text-gray-500 mt-3">Who can upload: anyone the gallery link is shared with — they need no account. Limits: one photo per entry, ${PHOTO_LIMIT} A caption is optional (up to 140 characters) and is used as the photo's alt text. Photos are stored in cloud storage (Cloudflare R2) under this account's own folder, never on the server. New photos stay hidden and cannot be voted on until you approve them.</p>
@@ -147,7 +193,10 @@ const GalleryView = () => {
     </div>` : null}
 
     <div class="card overflow-hidden">
-      <div class="p-4 pb-2"><h3 class="font-semibold text-sm">Ranked tally (approved entries)</h3></div>
+      <div class="p-4 pb-2">
+        <h3 class="font-semibold text-sm">Ranked tally (approved entries)</h3>
+        ${st.partSummary && html`<p class="text-xs text-gray-500 mt-1" data-participation-summary>Automatic participation reward: ${st.partSummary.enabled ? 'ON' : 'OFF'} · reward: ${st.partSummary.reward_name_in_use || '—'} · paid ${st.partSummary.paid}${st.partSummary.cap === null || st.partSummary.cap === undefined ? ' (no limit)' : ' of ' + st.partSummary.cap} · <span class=${st.partSummary.out_of_stock ? 'text-red-700 font-medium' : ''}>out of stock ${st.partSummary.out_of_stock}</span></p>`}
+      </div>
       <table class="table w-full">
         <thead><tr><th>#</th><th>Photo</th><th>Entrant</th><th>Caption</th><th>Outcome</th><th>Votes</th><th>Reward</th></tr></thead>
         <tbody>
@@ -161,6 +210,7 @@ const GalleryView = () => {
             <td class="text-sm text-gray-500">${r.outcome || '—'}</td>
             <td class="text-sm">${r.votes}</td>
             <td class="text-sm">
+              ${r.participation_status ? html`<div class="mb-1"><span class="text-xs font-medium ${r.participation_status === 'out_of_stock' ? 'text-red-700' : r.participation_status === 'awaiting_approval' ? 'text-amber-700' : 'text-emerald-700'}" data-participation=${r.participation_status}>${partLabel(r)}</span></div>` : null}
               ${r.awarded_code
                 ? html`<span class="text-emerald-700 text-xs font-medium" data-award-paid=${r.entry_id}>Paid — ${r.awarded_code}</span>`
                 : html`<div class="flex items-center gap-1 flex-wrap">
@@ -189,7 +239,7 @@ register({
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   'gallery': {
     title: 'Judged photo contests',
-    desc: 'A photo contest: people open the gallery link and enter with a photo, you approve or reject each photo before it is public, then visitors vote and the ranked tally decides the winner. Open the contest so the page accepts entries and votes; a new photo stays hidden until you approve it, and a rejection keeps the reason you typed.',
+    desc: 'A photo contest: people open the gallery link and enter with a photo, you approve or reject each photo before it is public, then visitors vote and the ranked tally decides the winner. Open the contest so the page accepts entries and votes; a new photo stays hidden until you approve it, and a rejection keeps the reason you typed. Turn on “Automatic participation reward” to give every entrant who supplies a photo, name and email the reward you pick — once per contest — and use the tally’s Give button for the grand prize.',
     actions: ['Pick the campaign', 'Open the contest so people can enter with a photo and vote', 'Approve or reject each photo in “Awaiting approval”', 'Read the ranked tally, pick a Reward in the winner’s row and press Give to pay them from your Reward Bank'],
     guideHref: '/admin-guide.html#gallery',
   },
