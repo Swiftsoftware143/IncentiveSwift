@@ -33,6 +33,7 @@
 
 pub mod award;
 pub mod delivery;
+pub mod limits;
 pub mod marketing_boost;
 pub mod terms;
 
@@ -1327,6 +1328,34 @@ pub async fn redeem_points(
         }
         Err(e) => return Err(e.into()),
     };
+
+    // One Hotel Savings Card per email address per 12 months (owner decision 2026-12-23) — the SAME
+    // rule a campaign win carries (`rewards::limits`). Checked AFTER the idempotency replay above
+    // (a repeated claim_key must still answer its first claim) and BEFORE any points move: a member
+    // who already holds a card is refused and nothing is deducted.
+    let guard_name: String = reward_row.get("name");
+    if limits::is_hotel_card(&guard_name) {
+        let member_email: Option<String> =
+            sqlx::query_scalar("SELECT email FROM contacts WHERE id = $1")
+                .bind(contact_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .flatten();
+        if let Some(email) = member_email
+            .as_deref()
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+        {
+            limits::lock_email(&mut tx, email).await?;
+            if let Some(prior) = limits::prior_hotel_card(&state.db, email).await? {
+                tx.rollback().await?;
+                return Err(AppError::Conflict(limits::already_received_message(
+                    &guard_name,
+                    &prior,
+                )));
+            }
+        }
+    }
 
     // One deduction.
     let new_balance: i32 = sqlx::query_scalar(

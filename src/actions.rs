@@ -673,6 +673,13 @@ pub async fn complete(
                             "reward bank - delivery failed; see the Reward Bank deliveries"
                                 .to_string(),
                         ),
+                        // One Hotel Savings Card per email address per 12 months (t_f1196d2c):
+                        // refused by `rewards::limits` — no card issued, owner told why.
+                        "already_received" => (
+                            "pending_manual",
+                            "reward bank - already received a hotel savings card in the last 12 months; not sent"
+                                .to_string(),
+                        ),
                         other => (
                             "pending_manual",
                             format!("reward bank - delivery {other}, retried automatically"),

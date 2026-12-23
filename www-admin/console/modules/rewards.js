@@ -1374,6 +1374,7 @@ const RewardBank = () => {
         <button class="btn btn-sm btn-blue" disabled=${st.busy === 'threshold'} onClick=${saveThreshold}>${st.busy === 'threshold' ? 'Saving…' : 'Save threshold'}</button>
         <div class="text-xs text-gray-500">${st.bank && st.bank.pending_approvals ? st.bank.pending_approvals + ' reward(s) waiting for you below.' : 'Nothing is waiting for approval.'}</div>
       </div>
+      <div class="text-xs text-gray-500 mt-2">Hotel Savings Cards: only <strong>one card per email address every 12 months</strong>. A second card to the same address is refused and reads “already received” — no stock is counted and nothing is sent. The other printed card terms (7-day activation, 18 months to travel, 30-day advance booking, 100-mile radius, one per household) are the provider’s own rules and are not checked here.</div>
     </div>
 
     ${st.draft && html`<div class="card mb-4" style="border-left:4px solid #2563eb">

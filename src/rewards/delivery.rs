@@ -151,16 +151,6 @@ pub async fn issue(
     let surface =
         terms::reward_surface(&state.db, reward_id, &reward_name, delivery_body.clone()).await;
 
-    // Stock across every campaign: ONE conditional update, so two wins can never oversell the bank.
-    let stocked: Option<i32> = sqlx::query_scalar(
-        "UPDATE rewards SET inventory_used = inventory_used + 1, updated_at = now() \
-         WHERE id = $1 AND (inventory_cap IS NULL OR inventory_used < inventory_cap) \
-         RETURNING inventory_used",
-    )
-    .bind(reward_id)
-    .fetch_optional(&state.db)
-    .await?;
-
     let code = mint_code();
     let recipient_email: Option<String> = match contact_id {
         Some(cid) => sqlx::query_scalar("SELECT email FROM contacts WHERE id = $1")
@@ -170,6 +160,58 @@ pub async fn issue(
             .flatten(),
         None => None,
     };
+
+    // The one-per-email hotel card rule and the stock count are ONE critical section: the email is
+    // locked for the transaction (advisory lock) before the prior-card check, so two simultaneous
+    // issuers for one address cannot both pass. See `rewards::limits`.
+    let hotel_card = super::limits::is_hotel_card(&reward_name)
+        && recipient_email
+            .as_deref()
+            .map(|e| !e.trim().is_empty())
+            .unwrap_or(false);
+
+    let mut tx = state.db.begin().await?;
+
+    if hotel_card {
+        if let Some(email) = recipient_email.as_deref() {
+            super::limits::lock_email(&mut tx, email).await?;
+        }
+        if let Some(prior) = super::limits::hotel_card_already_received(
+            state,
+            &reward_name,
+            recipient_email.as_deref(),
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            // One Hotel Savings Card per email address per 12 months (owner decision 2026-12-23):
+            // refused BEFORE any stock is counted and no card is sent. The win itself is already
+            // recorded by the caller (campaign_wins / entry); nothing is written to the outbox.
+            return Ok(json!({
+                "reward_id": reward_id,
+                "reward_name": reward_name,
+                "code": Value::Null,
+                "claim_url": Value::Null,
+                "status": "already_received",
+                "message": super::limits::already_received_message(&reward_name, &prior),
+                "reward_type": surface["reward_type"],
+                "custom_message": surface["custom_message"],
+                "image_url": surface["image_url"],
+                "terms": surface["terms"],
+                "faqs": surface["faqs"],
+            }));
+        }
+    }
+
+    // Stock across every campaign: ONE conditional update, so two wins can never oversell the bank.
+    let stocked: Option<i32> = sqlx::query_scalar(
+        "UPDATE rewards SET inventory_used = inventory_used + 1, updated_at = now() \
+         WHERE id = $1 AND (inventory_cap IS NULL OR inventory_used < inventory_cap) \
+         RETURNING inventory_used",
+    )
+    .bind(reward_id)
+    .fetch_optional(&mut *tx)
+    .await?;
 
     if stocked.is_none() {
         // Out of stock: the win is recorded honestly (never silently dropped) and nothing is sent.
@@ -190,8 +232,9 @@ pub async fn issue(
         .bind(&recipient_email)
         .bind(json!({ "reward_name": reward_name }))
         .bind("The reward bank had no stock left when this was won.")
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         return Ok(json!({
             "reward_id": reward_id,
             "reward_name": reward_name,
@@ -209,7 +252,7 @@ pub async fn issue(
     let threshold: i32 =
         sqlx::query_scalar("SELECT reward_approval_threshold_cents FROM workspaces WHERE id = $1")
             .bind(workspace_id)
-            .fetch_one(&state.db)
+            .fetch_one(&mut *tx)
             .await?;
     let requires_approval = !auto_deliver || (threshold > 0 && value_cents > threshold);
     let status = if requires_approval {
@@ -234,8 +277,9 @@ pub async fn issue(
     .bind(&recipient_email)
     .bind(status)
     .bind(requires_approval)
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     if requires_approval {
         notify_owner_of_approval(

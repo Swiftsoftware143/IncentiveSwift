@@ -214,6 +214,17 @@ pub async fn award_to_contact(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    // One Hotel Savings Card per email address per 12 months (owner decision 2026-12-23): `issue`
+    // answers `already_received` without writing a row or sending anything. The console door turns
+    // that into a 409 whose sentence says so — a refusal, not a send.
+    if status == "already_received" {
+        let msg = issued
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("This email address already received a Hotel Savings Card in the last 12 months — only one card is allowed per email address every 12 months.")
+            .to_string();
+        return Err(AppError::Conflict(msg));
+    }
     let code = issued
         .get("code")
         .and_then(Value::as_str)
@@ -243,6 +254,9 @@ pub async fn award_to_contact(
         .unwrap_or_else(|| "that contact".to_string());
     let sentence = match status.as_str() {
         "sent" => format!("“{reward_name}” was sent to {who} — code {code}."),
+        "already_received" => format!(
+            "“{reward_name}” was not sent to {who} — they already received a Hotel Savings Card in the last 12 months."
+        ),
         "awaiting_approval" => format!(
             "“{reward_name}” for {who} is waiting for your approval — approve it in Recent deliveries."
         ),

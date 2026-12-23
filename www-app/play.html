@@ -848,6 +848,15 @@ label.opt:hover{border-color:var(--brand)}
       var rb = data.delivery.reward_bank;
       var rcode = rb.code || (data.redemption_code || '');
       var rterms = rb.terms || null;
+      // One Hotel Savings Card per email address per 12 months (owner decision 2026-12-23): when the
+      // server refuses a second card it answers status 'already_received' with its own sentence.
+      // Show that sentence alone — no code, no claim button, nothing to press.
+      if (rb.status === 'already_received') {
+        html += '<div style="margin-top:16px;padding:14px;border:1px solid #fcd34d;border-radius:12px;background:#fffbeb;text-align:left" data-already-received>';
+        html += '<div style="font-size:15px;font-weight:700;color:#92400e">' + escapeHtml(rb.reward_name || 'Hotel Savings Card') + ' &mdash; already received</div>';
+        html += '<p style="font-size:13px;color:#78350f;margin:6px 0 0">' + escapeHtml(rb.message || 'This email address already received a Hotel Savings Card in the last 12 months — only one card is allowed per email address every 12 months.') + '</p>';
+        html += '</div>';
+      } else {
       html += '<div style="margin-top:16px;padding:14px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;text-align:left">';
       // Sender identity (kanban t_86868d36): the company name + logo every email and certificate
       // carries — set once on the Sender identity screen, shown here on the reward certificate.
@@ -905,6 +914,7 @@ label.opt:hover{border-color:var(--brand)}
       }
       html += '</div>';
       pendingClaim = { code: rcode, requiresAck: !!(rterms && rterms.requires_acknowledgement), termsText: (rterms && rterms.full_terms) || '', faqs: rfaqs };
+      }
     }
     // The participant's OWN campaign referral link (kanban t_ad98b6ab) — the producer the
     // campaign-scoped referral loop never had. Sharing it makes the click count, and credits this
