@@ -498,10 +498,10 @@ const Campaigns = () => {
     } catch (e) { st.deliveryErr = e.message; }
     renderApp();
   };
-  // ── Marketing Boost: the per-campaign direct-API config ──────────────────────
+  // ── Reward delivery: the per-campaign direct-API config ───────────────────────
   // The app's live send path reads campaigns.config['marketing_boost']
   // (handlers/campaign_integrations.rs::fire_marketing_boost_with_override); the app's own refusal
-  // text sends the operator to "a campaign's Marketing Boost tab"; the served guide documents a
+  // text sends the operator to "a campaign's Reward delivery panel"; the served guide documents a
   // per-campaign setup. None of it was reachable: no screen called GET|PUT
   // /api/v1/campaigns/:slug/marketing-boost, and GET /api/v1/marketing-boost/destinations (the
   // account's own Offer ID catalogue) had no caller either. This panel is that tab. Amounts and
@@ -851,7 +851,7 @@ const Campaigns = () => {
   // A spin campaign with no prize to win cannot be PLAYED: the draw refuses with
   // "Campaign has no prize_pool configured", so every participant who opens the shared link is
   // turned away. The operator can only see that at the moment they hand the link out (Embed /
-  // Marketing Boost), which is too late — so the row says it here, before the link goes anywhere.
+  // reward delivery), which is too late — so the row says it here, before the link goes anywhere.
   // Same predicate the draw uses: `config.prize_pool.prizes` must be a NON-EMPTY list.
   const needsPrizePool = (c) => c.type === 'spin_wheel'
     && !(c.config && c.config.prize_pool
