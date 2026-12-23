@@ -19,7 +19,6 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::body::Bytes;
-use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::Response;
 use chrono::{DateTime, Utc};
@@ -39,11 +38,11 @@ pub const DOOR_NAME: &str = "incentiveswift";
 /// user) and is created `0600` on the first audited call.
 pub const AUDIT_PATH: &str = "/app/mcp-audit.log";
 /// `tools/list` page size: the WHOLE inventory in one answer. The transport default is 50, which
-/// splits this door's 111 tools across three pages — invisible to any client that does not follow
-/// `nextCursor`, and a one-page reading then sees 50 of 111 and files a false "61 tools declared
-/// but never served" (the same trap t_8d54e37e fixed on MissedCall). A page big enough for the
-/// inventory removes the trap; `one_page_lists_every_tool` fails the build the moment the
-/// inventory outgrows it.
+/// splits this door's inventory (well over a hundred tools) across several pages — invisible to
+/// any client that does not follow `nextCursor`, and a one-page reading then sees only the first
+/// 50 and files a false "declared but never served" (the same trap t_8d54e37e fixed on
+/// MissedCall). A page big enough for the inventory removes the trap; `one_page_lists_every_tool`
+/// fails the build the moment the inventory outgrows it.
 pub const TOOLS_PAGE_SIZE: usize = 200;
 
 const KEY_MARKER: &str = "is_key_";
@@ -222,6 +221,19 @@ fn opt_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(|v| v.as_str())
 }
 
+/// `args[key]` when it names a UUID, `None` when absent/null/empty. A present-but-unparseable
+/// value is refused rather than silently ignored, so a typo cannot award to the wrong thing.
+fn opt_uuid_arg(args: &Value, key: &str) -> Result<Option<Uuid>, ToolError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
+        Some(Value::String(s)) => Uuid::parse_str(s.trim())
+            .map(Some)
+            .map_err(|_| ToolError::Invalid(format!("`{key}` is not a uuid"))),
+        Some(_) => Err(ToolError::Invalid(format!("`{key}` must be a uuid string"))),
+    }
+}
+
 /// `args[key]` as a bool, defaulting to `false`.
 fn opt_bool(args: &Value, key: &str) -> bool {
     args.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
@@ -314,8 +326,12 @@ fn excerpt(text: Option<&str>) -> Option<String> {
     })
 }
 
-fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) -> Registry {
+fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntime) -> Registry {
     let mut reg = Registry::new();
+    // Every read/write below is scoped to the key's account through `pool`; the award tool also
+    // takes a clone of `state` (kanban t_c526161a) so it can call the SAME shared server function
+    // the console's REST door calls.
+    let pool = state.db.clone();
     // The `move` tool closures each take `rt` by value; clone it up front so the two capture doors
     // (create_lead, create_contact) each get their own, and the first capture does not starve the
     // second.
@@ -8021,6 +8037,85 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
         );
     }
 
+    {
+        // Award a bank reward by hand over MCP (kanban t_c526161a). It calls the SAME shared
+        // server function the console's `POST /api/v1/rewards/:id/award` calls
+        // (`rewards::award::award_to_contact`) — one atomic outbox, one stock count, one approval
+        // threshold, one duplicate refusal. There is no second insert path here.
+        let state = state.clone();
+        reg = reg.with_fn(
+            spec_with_schema(
+                "incentiveswift_award_reward",
+                "Give a reward from the account's reward bank to one person by hand. Name the recipient with `email`, `contact_id` or `entry_id` (a contest entry pays its own contact and is paid ONCE per reward). Goes through the SAME delivery outbox every campaign win uses — same stock count, same approval threshold, same Recent deliveries row — and returns the delivery status, code and a sentence. A second award to the same entry is refused with the code already sent.",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "reward_id": { "type": "string", "description": "the reward's id in the reward bank (uuid)" },
+                        "email": { "type": "string", "description": "recipient email address (a new address creates the contact)" },
+                        "contact_id": { "type": "string", "description": "recipient contact id (uuid)" },
+                        "entry_id": { "type": "string", "description": "a contest entry id (uuid) — pays that entry's own contact, once per reward" },
+                        "campaign_id": { "type": "string", "description": "optional campaign the reward is for (uuid)" },
+                        "workspace_id": { "type": "string", "description": "optional workspace to record the delivery in (uuid; default: the account's default workspace)" }
+                    },
+                    "required": ["reward_id"],
+                    "additionalProperties": false
+                }),
+            ),
+            move |ctx, args| {
+                let state = state.clone();
+                Box::pin(async move {
+                    let account = account_id(&ctx)?;
+                    let reward_id = ctx.uuid_arg(&args, "reward_id")?;
+                    let workspace_id = match opt_uuid_arg(&args, "workspace_id")? {
+                        Some(id) => {
+                            let owned: Option<Uuid> = sqlx::query_scalar(
+                                "SELECT id FROM workspaces WHERE id = $1 AND tenant_id = $2",
+                            )
+                            .bind(id)
+                            .bind(account)
+                            .fetch_optional(&state.db)
+                            .await
+                            .map_err(|e| ToolError::Unavailable(e.to_string()))?;
+                            owned.ok_or(ToolError::NotFound)?
+                        }
+                        None => crate::subdomains::default_workspace(&state.db, account)
+                            .await
+                            .map_err(tool_err)?
+                            .ok_or_else(|| {
+                                ToolError::Invalid(
+                                    crate::subdomains::ADDRESS_REQUIRED_SENTENCE.into(),
+                                )
+                            })?,
+                    };
+                    let req = crate::rewards::award::AwardRequest {
+                        contact_id: opt_uuid_arg(&args, "contact_id")?,
+                        email: opt_str(&args, "email").map(str::to_string),
+                        campaign_id: opt_uuid_arg(&args, "campaign_id")?,
+                        entry_id: opt_uuid_arg(&args, "entry_id")?,
+                    };
+                    if req.email.is_none() && req.contact_id.is_none() && req.entry_id.is_none() {
+                        return Err(ToolError::Invalid(
+                            "name a recipient: `email`, `contact_id` or `entry_id`".into(),
+                        ));
+                    }
+                    // Provenance names the credential that awarded it — the same `awarded_by`
+                    // stamp the console door writes with the operator's email.
+                    let awarded_by = ctx.caller.subject.clone();
+                    crate::rewards::award::award_to_contact(
+                        &state,
+                        account,
+                        workspace_id,
+                        reward_id,
+                        &req,
+                        Some(awarded_by.as_str()),
+                    )
+                    .await
+                    .map_err(tool_err)
+                })
+            },
+        );
+    }
+
     // ── the action -> reward engine, to the MCP door (kanban t_4b1f7cf2) ──────────────────────
     // Each tool calls the SAME read the console serves (crate::db::engine::*), so the console and
     // the door can never disagree about what a campaign holds.
@@ -8529,18 +8624,26 @@ fn registry(pool: PgPool, rt: crate::delivery::coreswift_external::SyncRuntime) 
 // Door construction + the axum handler
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Build the door against a live pool. Fails closed: a bad registry or config refuses startup.
-pub fn build_door(
-    pool: PgPool,
-    config: std::sync::Arc<crate::config::AppConfig>,
-    client: reqwest::Client,
-) -> Result<Door, mcp_door::transport::DoorError> {
-    let rt = crate::delivery::coreswift_external::SyncRuntime::new(pool.clone(), config, client);
+/// Build the door against a live state. Fails closed: a bad registry or config refuses startup.
+///
+/// The door takes the whole [`AppState`] (kanban t_c526161a): a tool that awards a reward must
+/// call the SAME shared server function the console's REST door calls, and that function needs the
+/// pool AND the shared HTTP client (`delivery::issue` → `claim_and_send`). The state therefore
+/// cannot hold the door — `main.rs` builds the state first, then the door, then the router.
+pub fn build_door(state: AppState) -> Result<Door, mcp_door::transport::DoorError> {
+    let rt = crate::delivery::coreswift_external::SyncRuntime::new(
+        state.db.clone(),
+        std::sync::Arc::clone(&state.config),
+        state.http_client.clone(),
+    );
+    let resolver_pool = state.db.clone();
     Door::builder(
         DOOR_NAME,
         env!("CARGO_PKG_VERSION"),
-        registry(pool.clone(), rt),
-        Arc::new(ApiKeyResolver { pool }),
+        registry(state, rt),
+        Arc::new(ApiKeyResolver {
+            pool: resolver_pool,
+        }),
     )
     .audit(AUDIT_PATH)
     .page_size(TOOLS_PAGE_SIZE)
@@ -8552,9 +8655,11 @@ pub fn build_door(
 }
 
 /// The `/mcp` route handler. The door itself is the credential boundary for this path (it answers
-/// 401 with the JSON-RPC unauthorized code), so it is mounted as a PUBLIC route.
-pub async fn handle(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
-    state.mcp_door.dispatch(&headers, &body).await
+/// 401 with the JSON-RPC unauthorized code), so it is mounted as a PUBLIC route. The router hands
+/// it the door built at boot from the state — never a field inside `AppState`, which the door's
+/// own tools hold (see `AppState`'s doc).
+pub async fn handle(door: std::sync::Arc<Door>, headers: HeaderMap, body: Bytes) -> Response {
+    door.dispatch(&headers, &body).await
 }
 
 #[cfg(test)]
@@ -8564,9 +8669,9 @@ mod tests {
 
     /// The whole inventory must arrive in ONE `tools/list` page at the size the door is built with.
     /// A door that paginates its own tools hides the tail from every client that does not follow
-    /// `nextCursor` — the transport default of 50 put 61 of these 111 tools on pages 2 and 3, so a
-    /// one-page reading called them "declared but never served" (t_1e521dc1). This fails the build
-    /// the moment the inventory outgrows `TOOLS_PAGE_SIZE`.
+    /// `nextCursor` — the transport default of 50 spilled the tail onto pages 2 and 3, so a
+    /// one-page reading called those tools "declared but never served" (t_1e521dc1). This fails
+    /// the build the moment the inventory outgrows `TOOLS_PAGE_SIZE`.
     #[tokio::test]
     async fn one_page_lists_every_tool() {
         // The registry only clones the pool into each tool's closure — nothing connects during
@@ -8575,28 +8680,37 @@ mod tests {
         let pool = PgPoolOptions::new()
             .connect_lazy("postgresql://incentiveswift@localhost/incentiveswift")
             .expect("lazy pool");
+        let config = std::sync::Arc::new(crate::config::AppConfig {
+            database_url: String::new(),
+            migration_database_url: String::new(),
+            redis_url: String::new(),
+            host: String::new(),
+            port: 0,
+            aes_encryption_key: String::new(),
+            db_min_connections: 1,
+            jwt_secret: String::new(),
+            db_max_connections: 1,
+            internal_sync_key: String::new(),
+            coreswift_url: String::new(),
+            funnelswift_url: String::new(),
+            allowed_origins: vec![],
+            body_read_deadline_secs: 30,
+            stripe_webhook_tolerance_secs: 300,
+        });
         let rt = crate::delivery::coreswift_external::SyncRuntime::new(
             pool.clone(),
-            std::sync::Arc::new(crate::config::AppConfig {
-                database_url: String::new(),
-                migration_database_url: String::new(),
-                redis_url: String::new(),
-                host: String::new(),
-                port: 0,
-                aes_encryption_key: String::new(),
-                db_min_connections: 1,
-                jwt_secret: String::new(),
-                db_max_connections: 1,
-                internal_sync_key: String::new(),
-                coreswift_url: String::new(),
-                funnelswift_url: String::new(),
-                allowed_origins: vec![],
-                body_read_deadline_secs: 30,
-                stripe_webhook_tolerance_secs: 300,
-            }),
+            std::sync::Arc::clone(&config),
             reqwest::Client::new(),
         );
-        let reg = registry(pool, rt);
+        let state = AppState {
+            db: pool.clone(),
+            pool: pool.clone(),
+            config,
+            http_client: reqwest::Client::new(),
+            login_throttle: crate::login_throttle::LoginThrottle::new(pool),
+            r2: None,
+        };
+        let reg = registry(state, rt);
 
         let (tools, next) = reg.page(None, TOOLS_PAGE_SIZE).expect("page");
         assert!(

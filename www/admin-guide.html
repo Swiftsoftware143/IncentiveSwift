@@ -1085,7 +1085,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     the code the winner was shown, and the claim link the provider returned. A failed send keeps its error
     beside it instead of disappearing, and the same rows are readable over the API and through the MCP tools
     (<code>incentiveswift_list_rewards</code>, <code>incentiveswift_list_reward_deliveries</code>,
-    <code>incentiveswift_approve_reward_delivery</code>).</p>
+    <code>incentiveswift_approve_reward_delivery</code>, <code>incentiveswift_award_reward</code>).</p>
   </div>
   <div class="card">
     <h3>Redeeming rewards with points</h3>
@@ -1117,7 +1117,10 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <strong>Recent deliveries</strong> &mdash; so there is only one place a reward is ever sent from. If the
     reward is worth more than your approval limit it waits for your approval and nothing is sent until you
     approve it. The API door is <code>POST /api/v1/rewards/&lt;id&gt;/award</code> with
-    <code>email</code>, <code>contact_id</code> or <code>entry_id</code>.</p>
+    <code>email</code>, <code>contact_id</code> or <code>entry_id</code>. A connected AI tool or your own
+    API key can give the same reward through the MCP tool <code>incentiveswift_award_reward</code> &mdash;
+    it runs the very same award function, so the same stock count, approval limit and duplicate refusal
+    apply there too.</p>
     <p>A judged photo contest pays its winner from the <strong>Ranked tally</strong>: pick the reward in the
     <strong>Reward</strong> column beside the entry and press <strong>Give</strong>. That entry is paid once
     per reward &mdash; a second press is refused and shows the code already sent &mdash; and the tally then

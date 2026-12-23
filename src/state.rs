@@ -15,8 +15,6 @@ pub struct AppState {
     /// `login_lockouts` in Postgres, so a lock survives a restart and two instances share
     /// one count (kanban t_13e61c81).
     pub login_throttle: crate::login_throttle::LoginThrottle,
-    /// The MCP door (built here so the pool is available; mounted in `main.rs` at `POST /mcp`).
-    pub mcp_door: std::sync::Arc<mcp_door::Door>,
     /// Cloudflare R2 object storage for the account-level MEDIA bank (kanban t_397e80be). `None`
     /// when the deployment has no bucket wired: the media upload refuses with 503 instead of
     /// silently storing bytes anywhere else.
@@ -67,11 +65,12 @@ impl AppState {
         // destination we talk to (CoreSwift, Telnyx, the LLM providers) needs a redirect.
         let http_client = shared_http_client()?;
 
-        let mcp_door = std::sync::Arc::new(
-            crate::mcp::build_door(pool.clone(), Arc::clone(config), http_client.clone())
-                .map_err(|e| anyhow::anyhow!("mcp door refused to start: {e}"))?,
-        );
-
+        // NOTE: the MCP door is NOT a field here (kanban t_c526161a). A tool must be able to hand
+        // the SAME `&AppState` to the shared server functions the REST doors call, so the door
+        // holds a clone of the built state and is constructed AFTER it — in `main.rs`, next to the
+        // router. Keeping it inside this struct would make the state reference itself (the door
+        // would hold the struct that holds the door).
+        //
         // The lockout counters live in Postgres, so the handle carries the pool.
         let login_throttle = crate::login_throttle::LoginThrottle::new(pool.clone());
 
@@ -95,7 +94,6 @@ impl AppState {
             config: Arc::clone(config),
             http_client,
             login_throttle,
-            mcp_door,
             r2,
         })
     }
@@ -122,11 +120,6 @@ impl AppState {
 
         let http_client = shared_http_client()?;
 
-        let mcp_door = std::sync::Arc::new(
-            crate::mcp::build_door(pool.clone(), Arc::clone(config), http_client.clone())
-                .map_err(|e| anyhow::anyhow!("check-routes: mcp door refused to construct: {e}"))?,
-        );
-
         let login_throttle = crate::login_throttle::LoginThrottle::new(pool.clone());
 
         Ok(Self {
@@ -135,7 +128,6 @@ impl AppState {
             config: Arc::clone(config),
             http_client,
             login_throttle,
-            mcp_door,
             r2: crate::r2_storage::R2::from_env(),
         })
     }

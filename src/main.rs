@@ -323,9 +323,17 @@ async fn run() -> anyhow::Result<()> {
         config.stripe_webhook_tolerance_secs
     );
 
+    // The MCP door is built HERE, after the state, because its tools hand the SAME `&AppState` to
+    // the shared server functions the REST doors call (kanban t_c526161a). Kept out of `AppState`
+    // so the state never references itself; the router carries the door to `mcp::handle`.
+    let mcp_door = std::sync::Arc::new(
+        crate::mcp::build_door(state.clone())
+            .map_err(|e| anyhow::anyhow!("mcp door refused to start: {e}"))?,
+    );
+
     // Build router. The graph itself lives in `build_router` so the construct-only proof
     // (`check-routes`, rules/bootproof/incentiveswift.sh) builds the SAME graph with no database.
-    let app = build_router(state);
+    let app = build_router(state, mcp_door);
 
     // Start background email ticker (flushes scheduled follow-ups/reminders)
     // Start server
@@ -368,7 +376,11 @@ async fn check_routes_mode() -> anyhow::Result<()> {
     // be a parseable URL but is never dialled.
     let config = Arc::new(config::AppConfig::from_env_construct_only()?);
     let state = state::AppState::construct_only(&config)?;
-    let _app = build_router(state);
+    let mcp_door = std::sync::Arc::new(
+        crate::mcp::build_door(state.clone())
+            .map_err(|e| anyhow::anyhow!("check-routes: mcp door refused to construct: {e}"))?,
+    );
+    let _app = build_router(state, mcp_door);
     println!("ROUTES-OK");
     Ok(())
 }
@@ -451,7 +463,7 @@ async fn public_fallback(
 /// `<bin> check-routes` (rules/bootproof/incentiveswift.sh) — which is why a duplicate mount is
 /// refused at DEPLOY time instead of after migrations: axum panics WHILE CONSTRUCTING, so the
 /// proof constructs the very same graph the server serves.
-fn build_router(state: state::AppState) -> Router {
+fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>) -> Router {
     let config = Arc::clone(&state.config);
     Router::new()
         // ── Workspaces and the private inbox (kanban t_101cd6ca, ported from ADASwift) ──────
@@ -525,7 +537,16 @@ fn build_router(state: state::AppState) -> Router {
         // intercept it, or the protocol's 401 shape would be replaced by the app's own 401 JSON.
         .route(
             "/mcp",
-            post(crate::mcp::handle).layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)),
+            // The door is cloned per request from the `Arc` built at boot (the same hand-off
+            // MissedCall uses). A `post(handle)` + Extension layer cannot infer its error type on
+            // axum's MethodRouter, and the door legitimately lives outside `AppState`.
+            post({
+                move |headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+                    let door = std::sync::Arc::clone(&mcp_door);
+                    async move { crate::mcp::handle(door, headers, body).await }
+                }
+            })
+            .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)),
         )
         // Account email-branding logo, PUBLIC by design (kanban t_feab8aff): a mail client renders
         // `<img src>` with no credential, so a token-gated logo would never appear.
