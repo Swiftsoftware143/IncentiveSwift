@@ -1557,7 +1557,7 @@ const RewardTerms = () => {
   return html`<div>
     <div class="flex items-center justify-between mb-4">
       <div>
-        <h2 class="text-xl font-bold">Reward terms &amp; FAQ</h2>
+        <h2 class="text-xl font-bold">Reward terms & FAQ</h2>
         <div class="text-xs text-gray-500 mt-1">
           Customer-facing text, served from the database and shown on the result page and in the reward email.
           It must never name the provider — use the fulfiler names RedeemVacations and Dining Advantage.
