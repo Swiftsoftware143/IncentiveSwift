@@ -28,6 +28,16 @@ pub struct AppConfig {
     /// value this returns at boot, so the number an operator sees is the number the receiver
     /// enforces (there is ONE Stripe receiver since kanban t_b474bd74).
     pub stripe_webhook_tolerance_secs: i64,
+    /// Telnyx's ACCOUNT Ed25519 public key (base64, 32 bytes) the inbound SMS webhook is verified
+    /// against (kanban t_6c4eed85). `TELNYX_PUBLIC_KEY` from the deploy environment; `None` when
+    /// unset or empty, and an operator can alternatively save the key in the `admin_settings` row
+    /// `telnyx_public_key` (`security::telnyx_signature::signing_key`). With neither set the
+    /// receiver answers 503 and applies nothing — failing closed is the point.
+    pub telnyx_public_key: Option<String>,
+    /// How far a Telnyx delivery's `telnyx-timestamp` may be from this host's clock before it is
+    /// refused (kanban t_6c4eed85). Unset/unparseable falls back to Telnyx's own 300 s and is
+    /// clamped, so a typo cannot make every delivery stale or stretch the replay window.
+    pub telnyx_signature_tolerance_secs: i64,
 }
 
 impl AppConfig {
@@ -132,6 +142,23 @@ impl AppConfig {
                 .clamp(
                     crate::billing::stripe_signature::MIN_STRIPE_SIGNATURE_TOLERANCE_SECS,
                     crate::billing::stripe_signature::MAX_STRIPE_SIGNATURE_TOLERANCE_SECS,
+                ),
+
+            // Telnyx inbound signature verification (kanban t_6c4eed85). An empty value is
+            // normalised to `None` so a stray `TELNYX_PUBLIC_KEY=` line leaves the receiver
+            // unconfigured (503, nothing applied) rather than "configured" with a key that verifies
+            // nothing.
+            telnyx_public_key: std::env::var("TELNYX_PUBLIC_KEY")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty()),
+            telnyx_signature_tolerance_secs: std::env::var("TELNYX_SIGNATURE_TOLERANCE_SECS")
+                .ok()
+                .and_then(|v| v.trim().parse::<i64>().ok())
+                .unwrap_or(crate::security::telnyx_signature::DEFAULT_SIGNATURE_TOLERANCE_SECS)
+                .clamp(
+                    crate::security::telnyx_signature::MIN_SIGNATURE_TOLERANCE_SECS,
+                    crate::security::telnyx_signature::MAX_SIGNATURE_TOLERANCE_SECS,
                 ),
         })
     }

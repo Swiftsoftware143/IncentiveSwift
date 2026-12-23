@@ -25,4 +25,5 @@ pub mod provider_key_crypto;
 pub mod public_projection;
 pub mod reset_token;
 pub mod route_policy;
+pub mod telnyx_signature;
 pub mod webhook_security;

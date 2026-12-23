@@ -325,6 +325,15 @@ async fn run() -> anyhow::Result<()> {
         config.stripe_webhook_tolerance_secs
     );
 
+    // Telnyx inbound webhook verification (kanban t_6c4eed85). Printed here so an operator sees at
+    // boot whether the anonymous SMS receiver can verify a delivery at all: with no key it answers
+    // 503 to every call and applies nothing, by design.
+    tracing::info!(
+        "Telnyx inbound webhook verification: TELNYX_PUBLIC_KEY is {} (fallback: admin_settings.telnyx_public_key), timestamp tolerance {}s (TELNYX_SIGNATURE_TOLERANCE_SECS overrides, clamped 30..=86400)",
+        if config.telnyx_public_key.is_some() { "set" } else { "unset" },
+        config.telnyx_signature_tolerance_secs
+    );
+
     // The MCP door is built HERE, after the state, because its tools hand the SAME `&AppState` to
     // the shared server functions the REST doors call (kanban t_c526161a). Kept out of `AppState`
     // so the state never references itself; the router carries the door to `mcp::handle`.
@@ -556,6 +565,11 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
             "/api/v1/branding/logo/:tenant_id",
             get(handlers::branding_handler::get_logo),
         )
+        // Telnyx inbound SMS webhook. ANONYMOUS BY NECESSITY: Telnyx holds no session of ours,
+        // so the handler verifies Telnyx's Ed25519 signature over `telnyx-timestamp|body`
+        // against the account public key before parsing or writing anything, and fails closed
+        // (503 unconfigured / 401 refused) — kanban t_6c4eed85. Listed in
+        // `security::route_policy::PUBLIC_ROUTES` for the same reason.
         .route(
             "/api/v1/channels/inbound",
             post(handlers::sms_handler::channel_inbound_webhook),

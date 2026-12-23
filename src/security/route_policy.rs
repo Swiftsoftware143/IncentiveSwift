@@ -327,6 +327,12 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // anything. A token that names no domain writes nothing. Without this entry the mounted route
     // would be refused 401 by default-deny before the token was ever looked at.
     "/api/v1/webhooks/sendgrid/inbound/:token",
+    // The Telnyx inbound SMS webhook (kanban t_6c4eed85). ANONYMOUS BY NECESSITY: Telnyx holds no
+    // session of ours. The credential is the Ed25519 signature over `telnyx-timestamp|body`
+    // (`telnyx-signature-ed25519` + `telnyx-timestamp`), verified against the account public key
+    // (TELNYX_PUBLIC_KEY or admin_settings.telnyx_public_key) in
+    // `security::telnyx_signature` BEFORE anything is parsed or written. No key configured = 503
+    // for every caller; a missing/forged/stale/replayed delivery = 401 and writes nothing.
     "/api/v1/channels/inbound",
     // Read by the businesses themselves (the served admin guide documents it).
     "/api/v1/treasury/rules",

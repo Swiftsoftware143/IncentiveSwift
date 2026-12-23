@@ -8757,6 +8757,8 @@ mod tests {
             allowed_origins: vec![],
             body_read_deadline_secs: 30,
             stripe_webhook_tolerance_secs: 300,
+            telnyx_public_key: None,
+            telnyx_signature_tolerance_secs: 300,
         });
         let rt = crate::delivery::coreswift_external::SyncRuntime::new(
             pool.clone(),

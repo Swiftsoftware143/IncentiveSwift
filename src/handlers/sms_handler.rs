@@ -12,16 +12,90 @@
 //!   6. When all steps complete or user submits their info, creates an entry
 //!      and fires output actions (CoreSwift sync, email, webhook, n8n, etc.)
 
+use crate::security::telnyx_signature;
 use crate::state::AppState;
+use axum::body::Bytes;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::{extract::State, Json};
 use reqwest::Client;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-/// POST /api/v1/channels/sms/inbound — Telnyx inbound webhook with chat funnel routing
+/// POST /api/v1/channels/inbound — Telnyx inbound webhook with chat funnel routing.
+///
+/// ANONYMOUS BY NECESSITY (Telnyx holds no session of ours), so the credential is the Ed25519
+/// signature Telnyx puts over `telnyx-timestamp|body` (`telnyx-signature-ed25519` +
+/// `telnyx-timestamp`), verified against this deployment's account public key BEFORE a single byte
+/// is parsed or written (kanban t_6c4eed85). Order: config → presence → authenticity → freshness →
+/// replay. The raw bytes are what was signed, so the body comes in as `Bytes`, never `Json<Value>`.
+/// Fail closed: no key configured = 503 for every caller; a missing/forged/stale/replayed delivery =
+/// 401. Neither writes anything.
 pub async fn channel_inbound_webhook(
     State(state): State<AppState>,
-    Json(body): Json<serde_json::Value>,
+    headers: HeaderMap,
+    raw_body: Bytes,
+) -> Response {
+    let now = telnyx_signature::now_unix();
+    let tolerance = state.config.telnyx_signature_tolerance_secs;
+    let key = telnyx_signature::signing_key(&state.db).await;
+
+    let delivery = match telnyx_signature::verify(
+        key.as_deref(),
+        &headers,
+        &raw_body,
+        now,
+        tolerance,
+    ) {
+        Ok(delivery) => delivery,
+        Err(rejection) => {
+            if rejection.is_configuration() {
+                tracing::error!(reason = rejection.reason, detail = %rejection.detail,
+                        "Telnyx inbound webhook refused: this deployment is not configured to verify deliveries");
+            } else {
+                tracing::warn!(reason = rejection.reason, detail = %rejection.detail,
+                        "Telnyx inbound webhook refused: delivery did not authenticate");
+            }
+            return rejection.into_response();
+        }
+    };
+
+    if telnyx_signature::replay_guard().is_replayed(&delivery.signature, now, tolerance) {
+        let rejection = telnyx_signature::replayed_rejection();
+        tracing::warn!(
+            reason = rejection.reason,
+            "Telnyx inbound webhook refused: replay"
+        );
+        return rejection.into_response();
+    }
+
+    let body: Value = match serde_json::from_slice(&raw_body) {
+        Ok(v) => v,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "success": false,
+                    "error": "invalid_json",
+                    "message": format!("Body is not valid JSON: {e}")
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    let response = handle_verified_inbound(state, body).await;
+    // The effect has landed; remember this signature so the same signed request cannot be applied a
+    // second time inside the freshness window.
+    telnyx_signature::replay_guard().ack(&delivery.signature, now, tolerance);
+    response.into_response()
+}
+
+/// The chat-funnel arm — run ONLY on a delivery that passed the signature verification in
+/// [`channel_inbound_webhook`].
+async fn handle_verified_inbound(
+    state: AppState,
+    body: serde_json::Value,
 ) -> Json<serde_json::Value> {
     let pool = &state.db;
 

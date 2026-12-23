@@ -40,6 +40,10 @@ sha2 = "0.10"
 md-5 = "0.10"
 hex = "0.4"
 base64 = "0.22"
+# Telnyx inbound webhook verification (kanban t_6c4eed85): Telnyx signs
+# `telnyx-timestamp|body` with Ed25519 and the receiver verifies it against the account's
+# public key. Already in the lock file (transitively via rustls), same version.
+ring = "0.17"
 anyhow = "1"
 rust_decimal = { version = "1", features = ["serde"] }
 lettre = { version = "0.11", features = ["tokio1", "tokio1-native-tls", "builder", "smtp-transport"] }
