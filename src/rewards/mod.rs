@@ -17,6 +17,7 @@
 //!   PATCH  /api/v1/rewards/:id                    edit it
 //!   DELETE /api/v1/rewards/:id                    delete, or deactivate when it has history
 //!   POST   /api/v1/rewards/:id/test               "Test delivery" — same arm, real call
+//!   POST   /api/v1/rewards/:id/award              give this reward to this person (one door)
 //!   GET    /api/v1/rewards/deliveries             the ledger (approvals + sends)
 //!   POST   /api/v1/rewards/deliveries/:id/approve approve (flips the SAME job to queued)
 //!   POST   /api/v1/rewards/deliveries/:id/deny    decline
@@ -29,6 +30,7 @@
 //! Every write is additive to the old model: a tier or wheel segment with no `reward_id` behaves
 //! exactly as it did before this module existed.
 
+pub mod award;
 pub mod delivery;
 pub mod marketing_boost;
 pub mod terms;
@@ -64,6 +66,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         )
         .route("/:id", patch(update_reward).delete(delete_reward))
         .route("/:id/test", post(test_delivery))
+        .route("/:id/award", post(award::award_reward))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             claims_middleware,

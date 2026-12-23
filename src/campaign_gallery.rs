@@ -56,23 +56,25 @@ pub async fn settings(db: &sqlx::PgPool, cid: Uuid) -> Result<(bool, i32), AppEr
 /// The PUBLIC gallery rows: one per APPROVED entry, most votes first, with the photo when the
 /// entry has one (`photo_url` is the token-signed address the app minted for that entry).
 pub async fn standings(db: &sqlx::PgPool, cid: Uuid) -> Result<Vec<Value>, AppError> {
-    gallery_rows(db, cid, Some("approved")).await
+    gallery_rows(db, cid, Some("approved"), false).await
 }
 
 /// Every entry of a campaign in ANY moderation state — the operator's own view (results screen).
-/// Same row shape as [`standings`], and ordered by votes descending then oldest first.
+/// Same row shape as [`standings`] plus the entrant's `contact_id`, which only the operator needs:
+/// it feeds the "Award a reward" action on the tally (kanban t_3d47ac22).
 pub async fn all_entries(db: &sqlx::PgPool, cid: Uuid) -> Result<Vec<Value>, AppError> {
-    gallery_rows(db, cid, None).await
+    gallery_rows(db, cid, None, true).await
 }
 
 async fn gallery_rows(
     db: &sqlx::PgPool,
     cid: Uuid,
     only_status: Option<&str>,
+    with_contact: bool,
 ) -> Result<Vec<Value>, AppError> {
     let rows = sqlx::query(
         r#"SELECT e.id, ct.first_name, e.outcome, e.created_at, e.photo_r2_key, e.photo_alt,
-                  e.moderation_status, e.moderation_reason,
+                  e.moderation_status, e.moderation_reason, e.contact_id,
                   (SELECT COUNT(*) FROM campaign_gallery_votes v WHERE v.entry_id = e.id) AS votes
            FROM entries e LEFT JOIN contacts ct ON ct.id = e.contact_id
            WHERE e.campaign_id = $1 AND ($2::text IS NULL OR e.moderation_status = $2)
@@ -87,7 +89,7 @@ async fn gallery_rows(
         .map(|r| {
             let id: Uuid = r.get("id");
             let key: Option<String> = r.get("photo_r2_key");
-            json!({
+            let mut row = json!({
                 "entry_id": id,
                 "name": r.get::<Option<String>, _>("first_name").unwrap_or_else(|| "Entrant".into()),
                 "outcome": r.get::<Option<String>, _>("outcome"),
@@ -97,7 +99,11 @@ async fn gallery_rows(
                 "moderation_status": r.get::<String, _>("moderation_status"),
                 "moderation_reason": r.get::<Option<String>, _>("moderation_reason"),
                 "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
-            })
+            });
+            if with_contact {
+                row["contact_id"] = json!(r.get::<Uuid, _>("contact_id"));
+            }
+            row
         })
         .collect())
 }
@@ -275,10 +281,26 @@ pub async fn results(
 ) -> Result<Json<Value>, AppError> {
     let campaign = crate::handlers::campaigns::campaign_for_caller(&state, &slug, &user).await?;
     let rows = all_entries(&state.db, campaign.id).await?;
+    // Which entries have already been paid a bank reward (kanban t_3d47ac22) — the tally shows
+    // the code beside the winner so the operator can see at a glance who is paid and who is not.
+    let paid = awarded_by_entry(&state.db, &user.account_id, campaign.id).await?;
+    let decorate = |mut r: Value| -> Value {
+        if let Some(id) = r.get("entry_id").and_then(Value::as_str) {
+            if let Some(code) = paid
+                .iter()
+                .find(|(e, _)| e.to_string() == id)
+                .map(|(_, c)| c)
+            {
+                r["awarded_code"] = json!(code);
+            }
+        }
+        r
+    };
     let pick = |want: &str| -> Vec<Value> {
         rows.iter()
             .filter(|r| r["moderation_status"].as_str() == Some(want))
             .cloned()
+            .map(decorate)
             .collect()
     };
     Ok(Json(json!({
@@ -287,6 +309,35 @@ pub async fn results(
         "pending": pick("pending"),
         "rejected": pick("rejected"),
     })))
+}
+
+/// Entry -> latest reward code paid for that entry, inside this account and campaign.
+async fn awarded_by_entry(
+    db: &sqlx::PgPool,
+    account_id: &str,
+    campaign_id: Uuid,
+) -> Result<Vec<(Uuid, String)>, AppError> {
+    let Ok(tenant_id) = Uuid::parse_str(account_id) else {
+        return Ok(vec![]);
+    };
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT d.entry_id, d.code \
+           FROM reward_deliveries d JOIN entries e ON e.id = d.entry_id \
+          WHERE e.campaign_id = $1 AND d.tenant_id = $2 \
+            AND d.status NOT IN ('out_of_stock','denied','failed') \
+          ORDER BY d.created_at DESC",
+    )
+    .bind(campaign_id)
+    .bind(tenant_id)
+    .fetch_all(db)
+    .await?;
+    let mut out: Vec<(Uuid, String)> = Vec::new();
+    for (id, code) in rows {
+        if !out.iter().any(|(e, _)| *e == id) {
+            out.push((id, code));
+        }
+    }
+    Ok(out)
 }
 
 /// GET /gallery/{slug} — PUBLIC page an entrant opens to enter with a photo and vote.

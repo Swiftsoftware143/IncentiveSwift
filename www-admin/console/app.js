@@ -19,6 +19,7 @@ const MODULES = [
   './modules/quizbuilder.js',
   './modules/quizvers.js',
   './modules/rewards.js',
+  './modules/award.js',
   './modules/loyalty.js',
   './modules/kiosk.js',
   './modules/referral-ladder.js',

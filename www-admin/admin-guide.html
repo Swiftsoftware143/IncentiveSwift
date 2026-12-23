@@ -1095,6 +1095,21 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <p>The connection is per account and lives on the <strong>Integration Center &rarr; Reward delivery</strong> screen: paste the API key (stored encrypted, never shown back), check the <strong>sender</strong>, set the <strong>business number</strong> the account's cards are issued under, then press <strong>Test</strong>. The same state is readable over MCP (<code>incentiveswift_marketing_boost_status</code>), which never returns the key.</p>
     <p>The console records the outcome as <strong>sent to Dining Advantage</strong> or <strong>sent to RedeemVacations</strong> &mdash; never <em>delivered</em> &mdash; because the brand mails the card itself and sends back no receipt or claim link. <strong>Reward delivery is portfolio-accounts only</strong>: on any other account the eight rewards are shown on the win screen instead.</p>
   </div>
+  <div class="card">
+    <h3 id="award-a-reward">Giving a reward to someone you choose</h3>
+    <p>A campaign win is not the only way a reward goes out. Open <strong>Give a Reward</strong> (or press
+    <strong>Award</strong> on a row of the Reward Bank) and pick a reward, type the person's email address
+    and, if the reward is for a campaign, the campaign. The reward is handed to the same delivery queue a
+    win uses &mdash; the same stock count, the same approval limit, the same record in
+    <strong>Recent deliveries</strong> &mdash; so there is only one place a reward is ever sent from. If the
+    reward is worth more than your approval limit it waits for your approval and nothing is sent until you
+    approve it. The API door is <code>POST /api/v1/rewards/&lt;id&gt;/award</code> with
+    <code>email</code>, <code>contact_id</code> or <code>entry_id</code>.</p>
+    <p>A judged photo contest pays its winner from the <strong>Ranked tally</strong>: pick the reward in the
+    <strong>Reward</strong> column beside the entry and press <strong>Give</strong>. That entry is paid once
+    per reward &mdash; a second press is refused and shows the code already sent &mdash; and the tally then
+    shows <strong>Paid &mdash; RWD-&hellip;</strong> beside that entrant.</p>
+  </div>
 </section>
 
 <section id="reward-terms">
@@ -1779,6 +1794,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li><strong>Where the photo lives:</strong> in Cloudflare R2 cloud storage under the account&rsquo;s own bucket prefix (<code>incentiveswift/&lt;account&gt;/contest-&lt;id&gt;.&lt;ext&gt;</code>) &mdash; never in the database and never on the server&rsquo;s disk. The gallery page loads it through the app&rsquo;s token-signed photo address; a bare entry id is not a usable picture URL.</li>
       <li><strong>Moderation:</strong> a new photo entry is saved <strong>pending</strong>. It is invisible in the public gallery and cannot be voted on until you press <strong>Approve</strong> in <strong>Awaiting approval</strong>. <strong>Reject</strong> needs a reason, which is stored with the entry; a rejected photo stays hidden (listed under <strong>Rejected</strong> with the reason, and <strong>Approve instead</strong> reverses the decision). Entries without a photo are approved by default, exactly as before.</li>
       <li><strong>Votes per person</strong> caps how many times one voter may vote (0 means unlimited); a voter is remembered as a one-way hash, never as an address. Only approved entries accept votes.</li>
+      <li>The <strong>Reward</strong> column on the ranked tally pays a winner from your Reward Bank: pick a reward beside an approved entry and press <strong>Give</strong>. The reward goes through the same delivery queue as a campaign win, an entry is paid once per reward, and the row then shows <strong>Paid &mdash; RWD-&hellip;</strong>. To give any reward to an email address instead, use the <strong>Give a Reward</strong> screen.</li>
       <li>The <strong>Ranked tally</strong> on this screen lists approved entries from most votes to fewest and is computed from the votes themselves, so it cannot drift from what voters did.</li>
       <li>The same settings and the ranked tally are readable over MCP (<code>incentiveswift_gallery_results</code>), and open/close plus the vote cap can be set with <code>incentiveswift_set_gallery</code> &mdash; the same server functions the console and API use, so the three surfaces cannot disagree.</li>
     </ul>

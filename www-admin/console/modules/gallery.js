@@ -5,12 +5,14 @@
  * its import line in ../app.js removes exactly this screen and its calls.
  */
 import { API, S, html, renderApp, viewState, register } from '../core.js';
+import { AwardSelect, awardReward, activeRewards } from './award.js';
 
 const PHOTO_LIMIT = 'JPEG, PNG, GIF or WebP, up to 2 MB.';
 
 const GalleryView = () => {
-  const st = viewState('gallery', { campaigns: [], slug: '', enabled: false, per: 1, results: [], pending: [], rejected: [], msg: null, loaded: false, reason: {}, busy: '' });
+  const st = viewState('gallery', { campaigns: [], slug: '', enabled: false, per: 1, results: [], pending: [], rejected: [], rewards: [], pick: {}, msg: null, loaded: false, reason: {}, busy: '' });
   st.reason = st.reason || {};
+  st.pick = st.pick || {};
 
   const load = async () => {
     try {
@@ -24,14 +26,16 @@ const GalleryView = () => {
   };
   const loadOne = async () => {
     try {
-      const [g, r] = await Promise.all([
+      const [g, r, rw] = await Promise.all([
         API.get('/campaigns/' + encodeURIComponent(st.slug) + '/gallery'),
         API.get('/campaigns/' + encodeURIComponent(st.slug) + '/gallery/results').catch(() => ({ results: [], pending: [], rejected: [] })),
+        API.get('/rewards').catch(() => ({ rewards: [] })),
       ]);
       st.enabled = !!g.enabled; st.per = g.votes_per_voter ?? 1;
       st.results = (r && r.results) || [];
       st.pending = (r && r.pending) || [];
       st.rejected = (r && r.rejected) || [];
+      st.rewards = activeRewards(rw);
       renderApp();
     } catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
   };
@@ -59,6 +63,25 @@ const GalleryView = () => {
       await API.post('/campaigns/' + encodeURIComponent(st.slug) + '/gallery/entries/' + encodeURIComponent(entryId) + '/moderate', { decision: decision, reason: decision === 'reject' ? reason : null });
       st.msg = { kind: 'ok', text: decision === 'reject' ? 'Photo rejected — it is hidden from the gallery and voters.' : 'Photo approved — it is in the gallery now and can be voted on.' };
       st.reason[entryId] = '';
+      st.busy = '';
+      await loadOne();
+    } catch (e) {
+      st.busy = '';
+      st.msg = { kind: 'err', text: e.message };
+      renderApp();
+    }
+  };
+
+  /* Pay a contest winner from the Reward Bank (kanban t_3d47ac22). ONE door: the server's
+   * POST /rewards/:id/award writes the same reward_deliveries row a campaign win writes. */
+  const award = async (r) => {
+    const rewardId = st.pick[r.entry_id];
+    if (!rewardId) { st.msg = { kind: 'err', text: 'Pick the reward to give this entrant first.' }; renderApp(); return; }
+    if (st.busy) return;
+    st.busy = 'award-' + r.entry_id;
+    try {
+      const d = await awardReward(rewardId, { entry_id: r.entry_id, contact_id: r.contact_id });
+      st.msg = { kind: 'ok', text: (d && d.sentence) || 'The reward was handed to the delivery queue.' };
       st.busy = '';
       await loadOne();
     } catch (e) {
@@ -126,7 +149,7 @@ const GalleryView = () => {
     <div class="card overflow-hidden">
       <div class="p-4 pb-2"><h3 class="font-semibold text-sm">Ranked tally (approved entries)</h3></div>
       <table class="table w-full">
-        <thead><tr><th>#</th><th>Photo</th><th>Entrant</th><th>Caption</th><th>Outcome</th><th>Votes</th></tr></thead>
+        <thead><tr><th>#</th><th>Photo</th><th>Entrant</th><th>Caption</th><th>Outcome</th><th>Votes</th><th>Reward</th></tr></thead>
         <tbody>
           ${(st.results || []).map((r, i) => html`<tr>
             <td class="text-sm">${i + 1}</td>
@@ -137,6 +160,16 @@ const GalleryView = () => {
             <td class="text-sm text-gray-500">${r.caption || '—'}</td>
             <td class="text-sm text-gray-500">${r.outcome || '—'}</td>
             <td class="text-sm">${r.votes}</td>
+            <td class="text-sm">
+              ${r.awarded_code
+                ? html`<span class="text-emerald-700 text-xs font-medium" data-award-paid=${r.entry_id}>Paid — ${r.awarded_code}</span>`
+                : html`<div class="flex items-center gap-1 flex-wrap">
+                    <${AwardSelect} rewards=${st.rewards} value=${st.pick[r.entry_id] || ''}
+                      disabled=${st.busy === 'award-' + r.entry_id}
+                      onChange=${v => { st.pick[r.entry_id] = v; renderApp(); }} />
+                    <button class="btn btn-sm" disabled=${st.busy === 'award-' + r.entry_id} onClick=${() => award(r)} data-award-btn=${r.entry_id}>Give</button>
+                  </div>`}
+            </td>
           </tr>`)}
         </tbody>
       </table>
@@ -157,7 +190,7 @@ Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   'gallery': {
     title: 'Judged photo contests',
     desc: 'A photo contest: people open the gallery link and enter with a photo, you approve or reject each photo before it is public, then visitors vote and the ranked tally decides the winner. Open the contest so the page accepts entries and votes; a new photo stays hidden until you approve it, and a rejection keeps the reason you typed.',
-    actions: ['Pick the campaign', 'Open the contest so people can enter with a photo and vote', 'Approve or reject each photo in “Awaiting approval”', 'Read the ranked tally and award the winner'],
+    actions: ['Pick the campaign', 'Open the contest so people can enter with a photo and vote', 'Approve or reject each photo in “Awaiting approval”', 'Read the ranked tally, pick a Reward in the winner’s row and press Give to pay them from your Reward Bank'],
     guideHref: '/admin-guide.html#gallery',
   },
 });

@@ -6,6 +6,7 @@
  */
 import { API, html, renderApp, viewState, register } from '../core.js';
 import { Campaigns } from './campaigns.js';
+import { awardReward } from './award.js';
 
 /* ── PRIZE POOLS ────────────────────────────────────────────────────────────────────────────────
    IS-17. Measured 2026-10-01: `POST /api/v1/campaigns/<slug>/spin` answered
@@ -1224,6 +1225,20 @@ const RewardBank = () => {
     st.busy = ''; renderApp();
   };
 
+  /* Give this reward to a person by hand (kanban t_3d47ac22) — the SAME award door the contest
+   * tally uses, and the same reward_deliveries row a win writes. */
+  const award = async (r) => {
+    const to = window.prompt('Give “' + r.name + '” to which email address? They are emailed the reward.', '') || '';
+    if (!to.trim()) return;
+    st.busy = 'award-' + r.id; st.err = ''; st.msg = ''; renderApp();
+    try {
+      const out = await awardReward(r.id, { email: to.trim() });
+      st.msg = (out && out.sentence) || 'The reward was handed to the delivery queue.';
+      await load();
+    } catch (e) { st.err = e.message; }
+    st.busy = ''; renderApp();
+  };
+
   const toggle = async (r) => {
     st.busy = 'toggle-' + r.id; st.err = ''; st.msg = ''; renderApp();
     try {
@@ -1453,6 +1468,7 @@ const RewardBank = () => {
           <td>
             <div class="flex gap-2 justify-end">
               <button class="btn btn-sm btn-outline" disabled=${st.busy === 'test-' + r.id} onClick=${() => test(r)}>${st.busy === 'test-' + r.id ? 'Testing…' : 'Test delivery'}</button>
+              <button class="btn btn-sm btn-outline" disabled=${!r.is_active || st.busy === 'award-' + r.id} onClick=${() => award(r)}>${st.busy === 'award-' + r.id ? 'Giving…' : 'Award'}</button>
               <button class="btn btn-sm btn-outline" onClick=${() => edit(r)}>Edit</button>
               <button class="btn btn-sm btn-outline" disabled=${st.busy === 'toggle-' + r.id} onClick=${() => toggle(r)}>${r.is_active ? 'Turn off' : 'Turn on'}</button>
               <button class="btn btn-sm btn-red" disabled=${st.busy === 'del-' + r.id} onClick=${() => remove(r)}>Delete</button>
@@ -1702,7 +1718,7 @@ register({
    David's rule: the guide lives where the user does the thing. Keeping it here means the
    screen, its nav line and its guide are ONE unit — deleting this file removes all three. */
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
-  "reward-bank": { title: "Reward Bank", desc: "Each reward is defined once for this account \u2014 every workspace inside it shares the bank \u2014 its name, value, how much stock exists and HOW it is delivered. Campaigns and points tiers point at a reward, so you wire and test the delivery once and every campaign follows; editing a campaign can never break a reward.", actions: ["Add a reward and choose how it is delivered", "Press Test delivery to send one for real", "Set the amount over which a reward needs your approval", "Approve or decline a reward that is waiting"] , guideHref: '/admin-guide.html#reward-bank' },
+  "reward-bank": { title: "Reward Bank", desc: "Each reward is defined once for this account \u2014 every workspace inside it shares the bank \u2014 its name, value, how much stock exists and HOW it is delivered. Campaigns and points tiers point at a reward, so you wire and test the delivery once and every campaign follows; editing a campaign can never break a reward. Press Award on a row to give that reward to any email address by hand \u2014 a contest winner or anyone you choose \u2014 through the same delivery queue, stock count and approval rule as a win.", actions: ["Add a reward and choose how it is delivered", "Press Test delivery to send one for real", "Press Award to give this reward to a person by email", "Set the amount over which a reward needs your approval", "Approve or decline a reward that is waiting"] , guideHref: '/admin-guide.html#reward-bank' },
   "reward-terms": { title: "Reward Terms & FAQ", desc: "The customer-facing legal text for each reward type \u2014 the always-visible block, the activation-fee line, the full terms behind the Terms link, the acknowledgement a vacation-incentive claimant must tick, and the FAQ shown under the terms. It is served from the database, so an edit here reaches the result page and the reward email with no deploy. It must never name the provider \u2014 use the fulfiler names RedeemVacations and Dining Advantage.", actions: ["Pick a reward type", "Edit the terms, fee line and acknowledgement", "Add or remove FAQ questions", "Save \u2014 the result page and emails use the new text immediately"] , guideHref: '/admin-guide.html#reward-terms' },
   "prizes": { title: "Prize Pools", desc: "The prizes your campaigns can award, and how many of each are left.", actions: ["Add a prize", "Set how many are available"] , guideHref: '/admin-guide.html#prizes' },
   "wins": { title: "Wins & Redemptions", desc: "Everyone who has won a prize in a campaign, with the redemption code they were shown and whether you have honoured it yet.", actions: ["Pick a campaign", "Read the code the winner was shown", "Mark a win redeemed when you hand the prize over"] , guideHref: '/admin-guide.html#wins' },
