@@ -334,11 +334,13 @@ const PointsRewardsView = () => {
       ${tiers.map(t => html`<div class="boardrow" style="align-items:center;gap:10px;border-bottom:1px solid #f1f5f9;padding:8px 0" data-pr-tier=${t.id}>
         <span style="flex:1">
           <strong>${t.name}</strong> — ${t.threshold_points} pts → ${t.reward_label || 'reward'}
-          <div class="text-xs text-gray-500">${t.delivery === 'coupon_pool'
-            ? t.pool_total + ' codes in the pool · ' + t.pool_free + ' still free'
-            : (t.delivery === 'static_code' ? 'fixed code' : 'fulfilled by hand')} · ${t.claims || 0} claimed${t.pending_manual ? ' · ' + t.pending_manual + ' need you' : ''}</div>
+          <div class="text-xs text-gray-500">${t.reward_id
+            ? "paid by " + (t.reward_name || 'a reward from the reward bank') + " — the reward's own delivery"
+            : (t.delivery === 'coupon_pool'
+              ? t.pool_total + ' codes in the pool · ' + t.pool_free + ' still free'
+              : (t.delivery === 'static_code' ? 'fixed code' : 'fulfilled by hand'))} · ${t.claims || 0} claimed${t.pending_manual ? ' · ' + t.pending_manual + ' need you' : ''}</div>
         </span>
-        ${t.delivery === 'coupon_pool' && html`<span style="min-width:260px">
+        ${!t.reward_id && t.delivery === 'coupon_pool' && html`<span style="min-width:260px">
           <input class="input" placeholder="Paste codes, one per line" value=${st.coupons[t.id] || ''} onInput=${e => { st.coupons[t.id] = e.target.value; }} data-pr-coupon-text=${t.id} />
         </span>
         <button class="btn btn-sm btn-outline" onClick=${() => addCoupons(t)} disabled=${st.busy === 'coupons-' + t.id} data-pr-coupon-add=${t.id}>Add codes</button>`}
@@ -346,7 +348,7 @@ const PointsRewardsView = () => {
 
       <!-- ── 3. CLAIMS ─────────────────────────────────────────────────────────────────── -->
       <h3 class="font-semibold text-gray-700 mt-6 mb-2">Codes handed out <span class="text-xs text-gray-400">(${claims.length})</span></h3>
-      ${!claims.length && html`<p class="text-sm text-gray-500">Nobody has claimed a reward yet. A claim is written the moment a pool code is popped, so two winners can never receive the same code.</p>`}
+      ${!claims.length && html`<p class="text-sm text-gray-500">Nobody has claimed a reward yet. A claim is written the moment a tier is reached — a pool code popped, or a reward's own delivery issued — so two winners can never receive the same code.</p>`}
       ${claims.length > 0 && html`<div class="overflow-x-auto"><table class="w-full text-sm">
         <thead><tr class="text-left text-gray-500"><th class="py-1">When</th><th>Participant</th><th>Reward tier</th><th>Status</th><th>Code</th></tr></thead>
         <tbody>${claims.map(c => html`<tr class="border-t border-gray-100">

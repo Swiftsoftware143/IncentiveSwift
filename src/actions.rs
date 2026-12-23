@@ -119,6 +119,17 @@ pub struct Claimed {
     pub code: Option<String>,
 }
 
+/// A points tier that names a bank reward (kanban t_5a2a252f). Its claim row is written inside the
+/// points transaction — the tier is paid once and only once — and the reward's own delivery is
+/// issued through `rewards::delivery::issue` right after the commit, creating the ONE
+/// `reward_deliveries` row the outbox worker drains (the same row a spin-wheel win creates).
+struct BankClaim {
+    claim_id: Uuid,
+    reward_id: Uuid,
+    /// Index into `CompleteOutcome::claimed`, so the winner's answer carries the real code.
+    index: usize,
+}
+
 pub struct CompleteOutcome {
     pub status: &'static str,
     pub points_awarded: i32,
@@ -169,13 +180,16 @@ pub async fn complete(
     state: &AppState,
     input: CompleteInput<'_>,
 ) -> Result<CompleteOutcome, AppError> {
-    // The campaign owns the abuse policy and (for the duplicate check) the tenant.
-    let campaign = sqlx::query("SELECT account_id, config FROM campaigns WHERE id = $1")
-        .bind(input.campaign_id)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Campaign not found".to_string()))?;
+    // The campaign owns the abuse policy, the tenant, and the workspace whose reward bank a tier
+    // that names a reward draws from.
+    let campaign =
+        sqlx::query("SELECT account_id, workspace_id, config FROM campaigns WHERE id = $1")
+            .bind(input.campaign_id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Campaign not found".to_string()))?;
     let account_id: Option<Uuid> = campaign.try_get("account_id").ok();
+    let workspace_id: Option<Uuid> = campaign.try_get("workspace_id").ok();
     let config: Value = campaign.get("config");
 
     let ip_h = ip_hash(input.raw_ip);
@@ -450,7 +464,7 @@ pub async fn complete(
 
         // ── 2. tiers unlocked by this balance ───────────────────────────────────────────────
         let tiers = sqlx::query(
-            "SELECT t.id, t.name, t.reward_label, t.delivery, t.fallback_code
+            "SELECT t.id, t.name, t.reward_label, t.delivery, t.fallback_code, t.reward_id
                FROM campaign_reward_tiers t
               WHERE t.campaign_id = $1 AND t.is_active AND t.threshold_points <= $2
                 AND NOT EXISTS (
@@ -465,17 +479,44 @@ pub async fn complete(
         .await?;
 
         let mut claimed: Vec<Claimed> = Vec::new();
+        let mut bank_claims: Vec<BankClaim> = Vec::new();
         for t in tiers {
             let tier_id: Uuid = t.get("id");
             let tier_name: String = t.get("name");
             let reward: String = t.get("reward_label");
             let delivery: String = t.get("delivery");
             let fallback: Option<String> = t.get("fallback_code");
+            let reward_id: Option<Uuid> = t.get("reward_id");
 
             let mut code: Option<String> = None;
             let mut status = "pending_manual".to_string();
 
-            if delivery == "coupon_pool" {
+            if let Some(reward_id) = reward_id {
+                // A tier that NAMES a bank reward is paid by that reward's own delivery
+                // (kanban t_5a2a252f) — the delivery config lives on the reward, never here. The
+                // claim row goes in with this transaction (so the tier is still paid once); the
+                // outbox job is issued after the commit, below.
+                let claim_id: Option<Uuid> = sqlx::query_scalar(
+                    "INSERT INTO reward_claims
+                         (tier_id, campaign_id, contact_id, status, code, note)
+                     VALUES ($1, $2, $3, 'pending_manual', NULL, $4)
+                     ON CONFLICT (tier_id, contact_id) DO NOTHING
+                     RETURNING id",
+                )
+                .bind(tier_id)
+                .bind(input.campaign_id)
+                .bind(input.contact_id)
+                .bind("reward bank - delivery queued")
+                .fetch_optional(&mut *tx)
+                .await?;
+                if let Some(claim_id) = claim_id {
+                    bank_claims.push(BankClaim {
+                        claim_id,
+                        reward_id,
+                        index: claimed.len(),
+                    });
+                }
+            } else if delivery == "coupon_pool" {
                 // ONE atomic pop: the sub-select locks a free row and skips rows another claim
                 // holds — two concurrent winners can never receive the same code.
                 let popped: Option<(Uuid, String)> = sqlx::query_as(
@@ -585,6 +626,84 @@ pub async fn complete(
         .await;
 
         tx.commit().await?;
+
+        // ── 3. reward-bank tiers: the reward's OWN delivery (kanban t_5a2a252f) ───────────────
+        // Issued after the commit so a provider call or a slow mail dial can never hold the points
+        // transaction's locks. `issue` writes the ONE `reward_deliveries` row the outbox worker
+        // drains — the same row a spin-wheel win creates — and the claim row written above already
+        // guarantees the tier is paid once, whatever the concurrency.
+        for bc in bank_claims {
+            let issued = match (account_id, workspace_id) {
+                (Some(tenant_id), Some(ws_id)) => {
+                    crate::rewards::delivery::issue(
+                        state,
+                        tenant_id,
+                        ws_id,
+                        bc.reward_id,
+                        Some(input.campaign_id),
+                        Some(input.contact_id),
+                        None,
+                    )
+                    .await
+                }
+                _ => Err(AppError::BadRequest(
+                    "This campaign has no owning account/workspace to draw its reward bank from."
+                        .to_string(),
+                )),
+            };
+            match issued {
+                Ok(v) => {
+                    let bank_status = v.get("status").and_then(Value::as_str).unwrap_or("");
+                    let code = v.get("code").and_then(Value::as_str).map(str::to_string);
+                    let (claim_status, note) = match bank_status {
+                        "sent" => (
+                            "delivered",
+                            format!("reward bank - delivered by {}", claimed[bc.index].reward),
+                        ),
+                        "awaiting_approval" => (
+                            "pending_manual",
+                            "reward bank - waiting for the owner's approval".to_string(),
+                        ),
+                        "out_of_stock" => (
+                            "pending_manual",
+                            "reward bank - out of stock; the owner has been told".to_string(),
+                        ),
+                        "failed" => (
+                            "failed",
+                            "reward bank - delivery failed; see the Reward Bank deliveries"
+                                .to_string(),
+                        ),
+                        other => (
+                            "pending_manual",
+                            format!("reward bank - delivery {other}, retried automatically"),
+                        ),
+                    };
+                    claimed[bc.index].status = claim_status.to_string();
+                    claimed[bc.index].code = code.clone();
+                    let _ = sqlx::query(
+                        "UPDATE reward_claims SET status = $2, code = $3, note = $4 WHERE id = $1",
+                    )
+                    .bind(bc.claim_id)
+                    .bind(claim_status)
+                    .bind(code.as_deref())
+                    .bind(&note)
+                    .execute(&state.db)
+                    .await;
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        tier_claim = %bc.claim_id,
+                        "reward bank: a tier's reward could not be issued"
+                    );
+                    let _ = sqlx::query("UPDATE reward_claims SET note = $2 WHERE id = $1")
+                        .bind(bc.claim_id)
+                        .bind("reward bank - could not be issued; needs manual fulfilment")
+                        .execute(&state.db)
+                        .await;
+                }
+            }
+        }
 
         return Ok(CompleteOutcome {
             status: "awarded",
