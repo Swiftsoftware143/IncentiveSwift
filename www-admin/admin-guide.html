@@ -981,6 +981,27 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     how, when) for your records. A business only ever sees its own opt-outs. The operator also sees
     the app&rsquo;s own list, because this app sends its mail under one brand.</p>
   </div>
+  <div class="card">
+    <h3>📵 Stopping texts (SMS opt-out)</h3>
+    <p>When somebody replies <strong>STOP</strong> (or STOPALL, UNSUBSCRIBE, CANCEL, END or QUIT) to a text
+    from IncentiveSwift, that phone number goes on the do-not-text list at once and receives one
+    confirmation message ending <em>&ldquo;Reply START to resubscribe.&rdquo;</em> From that moment nothing
+    texts the number again &mdash; not a campaign, not a funnel reply, not an automatic follow-up. Each
+    attempt is skipped before the message is handed to the carrier, and the screen&rsquo;s log records
+    the skip.</p>
+    <p><strong>One list for the whole app.</strong> The app texts from one sending number, so a STOP binds
+    that number for every campaign and every workspace &mdash; which is what a carrier expects an opt-out
+    to do. The row also records which account&rsquo;s campaign received the stop when that is known.</p>
+    <p><strong>HELP</strong> (or INFO) is always answered, even to a number that has opted out: the reply
+    names the program, says how often messages arrive, that message and data rates may apply, and how
+    to stop or get help. <strong>START</strong> (or UNSTOP) lifts the block &mdash; the number comes off
+    the list and can be texted again from the next message.</p>
+    <p><strong>The wording is not fixed in the software.</strong> The consent line shown beside a phone
+    question and the STOP / HELP / START replies are stored with the app&rsquo;s settings, so they can be
+    reworded without a release; a campaign that sends SMS carries its own copy of the consent line and
+    gets it filled in automatically when it starts texting. The exact sentence a person agreed to is
+    saved with their entry, so you can show what they were told.</p>
+  </div>
 </section>
 
 <section id="plan-requests">
