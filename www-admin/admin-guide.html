@@ -317,6 +317,10 @@ at any time.</p>
     <p>Navigate to <strong>Integrations → Provider Keys</strong>. Keys are encrypted at rest and masked in the UI. You can add, update, or delete keys. Key changes take effect immediately for subsequent integration dispatches. A stored endpoint must be a <strong>public destination</strong>: a base URL that resolves to a private, loopback or link-local address is refused when it is saved and is never contacted by a dispatch. The platform's own CoreSwift bridge is the one exception — it is the preset endpoint those accounts already use.</p>
   </div>
   <div class="card">
+    <h3>Telnyx SMS</h3>
+    <p>The <strong>Telnyx SMS</strong> card on the Integrations screen takes your Telnyx API key and the number you text from. <strong>Test connection</strong> checks the key with Telnyx directly and reports which messaging profile the account points at and where its replies are delivered &mdash; no text is sent by the test. A key Telnyx refuses is reported as rejected, never as connected. Until a sending number is saved the app refuses to send rather than guess one, and a reply that arrives is accepted only when it carries Telnyx's own signature.</p>
+  </div>
+  <div class="card">
     <h3>Lead sync into CoreSwift</h3>
     <p>The <strong>CoreSwift CRM</strong> key on the Integrations screen is two things at once: the credential that lets this app reach CoreSwift, and the target the lead-sync switch pushes into. <strong>Connecting the key turns syncing on by default</strong> &mdash; the connection itself is the switch, stored per account &mdash; so a connected key starts pushing later captures automatically. Switching it off is a deliberate choice and is respected: an account that turns sync off stays off.</p>
     <p>Once the key is connected, a <strong>Lead sync into CoreSwift</strong> card appears beside it with four settings:</p>
