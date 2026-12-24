@@ -178,6 +178,9 @@ EXISTING_TENANT = [
     "private_email_storage_notices",    "api_key_reveals", "quiz_delivery_jobs", "quiz_integrations",
     "quiz_sessions", "quiz_versions", "quizzes", "reviews", "support_tickets",
     "tenant_email_limits", "tenant_email_signatures", "tenant_logos", "tenant_settings",
+    # Added 2026-12-23 (kanban t_2953aded): the SMS do-not-text list carries tenant_id itself
+    # (attribution = the account whose campaign received the STOP, else the platform tenant).
+    "sms_suppressions",
     "workspaces",
 ]
 

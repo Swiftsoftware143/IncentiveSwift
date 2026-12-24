@@ -1041,9 +1041,34 @@ pub async fn submit_funnel(
 
     let entry_id: Option<Uuid> = if let Some(campaign_id) = owning_campaign {
         let id = Uuid::new_v4();
+        // SMS consent recorded WITH the entry (kanban t_2953aded): when this campaign texts (it
+        // has an `sms` output action) and the respondent ticked a consent checkbox, the exact
+        // consent sentence that was shown is stored on the entry — the audit trail for what they
+        // agreed to. A campaign with no SMS action stores nothing.
+        let consent_ticked = answer_records.iter().any(|rec| {
+            let qid = rec
+                .get("question_id")
+                .and_then(|v| v.as_str())
+                .and_then(|s| Uuid::parse_str(s).ok());
+            let value = rec.get("value").and_then(|v| v.as_str()).unwrap_or("");
+            qid.and_then(|q| question_map.get(&q))
+                .map(|q| q.question_type == "field_consent" && value.eq_ignore_ascii_case("true"))
+                .unwrap_or(false)
+        });
+        let sms_consent_text = if consent_ticked {
+            crate::sms_opt_out::campaign_consent_text(&state.db, &campaign_id).await
+        } else {
+            None
+        };
+        let sms_consent_at = if sms_consent_text.is_some() {
+            Some(chrono::Utc::now())
+        } else {
+            None
+        };
         sqlx::query(
-            r#"INSERT INTO entries (id, contact_id, campaign_id, answers, score, outcome, tags_applied)
-               VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7::text[])"#,
+            r#"INSERT INTO entries (id, contact_id, campaign_id, answers, score, outcome, tags_applied,
+                                   sms_consent_text, sms_consent_at)
+               VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7::text[], $8, $9)"#,
         )
         .bind(id)
         .bind(contact_id)
@@ -1052,6 +1077,8 @@ pub async fn submit_funnel(
         .bind(total_score)
         .bind(&outcome)
         .bind(&collected_tags)
+        .bind(&sms_consent_text)
+        .bind(sms_consent_at)
         .execute(&state.db)
         .await?;
         Some(id)

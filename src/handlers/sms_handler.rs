@@ -158,6 +158,30 @@ async fn handle_verified_inbound(
         .ok();
     }
 
+    // 1b. Carrier-mandated keyword handling (kanban t_2953aded). STOP / STOPALL / UNSUBSCRIBE /
+    // CANCEL / END / QUIT suppress the number for good; START / UNSTOP lifts it; HELP / INFO is
+    // answered with the program wording. This runs BEFORE the chat-session and campaign-keyword
+    // arms on purpose: an opt-out must never start a funnel, write an entry or fire an output
+    // action, and a STOP from a number mid-conversation must end the texts rather than be
+    // treated as an answer.
+    if let Some(keyword) = crate::sms_opt_out::classify(text) {
+        let outcome = crate::sms_opt_out::handle_keyword(pool, from_num, text, keyword).await;
+        // The confirmation is the ONE message a suppressed number still receives, so this send
+        // bypasses the do-not-text gate it just set (TCPA: one final confirmation message).
+        let reply = send_telnyx_sms_inner(&state, from_num, &outcome.reply, true).await;
+        let reply_sent = reply.is_ok();
+        if let Err(e) = &reply {
+            tracing::warn!(phone = %from_clean, error = %e,
+                "SMS opt-out: the {} reply could not be sent", keyword.as_str());
+        }
+        return Json(json!({
+            "success": true,
+            "compliance": keyword.as_str(),
+            "suppressed": outcome.suppressed,
+            "reply_sent": reply_sent,
+        }));
+    }
+
     // 2. Check if there's an active chat session for this phone number
     let existing_session =
         sqlx::query_as::<_, (Uuid, String, String, i32, Option<Value>, Option<Uuid>)>(
@@ -597,13 +621,36 @@ async fn generate_ai_reply(
     }
 }
 
-/// Send an SMS via Telnyx API
+/// Send an SMS via Telnyx API — gate: the do-not-text list.
 async fn send_telnyx_sms(state: &AppState, to: &str, message: &str) -> Result<(), String> {
+    send_telnyx_sms_inner(state, to, message, false).await
+}
+
+/// The one send path. `compliance_reply` is true ONLY for the STOP/HELP/START confirmation,
+/// which is allowed (and required) to reach a number that is on the do-not-text list.
+async fn send_telnyx_sms_inner(
+    state: &AppState,
+    to: &str,
+    message: &str,
+    compliance_reply: bool,
+) -> Result<(), String> {
     // A reserved fiction number can never receive a text; withhold it before the
     // credential query and before any provider request (kanban t_6b70015a).
     if let Some(reason) = crate::security::probe_addr::undeliverable_number(to) {
         tracing::info!(to = %to, reason = %reason, "text withheld: the number cannot receive one, so nothing was sent");
         return Ok(());
+    }
+    // SMS opt-out gate (kanban t_2953aded): a number that replied STOP is never texted again —
+    // not by the chat funnel, not by a campaign. Skipped, loudly, before any provider request.
+    if !compliance_reply {
+        if let Some(reason) = crate::sms_opt_out::is_suppressed(&state.db, to).await {
+            tracing::info!(
+                to = %to,
+                reason = %reason,
+                "text withheld: the number replied STOP and is on the do-not-text list"
+            );
+            return Ok(());
+        }
     }
     // Find Telnyx SMS credentials for any account (use first active one)
     let creds = sqlx::query_as::<_, (String, Option<Value>)>(
@@ -771,13 +818,22 @@ async fn complete_chat_funnel(
         return;
     }
     let entry_id = Uuid::new_v4();
+    // This entry was created by an INBOUND TEXT, so the SMS consent wording that governs the
+    // funnel is recorded WITH the entry (kanban t_2953aded): the campaign's own line when it
+    // texts, else the app-wide line.
+    let sms_consent_text = match crate::sms_opt_out::campaign_consent_text(pool, campaign_id).await
+    {
+        Some(line) => line,
+        None => crate::sms_opt_out::wording(pool).await.consent_line,
+    };
     let _ = sqlx::query(
-        "INSERT INTO entries (id, contact_id, campaign_id, outcome, answers, tags_applied, created_at) VALUES ($1, $2, $3, 'completed', $4::jsonb, '{chat_funnel}', NOW()) ON CONFLICT (id) DO NOTHING"
+        "INSERT INTO entries (id, contact_id, campaign_id, outcome, answers, tags_applied, created_at, sms_consent_text, sms_consent_at) VALUES ($1, $2, $3, 'completed', $4::jsonb, '{chat_funnel}', NOW(), $5, NOW()) ON CONFLICT (id) DO NOTHING"
     )
     .bind(entry_id)
     .bind(contact_id)
     .bind(campaign_id)
     .bind(json!(collected_data).to_string())
+    .bind(&sms_consent_text)
     .execute(pool)
     .await;
 

@@ -436,6 +436,16 @@ async fn send_sms_via_telnyx(state: &AppState, account_id: &Uuid, to: &str, mess
         tracing::info!(to = %to, reason = %reason, "text withheld: the number cannot receive one, so nothing was sent");
         return;
     }
+    // SMS opt-out gate (kanban t_2953aded): a number that replied STOP is never texted again by a
+    // campaign. Skipped loudly, before the credential query and before any provider request.
+    if let Some(reason) = crate::sms_opt_out::is_suppressed(&state.db, to).await {
+        tracing::info!(
+            to = %to,
+            reason = %reason,
+            "campaign SMS skipped: the number replied STOP and is on the do-not-text list"
+        );
+        return;
+    }
     // Get Telnyx credentials
     let creds = sqlx::query_as::<_, (String, Option<String>, Option<Value>)>(
         r#"SELECT api_key, base_url, metadata

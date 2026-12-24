@@ -135,6 +135,8 @@ pub mod referral_vesting;
 pub mod rewards;
 mod secret_box;
 pub mod security;
+/// SMS opt-out handling: STOP / START / HELP keywords and the do-not-text list (kanban t_2953aded).
+pub mod sms_opt_out;
 mod smtp;
 mod state;
 pub mod subdomains;
