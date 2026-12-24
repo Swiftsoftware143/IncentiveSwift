@@ -762,6 +762,138 @@ pub async fn test_provider_key(
         };
     }
 
+    // TELNYX SMS LIVE PROBE (kanban t_9d2e2913). "Test connection" for a stored Telnyx SMS
+    // credential used to answer `live:false` ("no live probe for this provider") because none
+    // existed, so neither the operator nor a proof run could tell a working credential from a
+    // dead one without sending a text. This arm reads the SAME row the send path reads
+    // (`provider_keys` provider='telnyx_sms' for this account), decrypts it with the same
+    // helper, and calls Telnyx with the same bearer header over a READ-ONLY GET — no SMS leaves
+    // the building. With a `messaging_profile_id` in the metadata it reads that profile (name +
+    // webhook target, the thing that must not 404); otherwise it reads the account balance.
+    // Either way a 200 means Telnyx accepted the credentials the send path would use.
+    if provider == "telnyx_sms" {
+        let stored: Option<(String, Option<Value>)> = sqlx::query_as(
+            "SELECT api_key, metadata FROM provider_keys
+             WHERE account_id = $1 AND provider = 'telnyx_sms' AND is_active = true
+             ORDER BY updated_at DESC LIMIT 1",
+        )
+        .bind(account_id)
+        .fetch_optional(&state.db)
+        .await?;
+
+        let Some((stored_key, meta)) = stored else {
+            return Ok(Json(json!({
+                "provider": provider,
+                "ok": false,
+                "live": false,
+                "message": "Not connected — store your Telnyx API key first",
+            })));
+        };
+
+        // Same decrypt helper the send paths call; a stored value that cannot be decrypted is
+        // reported as a broken credential, never as a working one.
+        let api_key = match crate::security::provider_key_crypto::decrypt_from_storage(
+            &state.db,
+            stored_key.trim(),
+        )
+        .await
+        {
+            Ok(k) if !k.trim().is_empty() => k,
+            _ => {
+                return Ok(Json(json!({
+                    "provider": provider,
+                    "ok": false,
+                    "live": true,
+                    "message": "Stored Telnyx key could not be decrypted — reconnect it",
+                })));
+            }
+        };
+
+        let field = |name: &str| -> String {
+            meta.as_ref()
+                .and_then(|m| m.get(name))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        // The profile id is tenant-supplied metadata that lands in a URL path; accept only the
+        // shape a Telnyx messaging profile id has (hex + dashes) so it can never rewrite the path.
+        let profile_id = field("messaging_profile_id")
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect::<String>();
+        let from_number = field("from_number");
+        let url = if profile_id.is_empty() {
+            "https://api.telnyx.com/v2/balance".to_string()
+        } else {
+            format!(
+                "https://api.telnyx.com/v2/messaging_profiles/{}",
+                profile_id
+            )
+        };
+
+        let resp = state
+            .http_client
+            .get(&url)
+            .bearer_auth(&api_key)
+            .timeout(std::time::Duration::from_secs(10))
+            .send()
+            .await;
+
+        return match resp {
+            Ok(r) if r.status().is_success() => {
+                let body: Value = r.json().await.unwrap_or_else(|_| json!({}));
+                let detail = if profile_id.is_empty() {
+                    "Telnyx accepted the key".to_string()
+                } else {
+                    let name = body
+                        .pointer("/data/name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let hook = body
+                        .pointer("/data/webhook_url")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    format!(
+                        "Telnyx accepted the key — messaging profile '{}', webhook {}",
+                        name,
+                        if hook.is_empty() { "(none set)" } else { hook }
+                    )
+                };
+                let message = if from_number.is_empty() {
+                    format!(
+                        "{}. No from_number is stored yet, so the send path refuses until a number is added.",
+                        detail
+                    )
+                } else {
+                    detail
+                };
+                Ok(Json(json!({
+                    "provider": provider,
+                    "ok": true,
+                    "live": true,
+                    "message": message,
+                })))
+            }
+            Ok(r) => {
+                let status = r.status();
+                Ok(Json(json!({
+                    "provider": provider,
+                    "ok": false,
+                    "live": true,
+                    "message": format!("Telnyx returned {status} — key rejected or credential wrong"),
+                })))
+            }
+            Err(e) => Ok(Json(json!({
+                "provider": provider,
+                "ok": false,
+                "live": true,
+                "message": format!("Telnyx unreachable: {e}"),
+            }))),
+        };
+    }
+
     let stored: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM provider_keys
          WHERE account_id = $1 AND provider = $2 AND is_active = true AND api_key <> ''",
