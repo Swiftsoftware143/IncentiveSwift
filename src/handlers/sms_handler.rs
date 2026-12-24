@@ -169,8 +169,9 @@ async fn handle_verified_inbound(
         // The confirmation is the ONE message a suppressed number still receives, so this send
         // bypasses the do-not-text gate it just set (TCPA: one final confirmation message).
         let reply = send_telnyx_sms_inner(&state, from_num, &outcome.reply, true).await;
+        let reply_error = reply.as_ref().err().cloned();
         let reply_sent = reply.is_ok();
-        if let Err(e) = &reply {
+        if let Some(e) = &reply_error {
             tracing::warn!(phone = %from_clean, error = %e,
                 "SMS opt-out: the {} reply could not be sent", keyword.as_str());
         }
@@ -179,6 +180,8 @@ async fn handle_verified_inbound(
             "compliance": keyword.as_str(),
             "suppressed": outcome.suppressed,
             "reply_sent": reply_sent,
+            "reply": outcome.reply,
+            "reply_error": reply_error,
         }));
     }
 
@@ -699,7 +702,20 @@ async fn send_telnyx_sms_inner(
         .map_err(|e| format!("Telnyx send failed: {}", e))?;
 
     let status = resp.status();
-    tracing::info!("Telnyx SMS sent to {}: status={}", to, status);
+    if !status.is_success() {
+        // A refusal is NOT a sent message. Reported as an error so the caller (and the webhook
+        // response) never claims a text went out that Telnyx turned away.
+        let snippet: String = resp
+            .text()
+            .await
+            .unwrap_or_default()
+            .chars()
+            .take(200)
+            .collect();
+        tracing::warn!(to = %to, status = %status, body = %snippet, "Telnyx SMS refused the message");
+        return Err(format!("Telnyx API answered {status}"));
+    }
+    tracing::info!(to = %to, status = %status, "Telnyx SMS accepted by Telnyx");
     Ok(())
 }
 

@@ -499,7 +499,16 @@ async fn send_sms_via_telnyx(state: &AppState, account_id: &Uuid, to: &str, mess
         .await;
 
     match resp {
-        Ok(r) => tracing::info!("Telnyx SMS sent to {} (status={})", to, r.status()),
+        Ok(r) => {
+            let status = r.status();
+            if status.is_success() {
+                tracing::info!(to = %to, status = %status, "Telnyx SMS accepted by Telnyx (campaign action)");
+            } else {
+                // Attempted and refused by Telnyx — distinct from the opt-out skip above, which
+                // never reaches a provider at all.
+                tracing::warn!(to = %to, status = %status, "Telnyx refused the campaign SMS");
+            }
+        }
         Err(e) => tracing::warn!("Telnyx SMS failed: {}", e),
     }
 }
