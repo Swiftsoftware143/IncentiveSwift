@@ -1017,6 +1017,12 @@ mod tests {
             "/api/v1/loyalty/supplier/milestone",
             "/api/v1/loyalty/supplier/milestones/0a1b2c3d",
             "/api/v1/credits/balance",
+            // The texting wallet read and the mode switch (kanban t_3695b751): they name the
+            // workspace's balance and redirect its texts, so they take the caller's own session
+            // like the credits balance beside them.
+            "/api/v1/sms/credits",
+            "/api/v1/sms/mode",
+            "/api/v1/admin/sms/credits/run-grants",
             "/api/v1/auth/me",
             // Ending every other session (2026-11-01) is an act on the caller's OWN account, so it
             // takes a credential like the password change beside it: no id in the path, nothing to

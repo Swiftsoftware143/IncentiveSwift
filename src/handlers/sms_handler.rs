@@ -168,7 +168,8 @@ async fn handle_verified_inbound(
         let outcome = crate::sms_opt_out::handle_keyword(pool, from_num, text, keyword).await;
         // The confirmation is the ONE message a suppressed number still receives, so this send
         // bypasses the do-not-text gate it just set (TCPA: one final confirmation message).
-        let reply = send_telnyx_sms_inner(&state, from_num, &outcome.reply, true).await;
+        // No workspace on a carrier keyword: the installation's credential, never charged.
+        let reply = send_telnyx_sms_inner(&state, None, from_num, &outcome.reply, true).await;
         let reply_error = reply.as_ref().err().cloned();
         let reply_sent = reply.is_ok();
         if let Some(e) = &reply_error {
@@ -537,8 +538,18 @@ async fn send_bot_reply(
         }
     };
 
-    // Send via Telnyx
-    let _ = send_telnyx_sms(state, phone, &message).await;
+    // Whose text is this? The campaign's workspace pays for the reply — its own Telnyx key when it
+    // chose that, otherwise one IncentiveSwift credit (kanban t_3695b751).
+    let account_id: Option<Uuid> =
+        sqlx::query_scalar::<_, Uuid>("SELECT account_id FROM campaigns WHERE id = $1")
+            .bind(campaign_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
+
+    // Send via the one send path.
+    let _ = send_telnyx_sms(state, account_id, phone, &message).await;
 }
 
 /// Generate an AI reply using configured provider
@@ -624,99 +635,34 @@ async fn generate_ai_reply(
     }
 }
 
-/// Send an SMS via Telnyx API — gate: the do-not-text list.
-async fn send_telnyx_sms(state: &AppState, to: &str, message: &str) -> Result<(), String> {
-    send_telnyx_sms_inner(state, to, message, false).await
+/// Send an SMS through the ONE send path (`crate::sms_wallet::send_text`): the workspace's own
+/// Telnyx key when it has chosen one, otherwise IncentiveSwift credits charged one per text.
+/// `account_id = None` is the carrier-required STOP/HELP/START confirmation: the installation's
+/// credential, never charged. Gates (fiction numbers, the do-not-text list, the wallet) all live
+/// in `sms_wallet::send_text` so the chat funnel and the campaign action cannot drift apart.
+async fn send_telnyx_sms(
+    state: &AppState,
+    account_id: Option<Uuid>,
+    to: &str,
+    message: &str,
+) -> Result<(), String> {
+    crate::sms_wallet::send_text(state, account_id, to, message, false)
+        .await
+        .map(|_| ())
 }
 
-/// The one send path. `compliance_reply` is true ONLY for the STOP/HELP/START confirmation,
-/// which is allowed (and required) to reach a number that is on the do-not-text list.
+/// `compliance_reply` is true ONLY for the STOP/HELP/START confirmation, which is allowed (and
+/// required) to reach a number that is on the do-not-text list (kanban t_3695b751).
 async fn send_telnyx_sms_inner(
     state: &AppState,
+    account_id: Option<Uuid>,
     to: &str,
     message: &str,
     compliance_reply: bool,
 ) -> Result<(), String> {
-    // A reserved fiction number can never receive a text; withhold it before the
-    // credential query and before any provider request (kanban t_6b70015a).
-    if let Some(reason) = crate::security::probe_addr::undeliverable_number(to) {
-        tracing::info!(to = %to, reason = %reason, "text withheld: the number cannot receive one, so nothing was sent");
-        return Ok(());
-    }
-    // SMS opt-out gate (kanban t_2953aded): a number that replied STOP is never texted again —
-    // not by the chat funnel, not by a campaign. Skipped, loudly, before any provider request.
-    if !compliance_reply {
-        if let Some(reason) = crate::sms_opt_out::is_suppressed(&state.db, to).await {
-            tracing::info!(
-                to = %to,
-                reason = %reason,
-                "text withheld: the number replied STOP and is on the do-not-text list"
-            );
-            return Ok(());
-        }
-    }
-    // Find Telnyx SMS credentials for any account (use first active one)
-    let creds = sqlx::query_as::<_, (String, Option<Value>)>(
-        r#"SELECT api_key, metadata FROM provider_keys
-           WHERE provider = 'telnyx_sms' AND is_active = true
-           LIMIT 1"#,
-    )
-    .fetch_optional(&state.db)
-    .await
-    .map_err(|e| format!("DB error: {}", e))?
-    .ok_or_else(|| "No Telnyx key configured".to_string())?;
-
-    let (api_key, meta) = creds;
-
-    // Stored as ciphertext at rest.
-    let api_key =
-        crate::security::provider_key_crypto::decrypt_from_storage(&state.db, api_key.trim())
-            .await
-            .map_err(|e| format!("provider key decrypt failed: {e}"))?;
-
-    let from_number = meta
-        .as_ref()
-        .and_then(|m| m.get("from_number"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-
-    if from_number.is_empty() {
-        return Err("No Telnyx from_number in metadata".to_string());
-    }
-
-    let payload = json!({
-        "from": from_number,
-        "to": if to.starts_with('+') { to.to_string() } else { format!("+{}", to) },
-        "text": message,
-    });
-
-    let client = Client::new();
-    let resp = client
-        .post("https://api.telnyx.com/v2/messages")
-        .header("Authorization", format!("Bearer {}", api_key))
-        .header("Content-Type", "application/json")
-        .json(&payload)
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
+    crate::sms_wallet::send_text(state, account_id, to, message, compliance_reply)
         .await
-        .map_err(|e| format!("Telnyx send failed: {}", e))?;
-
-    let status = resp.status();
-    if !status.is_success() {
-        // A refusal is NOT a sent message. Reported as an error so the caller (and the webhook
-        // response) never claims a text went out that Telnyx turned away.
-        let snippet: String = resp
-            .text()
-            .await
-            .unwrap_or_default()
-            .chars()
-            .take(200)
-            .collect();
-        tracing::warn!(to = %to, status = %status, body = %snippet, "Telnyx SMS refused the message");
-        return Err(format!("Telnyx API answered {status}"));
-    }
-    tracing::info!(to = %to, status = %status, "Telnyx SMS accepted by Telnyx");
-    Ok(())
+        .map(|_| ())
 }
 
 /// Complete the chat funnel — create entry + fire output actions

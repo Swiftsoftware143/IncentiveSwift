@@ -137,6 +137,9 @@ mod secret_box;
 pub mod security;
 /// SMS opt-out handling: STOP / START / HELP keywords and the do-not-text list (kanban t_2953aded).
 pub mod sms_opt_out;
+/// The SMS credit wallet: one credit per text, monthly plan grant, rollover cap, BYO Telnyx key
+/// (kanban t_3695b751).
+pub mod sms_wallet;
 mod smtp;
 mod state;
 pub mod subdomains;
@@ -1082,6 +1085,21 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
         .route(
             "/api/v1/credits/history",
             get(handlers::credits_handler::get_history),
+        )
+        // ── Texting screen + SMS credit wallet (kanban t_3695b751). The Texting screen in the
+        // console is the caller of all three: the wallet read, the mode switch, and (admin pillar
+        // Tenant & Billing / ops) the monthly grant run.
+        .route(
+            "/api/v1/sms/credits",
+            get(handlers::sms_credits_handler::get_sms_credits),
+        )
+        .route(
+            "/api/v1/sms/mode",
+            put(handlers::sms_credits_handler::set_sms_mode),
+        )
+        .route(
+            "/api/v1/admin/sms/credits/run-grants",
+            post(handlers::sms_credits_handler::admin_run_sms_grants),
         )
         // Admin routes
         .route(

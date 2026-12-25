@@ -428,87 +428,19 @@ async fn fire_webhook_with_method(client: &Client, url: &str, method: &str, payl
     }
 }
 
-/// Send an SMS via Telnyx (reuses the existing SMS handler logic)
+/// Send a campaign SMS through the ONE send path (`crate::sms_wallet::send_text`): the
+/// workspace's own Telnyx key when it chose one, otherwise one IncentiveSwift credit per text,
+/// refused with a plain sentence when the wallet is empty (kanban t_3695b751).
 async fn send_sms_via_telnyx(state: &AppState, account_id: &Uuid, to: &str, message: &str) {
-    // A reserved fiction number can never receive a text; withhold it before the
-    // credential query and before any provider request (kanban t_6b70015a).
-    if let Some(reason) = crate::security::probe_addr::undeliverable_number(to) {
-        tracing::info!(to = %to, reason = %reason, "text withheld: the number cannot receive one, so nothing was sent");
-        return;
-    }
-    // SMS opt-out gate (kanban t_2953aded): a number that replied STOP is never texted again by a
-    // campaign. Skipped loudly, before the credential query and before any provider request.
-    if let Some(reason) = crate::sms_opt_out::is_suppressed(&state.db, to).await {
-        tracing::info!(
-            to = %to,
-            reason = %reason,
-            "campaign SMS skipped: the number replied STOP and is on the do-not-text list"
-        );
-        return;
-    }
-    // Get Telnyx credentials
-    let creds = sqlx::query_as::<_, (String, Option<String>, Option<Value>)>(
-        r#"SELECT api_key, base_url, metadata
-           FROM provider_keys
-           WHERE provider = 'telnyx_sms' AND account_id = $1 AND is_active = true
-           LIMIT 1"#,
-    )
-    .bind(account_id)
-    .fetch_optional(&state.db)
-    .await;
-
-    let Ok(Some((api_key, _base_url, meta))) = creds else {
-        return;
-    };
-    // Stored as ciphertext at rest.
-    let Ok(api_key) =
-        crate::security::provider_key_crypto::decrypt_from_storage(&state.db, api_key.trim()).await
-    else {
-        tracing::warn!("telnyx_sms key could not be decrypted — skipping SMS");
-        return;
-    };
-    if api_key.is_empty() {
-        return;
-    }
-
-    // Get the from number from metadata or settings
-    let from_number = meta
-        .as_ref()
-        .and_then(|m| m.get("from_number"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-
-    if from_number.is_empty() {
-        return;
-    }
-
-    let telnyx_payload = json!({
-        "from": from_number,
-        "to": to,
-        "text": message,
-    });
-
-    let resp = state
-        .http_client
-        .post("https://api.telnyx.com/v2/messages")
-        .header("Authorization", format!("Bearer {}", api_key))
-        .header("Content-Type", "application/json")
-        .json(&telnyx_payload)
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
-        .await;
-
-    match resp {
-        Ok(r) => {
-            let status = r.status();
-            if status.is_success() {
-                tracing::info!(to = %to, status = %status, "Telnyx SMS accepted by Telnyx (campaign action)");
-            } else {
-                // Attempted and refused by Telnyx — distinct from the opt-out skip above, which
-                // never reaches a provider at all.
-                tracing::warn!(to = %to, status = %status, "Telnyx refused the campaign SMS");
+    match crate::sms_wallet::send_text(state, Some(*account_id), to, message, false).await {
+        Ok(receipt) => {
+            if let Some(reason) = receipt.withheld {
+                tracing::info!(to = %to, reason = %reason, "campaign SMS withheld before any provider call");
             }
         }
-        Err(e) => tracing::warn!("Telnyx SMS failed: {}", e),
+        Err(e) => {
+            // A refusal (empty wallet, no key, provider refused) is reported, never claimed as sent.
+            tracing::warn!(to = %to, error = %e, "campaign SMS not sent");
+        }
     }
 }

@@ -247,7 +247,7 @@ const registeredNav = () => REG.nav.slice().sort((a, b) => (a.order || 0) - (b.o
 const AVATAR_ONLY = ['profile'];
 
 const USER_SECTIONS = [
-  { id: 'overview', label: 'Overview', items: ['dashboard', 'inbox', 'activity', 'loyalty-summary'] },
+  { id: 'overview', label: 'Overview', items: ['dashboard', 'inbox', 'texting', 'activity', 'loyalty-summary'] },
   { id: 'workspace-brand', label: 'Workspace & Brand', items: ['workspaces', 'address', 'branding', 'page-badge'] },
   { id: 'developer-account', label: 'Developer & Account', items: ['my-plan', 'api-keys', 'mcp', 'compliance', 'support-tickets'] },
   // 4th section (kanban t_86868d36, David 2026-12-15): anything typed more than once lives in an
@@ -269,7 +269,7 @@ const ADMIN_GROUPS = [
     { sub: 'Referrals' }, { id: 'growth' }, { id: 'badges' }, { id: 'referral-ladder' }, { id: 'referral-credits' }, { id: 'referral-fraud' },
   ]},
   { id: 'audience-comms', label: 'Audience & Comms', items: [
-    { id: 'leads' }, { id: 'contacts' }, { id: 'tags' }, { id: 'reviews' }, { id: 'calendar' }, { id: 'call-logs' }, { id: 'deals' }, { id: 'email-templates' }, { id: 'mail-compliance' }, { id: 'knowledge-base' },
+    { id: 'leads' }, { id: 'contacts' }, { id: 'tags' }, { id: 'reviews' }, { id: 'calendar' }, { id: 'call-logs' }, { id: 'deals' }, { id: 'email-templates' }, { id: 'mail-compliance' }, { id: 'texting' }, { id: 'knowledge-base' },
   ]},
   // Pillar added right after Audience & Comms (kanban t_86868d36, David 2026-12-15): the account
   // libraries — the legal text, media, messages, questions and destination presets a campaign,

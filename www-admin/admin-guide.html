@@ -1195,7 +1195,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <a href="#provisioning">Provisioning</a> · <a href="#dashboard">Dashboard</a> · <a href="#analytics">Analytics</a> ·
     <a href="#portfolio">Portfolio</a> · <a href="#integration">Integration Hub</a> ·
     <a href="#payment-providers">Payment Providers</a> · <a href="#email-provider">Email Provider</a> ·
-    <a href="#mcp">MCP</a> · <a href="#loyalty">Loyalty</a> · <a href="#growth">Growth</a> · <a href="#referral-fraud">Referral fraud</a> · <a href="#referral-credits">Referral credits</a> · <a href="#vip-levels">VIP levels</a> · <a href="#ops">Ops</a> ·
+    <a href="#mcp">MCP</a> · <a href="#loyalty">Loyalty</a> · <a href="#growth">Growth</a> · <a href="#referral-fraud">Referral fraud</a> · <a href="#referral-credits">Referral credits</a> &middot; <a href="#texting">Texting</a> · <a href="#vip-levels">VIP levels</a> · <a href="#ops">Ops</a> ·
     <a href="#my-plan">My Plan</a> · <a href="#plans">Plans</a> · <a href="#plan-tiers">Plan Tiers</a> ·
     <a href="#profile">Profile</a> · <a href="#viral">Viral</a> · <a href="#promo-codes">Promo Codes</a> ·
     <a href="#loyalty-secret-codes">Loyalty Secret Codes</a> · <a href="#reward-bank">Reward Bank</a> · <a href="#reward-terms">Reward Terms &amp; FAQ</a> · <a href="#prizes">Prizes</a> ·
@@ -1917,6 +1917,33 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 </div>
 
 
+
+<section id="texting">
+  <h2 class="sec-title"><span class="sec-num">S47</span> &#128172; Texting</h2>
+  <div class="card">
+    <p>How your workspace pays for text messages &mdash; and whether it can send one right now. Every workspace picks one of two ways to pay:</p>
+    <ul>
+      <li><strong>IncentiveSwift credits</strong> &mdash; <strong>1 credit = 1 text message</strong>, taken when the text is sent. Texts go out through IncentiveSwift&rsquo;s own Telnyx account, so you never store a key.</li>
+      <li><strong>Your own Telnyx account</strong> &mdash; connect your Telnyx key on the <a href="/integrations.html">Integrations</a> page, then press <strong>Use my key</strong>. Texts go on your own Telnyx bill and your IncentiveSwift credits are never touched.</li>
+    </ul>
+    <h3>Monthly grant and rollover</h3>
+    <ul>
+      <li>Each plan includes a monthly number of credits. The operator sets the amount per plan on <strong>Plans &rarr; Plan tiers</strong> under <em>Monthly Credits</em> &mdash; it is data, not code.</li>
+      <li>Unused credits carry forward into the next month, but your balance never grows past <strong>two months of your grant</strong> (the rollover cap). Anything above the cap is not kept.</li>
+      <li>The screen shows <strong>this month&rsquo;s texts</strong>, your <strong>balance</strong>, your <strong>monthly grant</strong>, the <strong>rollover cap</strong> and the <strong>date of the next grant</strong> with how much it can add.</li>
+    </ul>
+    <h3>When the wallet is empty</h3>
+    <ul>
+      <li>A text is never sent on an empty wallet. The sender stops before anything reaches a carrier and the customer reads one plain sentence: &ldquo;Out of text-message credits. Ask for a top-up, or connect your own Telnyx account in Integrations, to keep texting.&rdquo; The same sentence is printed on the Texting screen whenever the workspace cannot send.</li>
+      <li>If the carrier refuses a text, the credit is put straight back &mdash; a refused text is never billed.</li>
+      <li>A carrier-required STOP / HELP / START confirmation is always sent and never charged.</li>
+    </ul>
+    <h3>Operator: applying the monthly grant</h3>
+    <ul>
+      <li>The grant applies itself the first time a workspace opens this screen or sends a text, and it catches up every month it missed &mdash; so a month is never lost. <strong>Run monthly grant now</strong> on the screen applies it for every workspace at once.</li>
+    </ul>
+  </div>
+</section>
 
 <section class="navx-rel" aria-labelledby="navx-rel-h"><h2 id="mailbox-storage-reminders">Mailbox storage reminders &mdash; what goes out in your name</h2>
 <p>The mailbox has a storage allowance that comes from the workspace&rsquo;s plan (0.1 GB on the free tier, more as the plan rises). The app watches that number on every inbound delivery and on every counts read, and emails the <strong>workspace owner</strong> when usage first crosses <strong>50%</strong>, <strong>75%</strong> and <strong>99%</strong> of it. Each of the three levels is sent <strong>at most once per calendar month</strong> &mdash; the app keeps a ledger row per workspace, level and month, so a busy inbox cannot turn the reminder into a stream of mail.</p>

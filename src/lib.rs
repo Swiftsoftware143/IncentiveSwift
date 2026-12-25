@@ -131,6 +131,9 @@ pub mod secret_box;
 pub mod security;
 /// SMS opt-out handling: STOP / START / HELP keywords and the do-not-text list (kanban t_2953aded).
 pub mod sms_opt_out;
+/// The SMS credit wallet: one credit per text, monthly plan grant, rollover cap, BYO Telnyx key
+/// (kanban t_3695b751).
+pub mod sms_wallet;
 mod smtp;
 pub mod state;
 pub mod subdomains;

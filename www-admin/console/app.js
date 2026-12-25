@@ -32,6 +32,7 @@ const MODULES = [
   './modules/workspaces.js',
   './modules/accounts.js',
   './modules/integrations.js',
+  './modules/texting.js',
   './modules/settings.js',
   './modules/hosting.js',
   './modules/content.js',

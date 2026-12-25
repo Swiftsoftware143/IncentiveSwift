@@ -1,0 +1,911 @@
+//! SMS credit wallet — the ONE place that decides how a text message is paid for, and sends it.
+//!
+//! David 2026-12-25 (kanban t_3695b751). A workspace texts EITHER with its own Telnyx account
+//! (their bill, IncentiveSwift credits untouched) OR with IncentiveSwift credits:
+//!
+//! * 1 credit = 1 text message.
+//! * Each plan's monthly grant is the `credits_monthly` entitlement (features / tier_features),
+//!   i.e. DATA the operator sets per plan in the Admin console — nothing here hard-codes an amount.
+//!   `-1` is the app's existing unlimited sentinel, `0` means the plan includes none, `N` grants N.
+//! * Unused credits carry forward, but the balance never exceeds `ROLLOVER_CAP_MONTHS` months of
+//!   grant (2 x grant). Going over the cap is recorded on the ledger as a 0-credit grant row.
+//! * Charged on the send: the credit is taken atomically BEFORE the provider call and refunded if
+//!   the provider refuses the message — so a refused text is never billed, and two texts racing for
+//!   the last credit cannot both win.
+//! * An empty wallet refuses with one plain sentence ([`NO_CREDITS_SENTENCE`]).
+//!
+//! The grant is LAZY and CATCHES UP: [`ensure_monthly_grant`] grants every month since the last
+//! recorded grant, up to this month, capping the balance at each step. That is mathematically the
+//! same balance as a monthly cron that never missed a tick, so nothing depends on a scheduler
+//! being alive — the monthly cron is a convenience (`POST /api/v1/admin/sms/credits/run-grants`).
+//!
+//! The wallet is the existing credit wallet: `accounts.credits_balance` + `credit_transactions`.
+//! Ledger actions owned by this module: [`GRANT_ACTION`], [`SEND_ACTION`], [`REFUND_ACTION`].
+
+use chrono::{DateTime, Datelike, TimeZone, Utc};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::state::AppState;
+
+/// One text message costs one credit.
+pub const SMS_COST: i32 = 1;
+/// Unused credits roll over, but never more than this many months of grant.
+pub const ROLLOVER_CAP_MONTHS: i32 = 2;
+
+pub const GRANT_ACTION: &str = "sms_credit_grant";
+pub const SEND_ACTION: &str = "sms_send";
+pub const REFUND_ACTION: &str = "sms_refund";
+
+/// The plain refusal when a credits-mode wallet is empty. ONE constant so the API, the send path
+/// and the console screen print the same sentence. The wording is the card's (t_3695b751).
+pub const NO_CREDITS_SENTENCE: &str =
+    "You have run out of text credits — top up or connect your own Telnyx account.";
+
+/// own_key mode with no key stored on the workspace.
+pub const NO_KEY_SENTENCE: &str =
+    "Connect your own Telnyx account in Integrations to send texts, or switch back to IncentiveSwift credits on the Texting screen.";
+
+/// own_key mode with a key but no sending number saved beside it.
+pub const NO_FROM_NUMBER_OWN: &str =
+    "Your Telnyx account has no sending number saved yet. Add the number you text from under Integrations -> Telnyx SMS.";
+
+/// The installation has no platform sending credential (operator-side gap). Never leaks detail.
+pub const PLATFORM_NOT_READY_SENTENCE: &str =
+    "Texting is not switched on for this installation yet. Please contact support.";
+
+/// Telnyx host. Overridable ONLY by the process environment (`TELNYX_API_BASE`) so a proof harness
+/// can point the one outbound transport at a stub without a code change; production leaves it unset.
+pub fn telnyx_messages_url() -> String {
+    let base = std::env::var("TELNYX_API_BASE")
+        .ok()
+        .filter(|b| !b.trim().is_empty())
+        .unwrap_or_else(|| "https://api.telnyx.com".to_string());
+    format!("{}/v2/messages", base.trim().trim_end_matches('/'))
+}
+
+// ── months ───────────────────────────────────────────────────────────────────────────────────────
+
+/// `YYYY-MM` (UTC) — the ledger reference_id of a monthly grant row.
+pub fn period_of(t: DateTime<Utc>) -> String {
+    format!("{:04}-{:02}", t.year(), t.month())
+}
+
+fn parse_period(p: &str) -> Option<(i32, u32)> {
+    let (y, m) = p.split_once('-')?;
+    let y: i32 = y.parse().ok()?;
+    let m: u32 = m.parse().ok()?;
+    if !(1..=12).contains(&m) || !(2000..=2200).contains(&y) {
+        return None;
+    }
+    Some((y, m))
+}
+
+/// The month after `p` as `YYYY-MM`.
+fn next_period(p: &str) -> Option<String> {
+    let (y, m) = parse_period(p)?;
+    if m == 12 {
+        Some(format!("{:04}-01", y + 1))
+    } else {
+        Some(format!("{:04}-{:02}", y, m + 1))
+    }
+}
+
+/// First instant of the following month, UTC — when the next monthly grant lands.
+pub fn next_grant_at(now: DateTime<Utc>) -> DateTime<Utc> {
+    let (y, m) = if now.month() == 12 {
+        (now.year() + 1, 1)
+    } else {
+        (now.year(), now.month() + 1)
+    };
+    Utc.with_ymd_and_hms(y, m, 1, 0, 0, 0)
+        .single()
+        .unwrap_or(now)
+}
+
+fn month_start(now: DateTime<Utc>) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(now.year(), now.month(), 1, 0, 0, 0)
+        .single()
+        .unwrap_or(now)
+}
+
+// ── the plan's monthly grant (DATA) ──────────────────────────────────────────────────────────────
+
+/// The plan's monthly credit grant for this account, straight from the entitlement model that the
+/// Admin console writes (`features::credit_limit`). -1 unlimited, 0 none, N credits.
+pub async fn plan_monthly_grant(pool: &PgPool, account_id: Uuid) -> Result<i64, String> {
+    crate::features::credit_limit(pool, account_id, crate::features::CREDIT_MONTHLY_KEY)
+        .await
+        .map_err(|e| format!("plan grant read failed: {e}"))
+}
+
+/// Rollover cap in credits: 2 months of grant. 0 when the grant is unlimited or absent.
+pub fn rollover_cap(grant: i64) -> i64 {
+    if grant > 0 {
+        grant * ROLLOVER_CAP_MONTHS as i64
+    } else {
+        0
+    }
+}
+
+// ── the monthly grant ────────────────────────────────────────────────────────────────────────────
+
+/// Credit every monthly grant that is due and not yet recorded, up to and including `now`'s month.
+/// Idempotent by construction: the ledger's partial unique index
+/// (`credit_transactions_sms_grant_uidx`, one row per account per month) decides a grant has
+/// already happened, and the balance update happens ONLY for the row that actually inserted.
+/// Returns the credits added.
+pub async fn ensure_monthly_grant(
+    pool: &PgPool,
+    account_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<i64, String> {
+    let grant = plan_monthly_grant(pool, account_id).await?;
+    if grant <= 0 {
+        // -1 = unlimited (nothing to grant, never runs out) | 0 = the plan includes none.
+        return Ok(0);
+    }
+    let current = period_of(now);
+    let last: Option<String> = sqlx::query_scalar(
+        "SELECT max(reference_id) FROM credit_transactions
+          WHERE account_id = $1 AND action = $2 AND reference_type = 'month'",
+    )
+    .bind(account_id)
+    .bind(GRANT_ACTION)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("grant read failed: {e}"))?
+    .flatten();
+
+    // Which months are due? Everything after the last recorded grant, up to this month. With no
+    // grant on record the first grant is THIS month (a new wallet is not back-paid for months
+    // before the feature existed).
+    let mut due: Vec<String> = Vec::new();
+    match last.as_deref().and_then(parse_period) {
+        Some(_) => {
+            let mut cursor = last.clone().unwrap_or_default();
+            for _ in 0..120 {
+                let Some(next) = next_period(&cursor) else {
+                    break;
+                };
+                if next.as_str() > current.as_str() {
+                    break;
+                }
+                due.push(next.clone());
+                cursor = next;
+            }
+        }
+        None => due.push(current.clone()),
+    }
+    if due.is_empty() {
+        return Ok(0);
+    }
+
+    let cap = rollover_cap(grant);
+    let mut added: i64 = 0;
+
+    for period in due {
+        let mut tx = pool
+            .begin()
+            .await
+            .map_err(|e| format!("grant tx failed: {e}"))?;
+
+        // Lock the wallet row so two readers of the same account cannot both compute a balance
+        // from the same starting point.
+        let balance: i32 =
+            sqlx::query_scalar("SELECT credits_balance FROM accounts WHERE id = $1 FOR UPDATE")
+                .bind(account_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| format!("grant balance read failed: {e}"))?;
+
+        let new_balance = std::cmp::min(balance as i64 + grant, cap);
+        let delta = (new_balance - balance as i64).max(0) as i32;
+        let description = if delta > 0 {
+            format!(
+                "Monthly text-message credits for {period}: {grant} granted; balance is now {new_balance} (unused credits roll over, up to {cap})."
+            )
+        } else {
+            format!(
+                "Monthly text-message credits for {period}: {grant} granted, but the balance is already at the {cap} rollover cap, so nothing was added."
+            )
+        };
+
+        let inserted: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO credit_transactions
+                (account_id, amount, balance_after, action, reference_type, reference_id, description)
+             VALUES ($1, $2, $3, $4, 'month', $5, $6)
+             ON CONFLICT (account_id, reference_id) WHERE action = 'sms_credit_grant' DO NOTHING
+             RETURNING id",
+        )
+        .bind(account_id)
+        .bind(delta)
+        .bind(new_balance as i32)
+        .bind(GRANT_ACTION)
+        .bind(&period)
+        .bind(&description)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| format!("grant ledger write failed: {e}"))?;
+
+        if inserted.is_some() {
+            sqlx::query(
+                "UPDATE accounts SET credits_balance = $1, updated_at = now() WHERE id = $2",
+            )
+            .bind(new_balance as i32)
+            .bind(account_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| format!("grant balance write failed: {e}"))?;
+            added += delta as i64;
+        }
+        tx.commit()
+            .await
+            .map_err(|e| format!("grant commit failed: {e}"))?;
+    }
+
+    Ok(added)
+}
+
+// ── charging ─────────────────────────────────────────────────────────────────────────────────────
+
+/// What the charge did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChargeOutcome {
+    /// One credit taken; `balance_after` is the wallet after the debit.
+    Charged { balance_after: i32 },
+    /// The plan's grant is unlimited (-1): the text costs nothing.
+    Unlimited,
+}
+
+#[derive(Debug)]
+pub enum ChargeError {
+    /// The wallet is empty — the caller answers [`NO_CREDITS_SENTENCE`].
+    NoCredits,
+    Db(String),
+}
+
+/// Take one credit for a text message. Atomic: the `WHERE credits_balance >= 1` guard means two
+/// concurrent sends for the last credit cannot both succeed, and the ledger row is written in the
+/// same transaction as the balance.
+pub async fn charge_text(
+    pool: &PgPool,
+    account_id: Uuid,
+    to: &str,
+) -> Result<ChargeOutcome, ChargeError> {
+    let grant = plan_monthly_grant(pool, account_id)
+        .await
+        .map_err(ChargeError::Db)?;
+    if grant < 0 {
+        return Ok(ChargeOutcome::Unlimited);
+    }
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| ChargeError::Db(format!("charge tx failed: {e}")))?;
+
+    let after: Option<i32> = sqlx::query_scalar(
+        "UPDATE accounts
+            SET credits_balance = credits_balance - $2,
+                credits_lifetime_used = credits_lifetime_used + $2,
+                updated_at = now()
+          WHERE id = $1 AND credits_balance >= $2
+          RETURNING credits_balance",
+    )
+    .bind(account_id)
+    .bind(SMS_COST)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| ChargeError::Db(format!("charge balance write failed: {e}")))?;
+
+    let Some(balance_after) = after else {
+        return Err(ChargeError::NoCredits);
+    };
+
+    sqlx::query(
+        "INSERT INTO credit_transactions
+            (account_id, amount, balance_after, action, reference_type, reference_id, description)
+         VALUES ($1, $2, $3, $4, 'sms', $5, $6)",
+    )
+    .bind(account_id)
+    .bind(-SMS_COST)
+    .bind(balance_after)
+    .bind(SEND_ACTION)
+    .bind(to)
+    .bind(format!("Text message to {to}"))
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| ChargeError::Db(format!("charge ledger write failed: {e}")))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| ChargeError::Db(format!("charge commit failed: {e}")))?;
+
+    Ok(ChargeOutcome::Charged { balance_after })
+}
+
+/// Give back the credit for a text the provider refused (or that could not be delivered to it).
+/// Best-effort by design: the caller is already on an error path and logs a failure here.
+pub async fn refund_text(
+    pool: &PgPool,
+    account_id: Uuid,
+    to: &str,
+    reason: &str,
+) -> Result<(), String> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| format!("refund tx failed: {e}"))?;
+
+    let balance: i32 =
+        sqlx::query_scalar("SELECT credits_balance FROM accounts WHERE id = $1 FOR UPDATE")
+            .bind(account_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| format!("refund balance read failed: {e}"))?;
+    let new_balance = balance + SMS_COST;
+
+    sqlx::query(
+        "UPDATE accounts
+            SET credits_balance = $2,
+                credits_lifetime_used = GREATEST(credits_lifetime_used - $3, 0),
+                updated_at = now()
+          WHERE id = $1",
+    )
+    .bind(account_id)
+    .bind(new_balance)
+    .bind(SMS_COST)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("refund balance write failed: {e}"))?;
+
+    sqlx::query(
+        "INSERT INTO credit_transactions
+            (account_id, amount, balance_after, action, reference_type, reference_id, description)
+         VALUES ($1, $2, $3, $4, 'sms', $5, $6)",
+    )
+    .bind(account_id)
+    .bind(SMS_COST)
+    .bind(new_balance)
+    .bind(REFUND_ACTION)
+    .bind(to)
+    .bind(format!("Refund for the text to {to}: {reason}"))
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("refund ledger write failed: {e}"))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| format!("refund commit failed: {e}"))?;
+    Ok(())
+}
+
+// ── credentials ──────────────────────────────────────────────────────────────────────────────────
+
+/// Which way a text will be paid for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PayMode {
+    /// The workspace's own Telnyx account: their bill, credits untouched.
+    OwnKey,
+    /// IncentiveSwift credits, one per text, sent through the installation's Telnyx credential.
+    Credits,
+    /// No workspace (a carrier-required STOP/HELP confirmation): the installation's credential,
+    /// never charged.
+    Platform,
+}
+
+impl PayMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PayMode::OwnKey => "own_key",
+            PayMode::Credits => "credits",
+            PayMode::Platform => "platform",
+        }
+    }
+    pub fn label(&self) -> &'static str {
+        match self {
+            PayMode::OwnKey => "My own Telnyx account",
+            PayMode::Credits => "IncentiveSwift credits",
+            PayMode::Platform => "IncentiveSwift",
+        }
+    }
+}
+
+/// A decrypted, ready-to-use sending credential.
+#[derive(Clone)]
+pub struct ResolvedSender {
+    pub api_key: String,
+    pub from_number: String,
+    pub mode: PayMode,
+}
+
+async fn decrypt_key(pool: &PgPool, stored: &str) -> Result<String, String> {
+    let key = crate::security::provider_key_crypto::decrypt_from_storage(pool, stored.trim())
+        .await
+        .map_err(|e| format!("provider key decrypt failed: {e}"))?;
+    if key.trim().is_empty() {
+        return Err("provider key is empty".to_string());
+    }
+    Ok(key)
+}
+
+fn from_number_of(meta: &Option<serde_json::Value>) -> String {
+    meta.as_ref()
+        .and_then(|m| m.get("from_number"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+/// The installation's own Telnyx credential: an active `telnyx_sms` row on an ADMIN workspace
+/// (today the only telnyx_sms row there is, the one every send already used). Derived from the
+/// account's role, not from a marker on the row, so re-saving the key in Integrations can never
+/// silently drop the platform credential.
+async fn platform_sender(pool: &PgPool) -> Result<ResolvedSender, String> {
+    let row: Option<(String, Option<serde_json::Value>)> = sqlx::query_as(
+        "SELECT pk.api_key, pk.metadata
+           FROM provider_keys pk
+           JOIN accounts a ON a.id = pk.account_id
+          WHERE pk.provider = 'telnyx_sms'
+            AND pk.is_active = true
+            AND a.role IN ('admin', 'super_admin')
+          ORDER BY pk.created_at ASC
+          LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("platform credential read failed: {e}"))?;
+
+    let Some((stored, meta)) = row else {
+        return Err(PLATFORM_NOT_READY_SENTENCE.to_string());
+    };
+    let from_number = from_number_of(&meta);
+    if from_number.is_empty() {
+        tracing::warn!(
+            "SMS platform credential has no from_number in metadata — a text cannot leave until one is stored (Integrations -> Telnyx SMS)"
+        );
+        return Err(PLATFORM_NOT_READY_SENTENCE.to_string());
+    }
+    let api_key = decrypt_key(pool, &stored).await?;
+    Ok(ResolvedSender {
+        api_key,
+        from_number,
+        mode: PayMode::Platform,
+    })
+}
+
+/// A workspace's own Telnyx credential.
+async fn own_sender(pool: &PgPool, account_id: Uuid) -> Result<ResolvedSender, String> {
+    let row: Option<(String, Option<serde_json::Value>)> = sqlx::query_as(
+        "SELECT api_key, metadata FROM provider_keys
+          WHERE account_id = $1 AND provider = 'telnyx_sms' AND is_active = true
+          ORDER BY updated_at DESC
+          LIMIT 1",
+    )
+    .bind(account_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("workspace credential read failed: {e}"))?;
+
+    let Some((stored, meta)) = row else {
+        return Err(NO_KEY_SENTENCE.to_string());
+    };
+    let from_number = from_number_of(&meta);
+    if from_number.is_empty() {
+        return Err(NO_FROM_NUMBER_OWN.to_string());
+    }
+    let api_key = decrypt_key(pool, &stored).await?;
+    Ok(ResolvedSender {
+        api_key,
+        from_number,
+        mode: PayMode::OwnKey,
+    })
+}
+
+/// The workspace's chosen texting mode (`accounts.sms_mode`).
+pub async fn account_mode(pool: &PgPool, account_id: Uuid) -> Result<String, String> {
+    let mode: Option<String> = sqlx::query_scalar("SELECT sms_mode FROM accounts WHERE id = $1")
+        .bind(account_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| format!("sms_mode read failed: {e}"))?
+        .flatten();
+    Ok(mode.unwrap_or_else(|| "credits".to_string()))
+}
+
+/// Does this workspace have its own active Telnyx key stored?
+pub async fn has_own_key(pool: &PgPool, account_id: Uuid) -> Result<bool, String> {
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM provider_keys
+          WHERE account_id = $1 AND provider = 'telnyx_sms' AND is_active = true",
+    )
+    .bind(account_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("own key check failed: {e}"))?;
+    Ok(n > 0)
+}
+
+/// Resolve the credential + pay mode for one send. `None` = no workspace (compliance confirmation).
+pub async fn resolve_sender(
+    pool: &PgPool,
+    account_id: Option<Uuid>,
+) -> Result<ResolvedSender, String> {
+    let Some(account_id) = account_id else {
+        return platform_sender(pool).await;
+    };
+    match account_mode(pool, account_id).await?.as_str() {
+        "own_key" => own_sender(pool, account_id).await,
+        _ => {
+            let mut sender = platform_sender(pool).await?;
+            sender.mode = PayMode::Credits;
+            Ok(sender)
+        }
+    }
+}
+
+// ── the one send path ────────────────────────────────────────────────────────────────────────────
+
+/// What a send attempt did.
+#[derive(Debug, Clone)]
+pub struct SendReceipt {
+    /// The message actually left for the provider.
+    pub sent: bool,
+    /// Credits taken for it (0 when the workspace uses its own key, or the plan is unlimited).
+    pub charged: i32,
+    pub mode: PayMode,
+    /// Set when the gate withheld the text before any provider call (undeliverable / STOP list).
+    pub withheld: Option<String>,
+}
+
+/// Send one text message for a workspace, charging the wallet when that workspace is on
+/// IncentiveSwift credits. Every gate lives here, in one order:
+///   1. a reserved fiction number is never texted;
+///   2. the do-not-text list (STOP) is never texted — except a carrier-required confirmation;
+///   3. the credential comes from the workspace's mode (own key, or the installation's);
+///   4. credits mode: the monthly grant is caught up, then one credit is taken atomically —
+///      an empty wallet refuses here, BEFORE the provider is called;
+///   5. the text is sent; if the provider refuses (or cannot be reached) the credit is refunded.
+///
+/// `account_id = None` is the carrier-required STOP/HELP confirmation: the installation's
+/// credential, never charged.
+pub async fn send_text(
+    state: &AppState,
+    account_id: Option<Uuid>,
+    to: &str,
+    message: &str,
+    compliance_reply: bool,
+) -> Result<SendReceipt, String> {
+    let pool = &state.db;
+
+    // 1. A reserved fiction number can never receive a text.
+    if let Some(reason) = crate::security::probe_addr::undeliverable_number(to) {
+        tracing::info!(to = %to, reason = %reason, "text withheld: the number cannot receive one, so nothing was sent");
+        return Ok(SendReceipt {
+            sent: false,
+            charged: 0,
+            mode: PayMode::Platform,
+            withheld: Some(reason.to_string()),
+        });
+    }
+
+    // 2. The do-not-text list.
+    if !compliance_reply {
+        if let Some(reason) = crate::sms_opt_out::is_suppressed(pool, to).await {
+            tracing::info!(
+                to = %to,
+                reason = %reason,
+                "text withheld: the number replied STOP and is on the do-not-text list"
+            );
+            return Ok(SendReceipt {
+                sent: false,
+                charged: 0,
+                mode: PayMode::Platform,
+                withheld: Some(reason.to_string()),
+            });
+        }
+    }
+
+    // 3. Who sends, and who pays.
+    let sender = resolve_sender(pool, account_id).await?;
+    let to_e164 = if to.starts_with('+') {
+        to.to_string()
+    } else {
+        format!("+{to}")
+    };
+
+    // 4. Credits mode: catch up the monthly grant, then take one credit (or refuse).
+    let mut charged = 0i32;
+    if sender.mode == PayMode::Credits {
+        let Some(account_id) = account_id else {
+            return Err(PLATFORM_NOT_READY_SENTENCE.to_string());
+        };
+        if let Err(e) = ensure_monthly_grant(pool, account_id, Utc::now()).await {
+            tracing::warn!(error = %e, "monthly SMS credit grant could not be applied before a send");
+        }
+        match charge_text(pool, account_id, &to_e164).await {
+            Ok(ChargeOutcome::Charged { balance_after }) => {
+                charged = SMS_COST;
+                tracing::info!(to = %to, balance_after, "SMS credit taken");
+            }
+            Ok(ChargeOutcome::Unlimited) => {}
+            Err(ChargeError::NoCredits) => {
+                tracing::info!(to = %to, "text refused: the credit wallet is empty");
+                return Err(NO_CREDITS_SENTENCE.to_string());
+            }
+            Err(ChargeError::Db(e)) => return Err(format!("credit wallet error: {e}")),
+        }
+    }
+
+    // 5. Send. A refusal refunds the credit — a text that did not go out is not billed.
+    let payload = serde_json::json!({
+        "from": sender.from_number,
+        "to": to_e164,
+        "text": message,
+    });
+    let url = telnyx_messages_url();
+    let resp = state
+        .http_client
+        .post(&url)
+        .header("Authorization", format!("Bearer {}", sender.api_key))
+        .header("Content-Type", "application/json")
+        .json(&payload)
+        .timeout(std::time::Duration::from_secs(10))
+        .send()
+        .await;
+
+    let outcome = match resp {
+        Ok(r) => {
+            let status = r.status();
+            if status.is_success() {
+                Ok(())
+            } else {
+                let snippet: String = r
+                    .text()
+                    .await
+                    .unwrap_or_default()
+                    .chars()
+                    .take(200)
+                    .collect();
+                tracing::warn!(to = %to, status = %status, body = %snippet, "Telnyx SMS refused the message");
+                Err(format!("Telnyx API answered {status}"))
+            }
+        }
+        Err(e) => {
+            tracing::warn!(to = %to, error = %e, "Telnyx SMS send failed");
+            Err(format!("Telnyx send failed: {e}"))
+        }
+    };
+
+    match outcome {
+        Ok(()) => {
+            tracing::info!(to = %to, mode = sender.mode.as_str(), charged, "Telnyx SMS accepted by Telnyx");
+            Ok(SendReceipt {
+                sent: true,
+                charged,
+                mode: sender.mode,
+                withheld: None,
+            })
+        }
+        Err(e) => {
+            if charged > 0 {
+                if let Some(account_id) = account_id {
+                    if let Err(re) = refund_text(pool, account_id, &to_e164, &e).await {
+                        tracing::error!(error = %re, to = %to, "SMS credit refund FAILED after a refused send");
+                    }
+                }
+            }
+            Err(e)
+        }
+    }
+}
+
+// ── the console screen's read ────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LedgerLine {
+    pub created_at: DateTime<Utc>,
+    pub action: String,
+    pub amount: i32,
+    pub balance_after: i32,
+    pub description: Option<String>,
+}
+
+/// Everything the Texting screen (and any API caller) needs, in one read.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WalletSummary {
+    pub mode: String,
+    pub mode_label: String,
+    pub balance: i64,
+    /// The plan's monthly grant: -1 unlimited, 0 none, N credits.
+    pub monthly_grant: i64,
+    pub unlimited: bool,
+    pub rollover_cap: i64,
+    pub this_month_used: i64,
+    pub granted_this_month: i64,
+    pub next_grant_at: String,
+    /// What the next monthly grant will add if nothing is spent in between.
+    pub next_grant_amount: i64,
+    pub period: String,
+    pub plan_name: String,
+    pub own_key_connected: bool,
+    pub platform_ready: bool,
+    pub can_text: bool,
+    /// The plain sentence shown instead of a text when this workspace cannot send one.
+    pub refusal: Option<String>,
+    pub last_charged_at: Option<DateTime<Utc>>,
+    pub recent: Vec<LedgerLine>,
+}
+
+/// Read the wallet: catch up the monthly grant, then report balance, usage, the grant, the cap and
+/// whether the workspace can text right now.
+pub async fn wallet_summary(
+    pool: &PgPool,
+    account_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<WalletSummary, String> {
+    if let Err(e) = ensure_monthly_grant(pool, account_id, now).await {
+        tracing::warn!(error = %e, "monthly SMS credit grant could not be applied on read");
+    }
+
+    let row: Option<(String, i32)> =
+        sqlx::query_as("SELECT sms_mode, credits_balance FROM accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("wallet read failed: {e}"))?;
+    let (mode, balance) = row.unwrap_or_else(|| ("credits".to_string(), 0));
+
+    let grant = plan_monthly_grant(pool, account_id).await?;
+    let unlimited = grant < 0;
+    let cap = rollover_cap(grant);
+    let period = period_of(now);
+    let month_start_at = month_start(now);
+
+    let this_month_used: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(-SUM(amount), 0)::bigint FROM credit_transactions
+          WHERE account_id = $1 AND action = $2 AND created_at >= $3",
+    )
+    .bind(account_id)
+    .bind(SEND_ACTION)
+    .bind(month_start_at)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("usage read failed: {e}"))?;
+
+    let granted_this_month: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(amount), 0)::bigint FROM credit_transactions
+          WHERE account_id = $1 AND action = $2 AND reference_id = $3",
+    )
+    .bind(account_id)
+    .bind(GRANT_ACTION)
+    .bind(&period)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("grant read failed: {e}"))?;
+
+    let own_key_connected = has_own_key(pool, account_id).await?;
+    let platform_ready = platform_sender(pool).await.is_ok();
+    let plan_name = crate::features::plan_tier_name(pool, account_id)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "Unknown".to_string());
+
+    let next_grant_amount = if grant > 0 {
+        std::cmp::min(grant, (cap - balance as i64).max(0))
+    } else {
+        0
+    };
+
+    // Can this workspace text right now? and if not, the one plain sentence it reads instead.
+    let (can_text, refusal) = if mode == "own_key" {
+        if own_key_connected {
+            (true, None)
+        } else {
+            (false, Some(NO_KEY_SENTENCE.to_string()))
+        }
+    } else if !platform_ready {
+        (false, Some(PLATFORM_NOT_READY_SENTENCE.to_string()))
+    } else if unlimited || balance >= SMS_COST {
+        (true, None)
+    } else {
+        (false, Some(NO_CREDITS_SENTENCE.to_string()))
+    };
+
+    let last_charged_at: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT max(created_at) FROM credit_transactions WHERE account_id = $1 AND action = $2",
+    )
+    .bind(account_id)
+    .bind(SEND_ACTION)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("last send read failed: {e}"))?;
+
+    let recent_rows: Vec<(DateTime<Utc>, String, i32, i32, Option<String>)> = sqlx::query_as(
+        "SELECT created_at, action, amount, balance_after, description
+           FROM credit_transactions
+          WHERE account_id = $1 AND action IN ($2, $3, $4)
+          ORDER BY created_at DESC
+          LIMIT 8",
+    )
+    .bind(account_id)
+    .bind(GRANT_ACTION)
+    .bind(SEND_ACTION)
+    .bind(REFUND_ACTION)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| format!("ledger read failed: {e}"))?;
+
+    let recent = recent_rows
+        .into_iter()
+        .map(
+            |(created_at, action, amount, balance_after, description)| LedgerLine {
+                created_at,
+                action,
+                amount,
+                balance_after,
+                description,
+            },
+        )
+        .collect();
+
+    let mode_enum = if mode == "own_key" {
+        PayMode::OwnKey
+    } else {
+        PayMode::Credits
+    };
+
+    Ok(WalletSummary {
+        mode: mode_enum.as_str().to_string(),
+        mode_label: mode_enum.label().to_string(),
+        balance: balance as i64,
+        monthly_grant: grant,
+        unlimited,
+        rollover_cap: cap,
+        this_month_used,
+        granted_this_month,
+        next_grant_at: next_grant_at(now).to_rfc3339(),
+        next_grant_amount,
+        period,
+        plan_name,
+        own_key_connected,
+        platform_ready,
+        can_text,
+        refusal,
+        last_charged_at,
+        recent,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn periods_roll_over_the_year_end() {
+        assert_eq!(next_period("2026-12").as_deref(), Some("2027-01"));
+        assert_eq!(next_period("2026-01").as_deref(), Some("2026-02"));
+        assert_eq!(next_period("bad"), None);
+    }
+
+    #[test]
+    fn period_is_utc_month() {
+        let t = Utc
+            .with_ymd_and_hms(2026, 12, 25, 23, 59, 59)
+            .single()
+            .unwrap();
+        assert_eq!(period_of(t), "2026-12");
+        let n = Utc.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).single().unwrap();
+        assert_eq!(next_grant_at(t), n);
+    }
+
+    #[test]
+    fn cap_is_two_months_of_grant() {
+        assert_eq!(rollover_cap(100), 200);
+        assert_eq!(rollover_cap(-1), 0);
+        assert_eq!(rollover_cap(0), 0);
+    }
+}

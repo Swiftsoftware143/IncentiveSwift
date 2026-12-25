@@ -64,6 +64,7 @@ pub mod surfaces_handler;
 pub mod tier_handler;
 pub mod viral_handler;
 
+pub mod sms_credits_handler;
 pub mod sms_handler;
 
 pub mod business_handler;
