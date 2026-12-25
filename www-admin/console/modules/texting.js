@@ -215,7 +215,7 @@ const TextingView = () => {
     }
     try {
       const r = await API.post('/admin/sms/credits/add', { account_id: accountId, amount, note: note || null });
-      st.addMsg = 'Added ' + fmtNum(r.amount) + ' ' + plural(r.amount, 'credit', 'credits') +
+      st.addMsg = 'Added ' + fmtNum(r.amount) + ' ' + (r.amount === 1 ? 'credit' : 'credits') +
         ' — the balance is now ' + fmtNum(r.balance_after) + '.';
       if (amtEl) amtEl.value = '';
       if (noteEl) noteEl.value = '';
