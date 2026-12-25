@@ -1965,6 +1965,12 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li>Workspaces on their <strong>own Telnyx account</strong> get no alert &mdash; their texts are on their own bill, so there is no IncentiveSwift balance to run low.</li>
       <li><strong>Operator view:</strong> the Texting screen lists every workspace below its threshold (balance, threshold and plan), so support can see who is about to run out.</li>
     </ul>
+    <h3>Rollover-cap alert</h3>
+    <ul>
+      <li>Unused credits roll over, but never past <strong>two months&rsquo; grant</strong>. When a new month&rsquo;s grant arrives and the balance is already at that cap, the grant adds nothing &mdash; the ledger records a 0-credit line so the month is still accounted for.</li>
+      <li>The owner is told <strong>once for that month</strong>: the Texting screen shows a banner (&ldquo;This month&rsquo;s grant added nothing: your balance is already at the NN-credit cap&rdquo;) and one email goes out when the grant is dropped. The wording can be edited under <strong>Email Templates</strong>, type <code>sms_cap_hit</code>.</li>
+      <li>Buying a pack is <strong>never</strong> capped, so a top-up always lands; spending credits frees room for next month&rsquo;s grant.</li>
+    </ul>
     <h3>Operator: applying the monthly grant</h3>
     <ul>
       <li>The grant applies itself the first time a workspace opens this screen or sends a text, and it catches up every month it missed &mdash; so a month is never lost. <strong>Run monthly grant now</strong> on the screen applies it for every workspace at once.</li>

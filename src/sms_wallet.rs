@@ -83,6 +83,15 @@ pub fn low_balance_banner(balance: i64) -> String {
     }
 }
 
+/// The rollover-cap banner sentence (kanban t_96097172): this month's grant added nothing because
+/// the balance was already at the 2-month cap. One constant, so the API, the console and the email
+/// say the same thing. Names no provider — the reader's own account is the alternative.
+pub fn cap_hit_banner(cap: i64) -> String {
+    format!(
+        "This month's grant added nothing: your balance is already at the {cap}-credit cap (two months of credits). Spend some texts and next month's grant will fit."
+    )
+}
+
 /// Telnyx host. Overridable ONLY by the process environment (`TELNYX_API_BASE`) so a proof harness
 /// can point the one outbound transport at a stub without a code change; production leaves it unset.
 pub fn telnyx_messages_url() -> String {
@@ -271,6 +280,18 @@ pub async fn ensure_monthly_grant(
         tx.commit()
             .await
             .map_err(|e| format!("grant commit failed: {e}"))?;
+
+        // A grant that inserted a ZERO-credit row was dropped at the rollover cap (kanban
+        // t_96097172). Tell the owner once for this period — the ledger row alone is only read by
+        // somebody who opens the screen. After the commit, and best-effort: an alert must never
+        // fail a grant.
+        if inserted.is_some() && delta == 0 {
+            if let Err(e) =
+                maybe_alert_cap_hit(pool, account_id, &period, balance as i64, grant, cap).await
+            {
+                tracing::warn!(account_id = %account_id, error = %e, "rollover-cap alert failed");
+            }
+        }
     }
 
     Ok(added)
@@ -666,6 +687,65 @@ pub async fn maybe_alert_low_balance(
     Ok(true)
 }
 
+/// Fire the once-per-period ROLLOVER-CAP email (kanban t_96097172).
+///
+/// Called from [`ensure_monthly_grant`] at the exact moment a 0-credit grant row is inserted: the
+/// month's credits were granted on paper and dropped because the balance was already at the
+/// 2-month cap. The insert is itself once per account per month (the partial unique index), and
+/// the `sms_cap_alert_period` claim below is the second lock — only the call that changed the row
+/// sends, so a read racing the grant can never mail twice.
+///
+/// BYO-key mode is not alerted: its balance is untouched by the grant and the cap is irrelevant.
+/// Returns true when THIS call sent the email.
+pub async fn maybe_alert_cap_hit(
+    pool: &PgPool,
+    account_id: Uuid,
+    period: &str,
+    balance: i64,
+    grant: i64,
+    cap: i64,
+) -> Result<bool, String> {
+    if account_mode(pool, account_id).await? != "credits" {
+        return Ok(false);
+    }
+    let claimed: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE accounts
+            SET sms_cap_alert_period = $2, updated_at = now()
+          WHERE id = $1 AND (sms_cap_alert_period IS DISTINCT FROM $2)
+          RETURNING id",
+    )
+    .bind(account_id)
+    .bind(period)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("cap-alert claim failed: {e}"))?;
+
+    if claimed.is_none() {
+        return Ok(false);
+    }
+
+    let (to, name): (String, Option<String>) =
+        sqlx::query_as("SELECT email, name FROM accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| format!("cap-alert recipient read failed: {e}"))?;
+
+    let vars = serde_json::json!({
+        "name": name.unwrap_or_default(),
+        "balance": balance,
+        "grant": grant,
+        "cap": cap,
+        "period": period,
+    });
+    if let Err(e) =
+        crate::email::send_template_email(pool, Some(account_id), &to, "sms_cap_hit", &vars).await
+    {
+        tracing::warn!(account_id = %account_id, error = %e, "rollover-cap SMS alert email failed");
+    }
+    Ok(true)
+}
+
 // ── assigned numbers (number pass-over, kanban t_3695b751) ──────────────────────────────────────
 
 /// A phone number the operator bought on the fleet Telnyx account and assigned to a workspace. It
@@ -960,6 +1040,11 @@ pub struct WalletSummary {
     pub below_threshold: bool,
     /// The exact banner sentence when [`Self::below_threshold`], else `None`.
     pub low_balance_banner: Option<String>,
+    /// This month's monthly grant hit the 2-month rollover cap (a 0-credit grant row): the month's
+    /// credits were granted on paper and added nothing (kanban t_96097172).
+    pub cap_hit_this_period: bool,
+    /// The exact cap sentence when [`Self::cap_hit_this_period`], else `None`.
+    pub cap_hit_banner: Option<String>,
     pub last_charged_at: Option<DateTime<Utc>>,
     pub recent: Vec<LedgerLine>,
 }
@@ -1001,6 +1086,24 @@ pub async fn wallet_summary(
         mode == "credits" && !unlimited && balance >= 1 && balance as i64 <= alert_threshold;
     let low_balance_banner = if below_threshold {
         Some(low_balance_banner(balance as i64))
+    } else {
+        None
+    };
+
+    // Did THIS month's grant get dropped at the rollover cap? The ledger says so: the grant row for
+    // this period carries amount = 0 (kanban t_96097172).
+    let cap_hit_this_period: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM credit_transactions
+                        WHERE account_id = $1 AND action = $2 AND reference_id = $3 AND amount = 0)",
+    )
+    .bind(account_id)
+    .bind(GRANT_ACTION)
+    .bind(&period)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("cap-hit read failed: {e}"))?;
+    let cap_hit_banner = if cap_hit_this_period && mode == "credits" && cap > 0 {
+        Some(cap_hit_banner(cap))
     } else {
         None
     };
@@ -1131,6 +1234,8 @@ pub async fn wallet_summary(
         alert_threshold_override: alert_override,
         below_threshold,
         low_balance_banner,
+        cap_hit_this_period,
+        cap_hit_banner,
         last_charged_at,
         recent,
     })

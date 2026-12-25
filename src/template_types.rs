@@ -97,6 +97,10 @@ pub const ACCOUNT_MAILS: &[(&str, &str)] = &[
         "Low text-message credit balance (SMS wallet, sent once a month when the balance first crosses the alert threshold)",
     ),
     (
+        "sms_cap_hit",
+        "Text-credit rollover cap reached (SMS wallet, sent once a month when the monthly grant adds nothing because the balance is at the 2-month cap)",
+    ),
+    (
         "branding_preview",
         "Email branding preview (the sample a workspace sends itself)",
     ),

@@ -206,6 +206,10 @@ const TextingView = () => {
       <div class="text-base font-semibold" data-texting-low-balance-sentence>${D.low_balance_banner}</div>
     </div>`}
 
+    ${D && D.cap_hit_banner && html`<div class="card mb-4" data-texting-cap-hit style="border-left:4px solid #f59e0b">
+      <div class="text-base font-semibold" data-texting-cap-hit-sentence>${D.cap_hit_banner}</div>
+    </div>`}
+
     ${D && mode === 'credits' && html`<div class="card mb-4" data-texting-threshold>
       <h2 class="text-lg font-semibold">Low-balance alert</h2>
       <p class="text-sm text-gray-600 mt-1">Warn when the balance reaches <strong>${fmtNum(D.alert_threshold)}</strong> ${plural(D.alert_threshold, 'credit', 'credits')}${D.alert_threshold_override != null ? ' (your setting)' : ' (default: 20% of the monthly grant, or 10 credits with no grant)'}. You get the banner above and at most one email a month.</p>

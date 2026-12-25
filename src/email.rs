@@ -314,6 +314,9 @@ fn get_default_subject(template_type: &str, app_name: &str) -> String {
         // once per monthly period when a credits-mode workspace first crosses its alert threshold.
         // Named for the two things the owner must see: the wallet is low, and it is text credits.
         "sms_low_balance" => format!("Low text-message credit balance — {app_name}"),
+        // The SMS wallet's rollover-cap alert (kanban t_96097172): the month's grant was dropped
+        // because the balance was already at the two-month cap.
+        "sms_cap_hit" => format!("Your text credits hit the rollover cap — {app_name}"),
         _ => format!("{} Notification", app_name),
     }
 }
@@ -782,6 +785,35 @@ async fn send_inline(
             );
             Ok((
                 format!("Low text-message credit balance — {app_name}"),
+                body,
+                html_body,
+            ))
+        }
+        // The SMS wallet's ROLLOVER-CAP alert (kanban t_96097172). Reached when no stored
+        // `sms_cap_hit` row exists. Sent once per monthly period, at the moment the month's grant
+        // was dropped at the 2-month cap. Never names the platform's provider.
+        "sms_cap_hit" => {
+            let balance = vars.get("balance").and_then(|v| v.as_i64()).unwrap_or(0);
+            let cap = vars.get("cap").and_then(|v| v.as_i64()).unwrap_or(0);
+            let grant = vars.get("grant").and_then(|v| v.as_i64()).unwrap_or(0);
+            let body = format!(
+                "Hi {name},\n\nThis month's {grant} text credits were not added: your balance ({balance}) is already at the {cap}-credit cap, which is two months of credits.\n\nSpend some texts and next month's grant will fit. You will not get this message again for this month.\n\n- The {app_name} Team",
+                name = name,
+                balance = balance,
+                cap = cap,
+                grant = grant,
+                app_name = app_name,
+            );
+            let safe_name = esc(name);
+            let html_body = format!(
+                "<html><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#333\">\
+                 <p>Hi {safe_name},</p>\
+                 <p>This month's <strong>{grant} text credits</strong> were not added: your balance (<strong>{balance}</strong>) is already at the <strong>{cap}-credit cap</strong>, which is two months of credits.</p>\
+                 <p>Spend some texts and next month's grant will fit.</p>\
+                 <p style=\"font-size:13px;color:#9ca3af\">You will not get this message again for this month.<br>- The {app_name} Team</p></body></html>"
+            );
+            Ok((
+                format!("Your text credits hit the rollover cap — {app_name}"),
                 body,
                 html_body,
             ))
