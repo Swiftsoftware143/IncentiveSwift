@@ -797,7 +797,7 @@ async fn send_inline(
             let cap = vars.get("cap").and_then(|v| v.as_i64()).unwrap_or(0);
             let grant = vars.get("grant").and_then(|v| v.as_i64()).unwrap_or(0);
             let body = format!(
-                "Hi {name},\n\nThis month's {grant} text credits were not added: your balance ({balance}) is already at the {cap}-credit cap, which is two months of credits.\n\nSpend some texts and next month's grant will fit. You will not get this message again for this month.\n\n- The {app_name} Team",
+                "Hi {name},\n\nThis month's {grant} text credits were not added: your balance ({balance}) is already at or above the {cap}-credit cap, which is two months of credits.\n\nSpend some texts and next month's grant will fit. You will not get this message again for this month.\n\n- The {app_name} Team",
                 name = name,
                 balance = balance,
                 cap = cap,
@@ -808,7 +808,7 @@ async fn send_inline(
             let html_body = format!(
                 "<html><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#333\">\
                  <p>Hi {safe_name},</p>\
-                 <p>This month's <strong>{grant} text credits</strong> were not added: your balance (<strong>{balance}</strong>) is already at the <strong>{cap}-credit cap</strong>, which is two months of credits.</p>\
+                 <p>This month's <strong>{grant} text credits</strong> were not added: your balance (<strong>{balance}</strong>) is already at or above the <strong>{cap}-credit cap</strong>, which is two months of credits.</p>\
                  <p>Spend some texts and next month's grant will fit.</p>\
                  <p style=\"font-size:13px;color:#9ca3af\">You will not get this message again for this month.<br>- The {app_name} Team</p></body></html>"
             );

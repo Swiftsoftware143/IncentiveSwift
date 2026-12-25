@@ -93,7 +93,7 @@ pub fn low_balance_banner(balance: i64) -> String {
 /// say the same thing. Names no provider — the reader's own account is the alternative.
 pub fn cap_hit_banner(cap: i64) -> String {
     format!(
-        "This month's grant added nothing: your balance is already at the {cap}-credit cap (two months of credits). Spend some texts and next month's grant will fit."
+        "This month's grant added nothing: your balance is already at or above the {cap}-credit cap (two months of credits). Spend some texts and next month's grant will fit."
     )
 }
 
@@ -171,6 +171,20 @@ pub fn rollover_cap(grant: i64) -> i64 {
     }
 }
 
+/// The balance after one monthly grant: it may top a balance UP to the rollover cap, and it must
+/// never pull one DOWN.
+///
+/// A balance can legitimately sit ABOVE the cap — an operator's admin grant
+/// ([`admin_grant_credits`]) and a credit-pack purchase are both outside the rollover rule. The
+/// old `min(balance + grant, cap)` clamped those down to the cap, so the monthly grant silently
+/// destroyed credits the operator had just given (measured live: a 10,000-credit admin grant was
+/// cut to the 1,000-credit cap the moment the workspace next opened the Texting screen, kanban
+/// t_36c4cedb). `max(balance, ..)` keeps a grant that fits at the cap and a balance above it
+/// exactly where it is.
+pub fn granted_balance(balance: i64, grant: i64, cap: i64) -> i64 {
+    std::cmp::max(balance, std::cmp::min(balance + grant, cap))
+}
+
 // ── the monthly grant ────────────────────────────────────────────────────────────────────────────
 
 /// Credit every monthly grant that is due and not yet recorded, up to and including `now`'s month.
@@ -242,7 +256,7 @@ pub async fn ensure_monthly_grant(
                 .await
                 .map_err(|e| format!("grant balance read failed: {e}"))?;
 
-        let new_balance = std::cmp::min(balance as i64 + grant, cap);
+        let new_balance = granted_balance(balance as i64, grant, cap);
         let delta = (new_balance - balance as i64).max(0) as i32;
         let description = if delta > 0 {
             format!(
@@ -250,7 +264,7 @@ pub async fn ensure_monthly_grant(
             )
         } else {
             format!(
-                "Monthly text-message credits for {period}: {grant} granted, but the balance is already at the {cap} rollover cap, so nothing was added."
+                "Monthly text-message credits for {period}: {grant} granted, but the balance is already at or above the {cap} rollover cap, so nothing was added."
             )
         };
 
@@ -1463,13 +1477,18 @@ pub async fn admin_grant_credits(
     admin_email: &str,
     note: &str,
 ) -> Result<i32, String> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| format!("admin grant tx failed: {e}"))?;
+
     let new_balance: i32 = sqlx::query_scalar(
         "UPDATE accounts SET credits_balance = credits_balance + $1, updated_at = now() \
          WHERE id = $2 RETURNING credits_balance",
     )
     .bind(amount)
     .bind(account_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(|e| format!("admin grant balance write failed: {e}"))?
     .ok_or_else(|| "no such account".to_string())?;
@@ -1496,9 +1515,13 @@ pub async fn admin_grant_credits(
     .bind(ADMIN_GRANT_ACTION)
     .bind(admin_account_id.to_string())
     .bind(&description)
-    .execute(pool)
+    .execute(&mut *tx)
     .await
     .map_err(|e| format!("admin grant ledger write failed: {e}"))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| format!("admin grant commit failed: {e}"))?;
 
     Ok(new_balance)
 }
@@ -1675,6 +1698,20 @@ mod tests {
         assert_eq!(rollover_cap(100), 200);
         assert_eq!(rollover_cap(-1), 0);
         assert_eq!(rollover_cap(0), 0);
+    }
+
+    #[test]
+    fn monthly_grant_tops_up_to_the_cap_and_never_clamps_down() {
+        // A fresh wallet gets the grant whole.
+        assert_eq!(granted_balance(0, 500, 1000), 500);
+        // A balance that almost fills the cap is topped up exactly to it.
+        assert_eq!(granted_balance(900, 500, 1000), 1000);
+        // A balance already at the cap gains nothing and loses nothing.
+        assert_eq!(granted_balance(1000, 500, 1000), 1000);
+        // An operator admin grant (or a pack purchase) may sit ABOVE the cap; the monthly grant
+        // must leave it alone — not cut it back to the cap (kanban t_36c4cedb).
+        assert_eq!(granted_balance(10_000, 500, 1000), 10_000);
+        assert_eq!(granted_balance(1200, 500, 1000), 1200);
     }
 
     #[test]
