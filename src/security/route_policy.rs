@@ -1027,6 +1027,7 @@ mod tests {
             "/api/v1/sms/credits/packs/checkout",
             "/api/v1/admin/sms/credits",
             "/api/v1/admin/sms/credits/run-grants",
+            "/api/v1/admin/sms/credits/add",
             "/api/v1/admin/sms/numbers",
             "/api/v1/admin/sms/numbers/some-id",
             "/api/v1/auth/me",

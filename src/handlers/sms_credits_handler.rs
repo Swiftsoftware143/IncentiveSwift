@@ -7,6 +7,7 @@
 //!                                          public key, so its inbound replies verify (t_09bcb6fd)
 //!   POST /api/v1/sms/webhook-key/fetch   — read that public key from Telnyx with the stored key
 //!   POST /api/v1/admin/sms/credits/run-grants — apply this month's plan grant for every workspace
+//!   POST /api/v1/admin/sms/credits/add    — operator adds credits to any account (admin grant)
 //!
 //! All the arithmetic lives in `crate::sms_wallet` (the one send path charges from there too), so
 //! the screen can never show a balance the sender would not honour.
@@ -127,6 +128,81 @@ pub async fn admin_run_sms_grants(
         "accounts_skipped_no_grant": skipped,
         "credits_added": credits_added,
         "failures": failures,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminGrantInput {
+    /// The account to credit (a workspace UUID).
+    pub account_id: String,
+    /// Whole positive number of credits to add.
+    pub amount: i64,
+    /// Optional operator note — the "why" recorded on the ledger row.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// POST /api/v1/admin/sms/credits/add — the operator adds credits to any account by hand.
+///
+/// Recorded in `credit_transactions` under [`sms_wallet::ADMIN_GRANT_ACTION`] — distinct from the
+/// monthly grant and NOT subject to the 2x rollover cap (the operator decided the number, so
+/// nothing is silently dropped). Audited: the row carries who (the operator's account id + email),
+/// when (`created_at`), why (the note) and how much (`amount`). The `/api/v1/admin/*` surface guard
+/// refuses non-admins 403; a zero/negative amount is refused with one plain sentence.
+pub async fn admin_add_sms_credits(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(body): Json<AdminGrantInput>,
+) -> Result<Json<Value>, AppError> {
+    // Defence in depth: the operator-surface middleware already refuses non-admins, but the write
+    // must never rely on the guard alone (the sibling handler beside it checks the role too).
+    if !crate::security::auth::is_platform_admin(&auth.role) {
+        return Err(AppError::Forbidden("Admin role required".to_string()));
+    }
+    let account_id = Uuid::parse_str(body.account_id.trim())
+        .map_err(|_| AppError::BadRequest("That account does not exist.".to_string()))?;
+    if body.amount <= 0 {
+        return Err(AppError::BadRequest(
+            "Amount must be a whole number greater than zero.".to_string(),
+        ));
+    }
+    if body.amount > 1_000_000 {
+        return Err(AppError::BadRequest(
+            "Amount must be 1,000,000 credits or fewer.".to_string(),
+        ));
+    }
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM accounts WHERE id = $1)")
+        .bind(account_id)
+        .fetch_one(&state.db)
+        .await?;
+    if !exists {
+        return Err(AppError::BadRequest(
+            "That account does not exist.".to_string(),
+        ));
+    }
+
+    let admin_account_id = Uuid::parse_str(&auth.account_id)
+        .map_err(|_| AppError::Forbidden("Admin role required".to_string()))?;
+    let note = body.note.unwrap_or_default();
+    // Bound the note so an accidental paste cannot bloat the ledger row.
+    let note: String = note.trim().chars().take(500).collect();
+    let new_balance = sms_wallet::admin_grant_credits(
+        &state.db,
+        account_id,
+        body.amount as i32,
+        admin_account_id,
+        &auth.email,
+        &note,
+    )
+    .await
+    .map_err(AppError::Internal)?;
+
+    Ok(Json(json!({
+        "success": true,
+        "account_id": account_id.to_string(),
+        "amount": body.amount,
+        "balance_after": new_balance,
+        "action": sms_wallet::ADMIN_GRANT_ACTION,
     })))
 }
 

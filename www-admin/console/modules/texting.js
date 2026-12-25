@@ -51,7 +51,7 @@ const capSentence = (w) => {
 };
 
 const TextingView = () => {
-  const st = viewState('texting', { data: null, packs: null, busy: false, msg: '', err: '', thrMsg: '', thrErr: '', whMsg: '', whErr: '', adminList: null, adminErr: '' });
+  const st = viewState('texting', { data: null, packs: null, busy: false, msg: '', err: '', thrMsg: '', thrErr: '', whMsg: '', whErr: '', adminList: null, adminErr: '', addMsg: '', addErr: '' });
   if (!st._loaded) { st._loaded = true; load(); }
 
   async function load() {
@@ -192,6 +192,38 @@ const TextingView = () => {
       st.adminErr = 'Could not load workspace balances: ' + ((e && e.message) || e);
     }
     renderApp();
+  }
+
+  // Operator: add credits to any workspace by hand (admin grant). Recorded under its own ledger
+  // action, separate from the monthly grant and never subject to the rollover cap.
+  async function addCredits() {
+    if (st.busy) return;
+    st.busy = true; st.addMsg = ''; st.addErr = ''; renderApp();
+    const acctEl = document.querySelector('[data-texting-add-account]');
+    const amtEl = document.querySelector('[data-texting-add-amount]');
+    const noteEl = document.querySelector('[data-texting-add-note]');
+    const accountId = acctEl ? acctEl.value : '';
+    const amount = Number(amtEl ? amtEl.value.trim() : '');
+    const note = noteEl ? noteEl.value.trim() : '';
+    if (!accountId) {
+      st.addErr = 'Pick a workspace to credit.';
+      st.busy = false; renderApp(); return;
+    }
+    if (!Number.isInteger(amount) || amount <= 0) {
+      st.addErr = 'Enter a whole number of credits greater than zero.';
+      st.busy = false; renderApp(); return;
+    }
+    try {
+      const r = await API.post('/admin/sms/credits/add', { account_id: accountId, amount, note: note || null });
+      st.addMsg = 'Added ' + fmtNum(r.amount) + ' ' + plural(r.amount, 'credit', 'credits') +
+        ' — the balance is now ' + fmtNum(r.balance_after) + '.';
+      if (amtEl) amtEl.value = '';
+      if (noteEl) noteEl.value = '';
+      await loadAdminBalances();
+    } catch (e) {
+      st.addErr = 'Could not add credits: ' + ((e && e.message) || e);
+    }
+    st.busy = false; renderApp();
   }
 
   const D = st.data;
@@ -351,6 +383,31 @@ const TextingView = () => {
             </table>`}
         <div class="text-xs text-gray-500 mt-2" data-texting-admin-count>${fmtNum(st.adminList.accounts_below_threshold)} of ${fmtNum(st.adminList.total_accounts)} workspace(s) below threshold.</div>
       ` : ''}
+    </div>`}
+
+    ${D && isOperatorSession() && html`<div class="card mb-4" data-texting-operator-add>
+      <h2 class="text-lg font-semibold">Operator — add credits to an account</h2>
+      <p class="text-sm text-gray-600 mt-1">Add text credits to any workspace by hand. Recorded as an admin grant &mdash; separate from the monthly grant and never subject to the rollover cap.</p>
+      <div class="flex flex-wrap gap-2 items-end mt-2">
+        <label class="text-xs text-gray-600 flex flex-col">
+          <span>Workspace</span>
+          <select class="border rounded px-2 py-1 text-sm" style="max-width:24rem" data-texting-add-account>
+            <option value="">Choose a workspace&hellip;</option>
+            ${st.adminList && st.adminList.accounts ? st.adminList.accounts.map(a => html`<option value=${a.id}>${a.name || '(unnamed)'} &mdash; ${a.email} (${fmtNum(a.credits_balance)} credits)</option>`) : ''}
+          </select>
+        </label>
+        <label class="text-xs text-gray-600 flex flex-col">
+          <span>Credits to add</span>
+          <input type="number" min="1" step="1" class="border rounded px-2 py-1 text-sm" style="max-width:8rem" data-texting-add-amount />
+        </label>
+        <label class="text-xs text-gray-600 flex flex-col">
+          <span>Note (why)</span>
+          <input type="text" class="border rounded px-2 py-1 text-sm" style="min-width:16rem" placeholder="e.g. support refund" autocomplete="off" data-texting-add-note />
+        </label>
+        <button class="btn btn-sm btn-primary" disabled=${st.busy} data-texting-add-credits onClick=${addCredits}>Add credits</button>
+      </div>
+      ${st.addMsg && html`<div class="text-sm text-green-700 mt-2" data-texting-add-msg>${st.addMsg}</div>`}
+      ${st.addErr && html`<div class="text-sm text-red-600 mt-2" data-texting-add-err>${st.addErr}</div>`}
     </div>`}
 
     ${D && html`<div class="card" data-texting-recent>

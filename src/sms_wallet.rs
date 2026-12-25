@@ -36,6 +36,11 @@ pub const ROLLOVER_CAP_MONTHS: i32 = 2;
 pub const GRANT_ACTION: &str = "sms_credit_grant";
 pub const SEND_ACTION: &str = "sms_send";
 pub const REFUND_ACTION: &str = "sms_refund";
+/// The ledger action for an operator's manual credit grant (admin adds credits to any account).
+/// Distinct from [`GRANT_ACTION`] (the monthly grant) and [`PURCHASE_ACTION`] (a paid pack) on
+/// purpose: it is an audited admin grant (who/when/why/amount) and is NOT subject to the 2x
+/// rollover cap — the operator decided the number, so nothing is silently dropped.
+pub const ADMIN_GRANT_ACTION: &str = "sms_credit_admin_grant";
 
 /// The plain refusal when a credits-mode wallet is empty. ONE constant so the API, the send path
 /// and the console screen print the same sentence. The wording is the card's (t_3695b751).
@@ -1442,6 +1447,60 @@ pub async fn complete_credit_pack_session(
         "SMS credit pack purchased"
     );
     Ok(Some("credit_pack_completed"))
+}
+
+/// Add `amount` credits to `account_id` on the operator's authority, with NO rollover cap.
+///
+/// One statement returns the new balance so the ledger row it writes is always consistent with the
+/// balance it records (`balance_after`), exactly like a credit-pack purchase. The operator's
+/// identity is recorded as the reference (their account id) and their email inside the description,
+/// so the row answers who / when / why / how much on its own.
+pub async fn admin_grant_credits(
+    pool: &PgPool,
+    account_id: Uuid,
+    amount: i32,
+    admin_account_id: Uuid,
+    admin_email: &str,
+    note: &str,
+) -> Result<i32, String> {
+    let new_balance: i32 = sqlx::query_scalar(
+        "UPDATE accounts SET credits_balance = credits_balance + $1, updated_at = now() \
+         WHERE id = $2 RETURNING credits_balance",
+    )
+    .bind(amount)
+    .bind(account_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("admin grant balance write failed: {e}"))?
+    .ok_or_else(|| "no such account".to_string())?;
+
+    let note = note.trim();
+    let description = if note.is_empty() {
+        format!(
+            "Admin credit grant by {admin_email}: {amount} text credit(s) added. Balance is now {new_balance}."
+        )
+    } else {
+        format!(
+            "Admin credit grant by {admin_email}: {amount} text credit(s) added — {note}. Balance is now {new_balance}."
+        )
+    };
+
+    sqlx::query(
+        "INSERT INTO credit_transactions \
+            (account_id, amount, balance_after, action, reference_type, reference_id, description) \
+         VALUES ($1, $2, $3, $4, 'admin_grant', $5, $6)",
+    )
+    .bind(account_id)
+    .bind(amount)
+    .bind(new_balance)
+    .bind(ADMIN_GRANT_ACTION)
+    .bind(admin_account_id.to_string())
+    .bind(&description)
+    .execute(pool)
+    .await
+    .map_err(|e| format!("admin grant ledger write failed: {e}"))?;
+
+    Ok(new_balance)
 }
 
 /// Create a one-off Stripe checkout for a credit pack. Returns `checkout_url` on success, or an
