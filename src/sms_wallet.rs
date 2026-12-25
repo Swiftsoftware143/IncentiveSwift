@@ -787,7 +787,11 @@ pub async fn wallet_summary(
     .map_err(|e| format!("grant read failed: {e}"))?;
 
     let own_key_connected = has_own_key(pool, account_id).await?;
-    let platform_ready = platform_sender(pool).await.is_ok();
+    // The platform credential belongs to an ADMIN workspace, so a tenant-scoped connection cannot
+    // see it: read it in the service scope (the scope the send path itself runs in). Without this
+    // every tenant's Texting screen read "not switched on" while the sender was in fact working.
+    let platform_ready =
+        crate::db::scope::service_scope(async { platform_sender(pool).await.is_ok() }).await;
     let plan_name = crate::features::plan_tier_name(pool, account_id)
         .await
         .ok()
