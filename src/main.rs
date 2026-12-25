@@ -1094,8 +1094,16 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
             get(handlers::sms_credits_handler::get_sms_credits),
         )
         .route(
+            "/api/v1/sms/credits/threshold",
+            put(handlers::sms_credits_handler::set_sms_alert_threshold),
+        )
+        .route(
             "/api/v1/sms/mode",
             put(handlers::sms_credits_handler::set_sms_mode),
+        )
+        .route(
+            "/api/v1/admin/sms/credits",
+            get(handlers::sms_credits_handler::admin_list_sms_credits),
         )
         .route(
             "/api/v1/admin/sms/credits/run-grants",

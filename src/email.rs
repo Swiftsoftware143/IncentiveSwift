@@ -310,6 +310,10 @@ fn get_default_subject(template_type: &str, app_name: &str) -> String {
         // in this subject; this default is only reached when a stored row exists with no subject of
         // its own, so it says the one thing that is always true.
         "storage_warning" => format!("Your mailbox is getting full — {app_name}"),
+        // The SMS wallet's low-balance alert (kanban t_3695b751 follow-on, David 2026-12-25). Sent
+        // once per monthly period when a credits-mode workspace first crosses its alert threshold.
+        // Named for the two things the owner must see: the wallet is low, and it is text credits.
+        "sms_low_balance" => format!("Low text-message credit balance — {app_name}"),
         _ => format!("{} Notification", app_name),
     }
 }
@@ -746,6 +750,41 @@ async fn send_inline(
                  <p style=\"font-size:13px;color:#9ca3af\">{safe_retention}<br>You will get at most one of these messages per storage level per month.<br>- The {app_name} Team</p></body></html>"
             );
             Ok((subject, text_body, html_body))
+        }
+        // The SMS wallet's low-balance alert (kanban t_3695b751 follow-on, David 2026-12-25).
+        // Reached when no stored `sms_low_balance` row exists (every install today). It carries the
+        // same sentence as the Texting screen banner and — like that banner — never names the
+        // platform's provider: the reader's alternative is their OWN account. Sent at most once per
+        // monthly period (the wallet's `sms_alert_sent_period` claim).
+        "sms_low_balance" => {
+            let balance = vars.get("balance").and_then(|v| v.as_i64()).unwrap_or(0);
+            let threshold = vars.get("threshold").and_then(|v| v.as_i64()).unwrap_or(0);
+            let credits_word = if balance == 1 {
+                "text credit"
+            } else {
+                "text credits"
+            };
+            let body = format!(
+                "Hi {name},\n\nYou have {balance} {credits_word} left.\n\nBuy a pack, connect your own account, or wait for next month's grant.\n\nYour low-balance alert is set to {threshold} credits, and you will get at most one of these messages a month.\n\n- The {app_name} Team",
+                name = name,
+                balance = balance,
+                credits_word = credits_word,
+                threshold = threshold,
+                app_name = app_name,
+            );
+            let safe_name = esc(name);
+            let html_body = format!(
+                "<html><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#333\">\
+                 <p>Hi {safe_name},</p>\
+                 <p>You have <strong>{balance} {credits_word}</strong> left.</p>\
+                 <p>Buy a pack, connect your own account, or wait for next month's grant.</p>\
+                 <p style=\"font-size:13px;color:#9ca3af\">Your low-balance alert is set to {threshold} credits, and you will get at most one of these messages a month.<br>- The {app_name} Team</p></body></html>"
+            );
+            Ok((
+                format!("Low text-message credit balance — {app_name}"),
+                body,
+                html_body,
+            ))
         }
         // The OPERATOR's copy of a LOCKED-OUT customer (2026-11-16). Reached when no stored template
         // row exists for the key — the row is seeded by

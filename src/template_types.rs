@@ -93,6 +93,10 @@ pub const ACCOUNT_MAILS: &[(&str, &str)] = &[
         "Storage reminder (50 / 75 / 99% of the mailbox allowance)",
     ),
     (
+        "sms_low_balance",
+        "Low text-message credit balance (SMS wallet, sent once a month when the balance first crosses the alert threshold)",
+    ),
+    (
         "branding_preview",
         "Email branding preview (the sample a workspace sends itself)",
     ),

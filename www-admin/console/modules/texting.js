@@ -51,7 +51,7 @@ const capSentence = (w) => {
 };
 
 const TextingView = () => {
-  const st = viewState('texting', { data: null, packs: null, busy: false, msg: '', err: '' });
+  const st = viewState('texting', { data: null, packs: null, busy: false, msg: '', err: '', thrMsg: '', thrErr: '', adminList: null, adminErr: '' });
   if (!st._loaded) { st._loaded = true; load(); }
 
   async function load() {
@@ -65,6 +65,7 @@ const TextingView = () => {
     try {
       st.packs = await API.get('/sms/credits/packs');
     } catch (e) { /* packs are best-effort; the wallet still renders */ }
+    if (isOperatorSession()) { try { st.adminList = await API.get('/admin/sms/credits'); } catch (e) { /* best-effort */ } }
     renderApp();
   }
 
@@ -116,6 +117,51 @@ const TextingView = () => {
     st.busy = false; renderApp();
   }
 
+  // The owner's own low-balance alert level. An empty input clears it back to the default.
+  async function saveThreshold() {
+    if (st.busy) return;
+    st.busy = true; st.thrMsg = ''; st.thrErr = ''; renderApp();
+    const el = document.querySelector('[data-texting-threshold-input]');
+    const raw = el ? el.value.trim() : '';
+    const val = raw === '' ? null : Number(raw);
+    if (val !== null && (!Number.isInteger(val) || val < 0)) {
+      st.thrErr = 'Enter a whole number of credits (0 or more), or clear the box for the default.';
+      st.busy = false; renderApp();
+      return;
+    }
+    try {
+      await API.put('/sms/credits/threshold', { threshold: val });
+      st.thrMsg = val === null ? 'Alert threshold reset to the default.' : 'Low-balance alert set to ' + fmtNum(val) + ' credits.';
+      await load();
+    } catch (e) {
+      st.thrErr = 'Could not save the alert threshold: ' + ((e && e.message) || e);
+    }
+    st.busy = false; renderApp();
+  }
+
+  async function resetThreshold() {
+    if (st.busy) return;
+    st.busy = true; st.thrMsg = ''; st.thrErr = ''; renderApp();
+    try {
+      await API.put('/sms/credits/threshold', { threshold: null });
+      st.thrMsg = 'Alert threshold reset to the default.';
+      await load();
+    } catch (e) {
+      st.thrErr = 'Could not reset the alert threshold: ' + ((e && e.message) || e);
+    }
+    st.busy = false; renderApp();
+  }
+
+  async function loadAdminBalances() {
+    try {
+      st.adminList = await API.get('/admin/sms/credits');
+      st.adminErr = '';
+    } catch (e) {
+      st.adminErr = 'Could not load workspace balances: ' + ((e && e.message) || e);
+    }
+    renderApp();
+  }
+
   const D = st.data;
   const mode = D ? D.mode : 'credits';
   const rows = D ? (D.recent || []) : [];
@@ -154,6 +200,29 @@ const TextingView = () => {
                 : html`<span class="text-xs text-gray-500">Connect your Telnyx key in <a class="underline" href="/integrations.html" data-texting-connect-key>Integrations</a> first.</span>`)}
         </div>
       </div>
+    </div>`}
+
+    ${D && D.low_balance_banner && html`<div class="card mb-4" data-texting-low-balance style="border-left:4px solid #f59e0b">
+      <div class="text-base font-semibold" data-texting-low-balance-sentence>${D.low_balance_banner}</div>
+    </div>`}
+
+    ${D && mode === 'credits' && html`<div class="card mb-4" data-texting-threshold>
+      <h2 class="text-lg font-semibold">Low-balance alert</h2>
+      <p class="text-sm text-gray-600 mt-1">Warn when the balance reaches <strong>${fmtNum(D.alert_threshold)}</strong> ${plural(D.alert_threshold, 'credit', 'credits')}${D.alert_threshold_override != null ? ' (your setting)' : ' (default: 20% of the monthly grant, or 10 credits with no grant)'}. You get the banner above and at most one email a month.</p>
+      <div class="flex flex-wrap gap-2 items-end mt-2">
+        <label class="text-xs text-gray-600 flex flex-col">
+          <span>Alert me at (credits)</span>
+          <input type="number" min="0" step="1" class="border rounded px-2 py-1 text-sm" style="max-width:10rem"
+                 value=${D.alert_threshold_override != null ? D.alert_threshold_override : D.alert_threshold}
+                 data-texting-threshold-input />
+        </label>
+        <button class="btn btn-sm btn-outline" disabled=${st.busy} data-texting-threshold-save onClick=${saveThreshold}>Save threshold</button>
+        ${D.alert_threshold_override != null
+          ? html`<button class="btn btn-sm btn-outline" disabled=${st.busy} data-texting-threshold-reset onClick=${resetThreshold}>Use default</button>`
+          : ''}
+      </div>
+      ${st.thrMsg && html`<div class="text-sm text-green-700 mt-1" data-texting-thr-msg>${st.thrMsg}</div>`}
+      ${st.thrErr && html`<div class="text-sm text-red-600 mt-1" data-texting-thr-err>${st.thrErr}</div>`}
     </div>`}
 
     ${D && html`<div class="card mb-4" data-texting-wallet>
@@ -204,6 +273,30 @@ const TextingView = () => {
       </div>
     </div>`}
 
+    ${D && isOperatorSession() && html`<div class="card mb-4" data-texting-operator-balances>
+      <h2 class="text-lg font-semibold">Operator — workspaces below their alert threshold</h2>
+      <p class="text-sm text-gray-600 mt-1">Every workspace in credits mode with a balance at or below its own alert threshold, live from the server.</p>
+      <div class="mt-2">
+        <button class="btn btn-sm btn-outline" disabled=${st.busy} data-texting-load-balances onClick=${loadAdminBalances}>Refresh</button>
+      </div>
+      ${st.adminErr && html`<div class="text-sm text-red-600 mt-2" data-texting-admin-err>${st.adminErr}</div>`}
+      ${st.adminList ? html`
+        ${st.adminList.accounts.filter(a => a.below_threshold).length === 0
+          ? html`<div class="text-sm text-gray-500 mt-2" data-texting-admin-none>No workspace is below its alert threshold right now.</div>`
+          : html`<table class="table w-full text-sm mt-3">
+              <thead><tr><th>Workspace</th><th>Plan</th><th>Mode</th><th>Balance</th><th>Threshold</th></tr></thead>
+              <tbody>${st.adminList.accounts.filter(a => a.below_threshold).map(a => html`<tr data-texting-admin-low>
+                <td>${a.name || '(unnamed)'}<div class="text-xs text-gray-500">${a.email}</div></td>
+                <td>${a.plan_name}</td>
+                <td>${a.sms_mode}</td>
+                <td data-texting-admin-balance>${fmtNum(a.credits_balance)}</td>
+                <td>${fmtNum(a.alert_threshold)}</td>
+              </tr>`)}</tbody>
+            </table>`}
+        <div class="text-xs text-gray-500 mt-2" data-texting-admin-count>${fmtNum(st.adminList.accounts_below_threshold)} of ${fmtNum(st.adminList.total_accounts)} workspace(s) below threshold.</div>
+      ` : ''}
+    </div>`}
+
     ${D && html`<div class="card" data-texting-recent>
       <h2 class="text-lg font-semibold mb-2">Recent credit activity</h2>
       ${rows.length === 0
@@ -229,11 +322,13 @@ register({
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   "texting": {
     title: "Texting",
-    desc: "How this workspace pays for text messages. Text with your own Telnyx account (their bill, credits untouched) or with IncentiveSwift credits — 1 credit per text, charged on the send. Each plan's monthly grant is set per plan, unused credits roll over but never past 2 months of grant, and an empty wallet refuses the next text with one plain sentence.",
+    desc: "How this workspace pays for text messages. Text with your own Telnyx account (their bill, credits untouched) or with IncentiveSwift credits — 1 credit per text, charged on the send. Each plan's monthly grant is set per plan, unused credits roll over but never past 2 months of grant, and an empty wallet refuses the next text with one plain sentence. A low-balance alert warns you (banner plus one email a month) when your credits reach a threshold you can set.",
     actions: [
       "See the current texting mode, balance and this month's usage",
       "Switch between IncentiveSwift credits and your own Telnyx account",
-      "See the next monthly grant date and the rollover cap"
+      "Set the low-balance alert threshold (or keep the default)",
+      "See the next monthly grant date and the rollover cap",
+      "Operator: run the monthly grant, and see every workspace below its alert threshold"
     ],
     guideHref: '/admin-guide.html#texting',
   }

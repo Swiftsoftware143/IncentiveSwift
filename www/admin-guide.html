@@ -1957,6 +1957,14 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li>If the carrier refuses a text, the credit is put straight back &mdash; a refused text is never billed.</li>
       <li>A carrier-required STOP / HELP / START confirmation is always sent and never charged.</li>
     </ul>
+    <h3>Low-balance alert</h3>
+    <ul>
+      <li>When a workspace texts with IncentiveSwift credits, it is warned before it runs dry. The threshold is <strong>data</strong>: the default is <strong>20% of the plan&rsquo;s monthly grant</strong> (or <strong>10 credits</strong> when the plan grants none &mdash; a pack-only or Free workspace), and the owner can set their own level on the Texting screen.</li>
+      <li>When the balance reaches the threshold, the Texting screen shows a banner: &ldquo;You have NN text credits left. Buy a pack, connect your own account, or wait for next month&rsquo;s grant.&rdquo; At <strong>1 credit</strong> the same banner is the last-text warning.</li>
+      <li>The owner also gets <strong>one email</strong> when the threshold is first crossed &mdash; at most once per month, never on every text. The wording can be edited under <strong>Email Templates</strong>, type <code>sms_low_balance</code>; the app sends its own plain wording when no row is saved.</li>
+      <li>Workspaces on their <strong>own Telnyx account</strong> get no alert &mdash; their texts are on their own bill, so there is no IncentiveSwift balance to run low.</li>
+      <li><strong>Operator view:</strong> the Texting screen lists every workspace below its threshold (balance, threshold and plan), so support can see who is about to run out.</li>
+    </ul>
     <h3>Operator: applying the monthly grant</h3>
     <ul>
       <li>The grant applies itself the first time a workspace opens this screen or sends a text, and it catches up every month it missed &mdash; so a month is never lost. <strong>Run monthly grant now</strong> on the screen applies it for every workspace at once.</li>

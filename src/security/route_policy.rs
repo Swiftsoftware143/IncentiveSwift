@@ -1021,9 +1021,11 @@ mod tests {
             // workspace's balance and redirect its texts, so they take the caller's own session
             // like the credits balance beside them.
             "/api/v1/sms/credits",
+            "/api/v1/sms/credits/threshold",
             "/api/v1/sms/mode",
             "/api/v1/sms/credits/packs",
             "/api/v1/sms/credits/packs/checkout",
+            "/api/v1/admin/sms/credits",
             "/api/v1/admin/sms/credits/run-grants",
             "/api/v1/admin/sms/numbers",
             "/api/v1/admin/sms/numbers/some-id",

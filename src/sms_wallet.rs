@@ -54,6 +54,35 @@ pub const NO_FROM_NUMBER_OWN: &str =
 pub const PLATFORM_NOT_READY_SENTENCE: &str =
     "Texting is not switched on for this installation yet. Please contact support.";
 
+/// The fraction of the monthly grant below which a low-balance alert fires, as a whole percent.
+pub const ALERT_FRACTION_PERCENT: i64 = 20;
+
+/// The alert threshold when the plan grants no monthly credits (pack-only / Free = 0): 10 credits.
+pub const PACK_ONLY_ALERT_THRESHOLD: i64 = 10;
+
+/// The default alert threshold for a monthly grant: 20% of the grant, at least 1 credit.
+pub fn default_alert_threshold(grant: i64) -> i64 {
+    if grant > 0 {
+        (grant * ALERT_FRACTION_PERCENT / 100).max(1)
+    } else {
+        PACK_ONLY_ALERT_THRESHOLD
+    }
+}
+
+/// The low-balance banner sentence — ONE constant so the API and the console print the same words.
+/// The card's wording (t_3695b751 follow-on): the number is the live balance, and the sentence never
+/// names the platform's provider (Telnyx) — it names the customer's OWN account as the alternative.
+pub fn low_balance_banner(balance: i64) -> String {
+    if balance == 1 {
+        "You have 1 text credit left. Buy a pack, connect your own account, or wait for next month's grant."
+            .to_string()
+    } else {
+        format!(
+            "You have {balance} text credits left. Buy a pack, connect your own account, or wait for next month's grant."
+        )
+    }
+}
+
 /// Telnyx host. Overridable ONLY by the process environment (`TELNYX_API_BASE`) so a proof harness
 /// can point the one outbound transport at a stub without a code change; production leaves it unset.
 pub fn telnyx_messages_url() -> String {
@@ -322,6 +351,12 @@ pub async fn charge_text(
         .await
         .map_err(|e| ChargeError::Db(format!("charge commit failed: {e}")))?;
 
+    // The debit may have just crossed the low-balance threshold. Fire the once-per-period email if
+    // so. A failure here is logged and swallowed: an alert problem must never block a text.
+    if let Err(e) = maybe_alert_low_balance(pool, account_id, balance_after as i64).await {
+        tracing::warn!(account_id = %account_id, error = %e, "low-balance alert check failed after a charge");
+    }
+
     Ok(ChargeOutcome::Charged { balance_after })
 }
 
@@ -537,6 +572,98 @@ pub async fn has_own_key(pool: &PgPool, account_id: Uuid) -> Result<bool, String
     .await
     .map_err(|e| format!("own key check failed: {e}"))?;
     Ok(n > 0)
+}
+
+// ── low-balance alerts (kanban t_3695b751 follow-on) ────────────────────────────────────────────
+
+/// The workspace's effective alert threshold: its own override (`accounts.sms_alert_threshold`), or
+/// the default (20% of the monthly grant, or 10 credits when the plan grants none). `grant` is the
+/// value `plan_monthly_grant` already resolved.
+pub async fn alert_threshold_for(
+    pool: &PgPool,
+    account_id: Uuid,
+    grant: i64,
+) -> Result<i64, String> {
+    let overridden: Option<i32> =
+        sqlx::query_scalar("SELECT sms_alert_threshold FROM accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("alert threshold read failed: {e}"))?
+            .flatten();
+    Ok(overridden
+        .map(i64::from)
+        .unwrap_or_else(|| default_alert_threshold(grant)))
+}
+
+/// Fire the once-per-period low-balance email when a credits-mode workspace is at or below its
+/// threshold. Returns true when THIS call sent the email.
+///
+/// Idempotency is the `accounts.sms_alert_sent_period` claim: the UPDATE below sets the current
+/// `YYYY-MM` only when it differs, and only the call that actually changed the row sends. Two
+/// readers racing for the first email both observe the claim and exactly one sends — never a
+/// second on every text. The email goes through the app's own mail path and never names the
+/// platform's provider (the body says "connect your own account", the customer's own bill).
+pub async fn maybe_alert_low_balance(
+    pool: &PgPool,
+    account_id: Uuid,
+    balance: i64,
+) -> Result<bool, String> {
+    // BYO-key mode is never alerted: the workspace pays its own provider bill, its balance here is
+    // untouched, so "low balance" would be a lie about money it never holds.
+    if account_mode(pool, account_id).await? != "credits" {
+        return Ok(false);
+    }
+    let grant = plan_monthly_grant(pool, account_id).await?;
+    // Unlimited plans never run low.
+    if grant < 0 {
+        return Ok(false);
+    }
+    let threshold = alert_threshold_for(pool, account_id, grant).await?;
+    // At or below threshold, but still holding at least one credit: the EMPTY wallet has its own
+    // refusal sentence and needs no email. The 1-credit state IS the last-text warning.
+    if balance > threshold || balance < 1 {
+        return Ok(false);
+    }
+
+    let period = period_of(Utc::now());
+    let claimed: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE accounts
+            SET sms_alert_sent_period = $2, updated_at = now()
+          WHERE id = $1 AND (sms_alert_sent_period IS DISTINCT FROM $2)
+          RETURNING id",
+    )
+    .bind(account_id)
+    .bind(&period)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("alert claim failed: {e}"))?;
+
+    if claimed.is_none() {
+        return Ok(false);
+    }
+
+    let (to, name): (String, Option<String>) =
+        sqlx::query_as("SELECT email, name FROM accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| format!("alert recipient read failed: {e}"))?;
+
+    let vars = serde_json::json!({
+        "name": name.unwrap_or_default(),
+        "balance": balance,
+        "threshold": threshold,
+    });
+    // The period is already claimed; a send failure is logged, not retried (an error here must
+    // never turn into a storm of retries, and record_last_send already wrote an honest history row).
+    if let Err(e) =
+        crate::email::send_template_email(pool, Some(account_id), &to, "sms_low_balance", &vars)
+            .await
+    {
+        tracing::warn!(account_id = %account_id, error = %e, "low-balance SMS alert email failed");
+    }
+    Ok(true)
 }
 
 // ── assigned numbers (number pass-over, kanban t_3695b751) ──────────────────────────────────────
@@ -825,6 +952,14 @@ pub struct WalletSummary {
     pub can_text: bool,
     /// The plain sentence shown instead of a text when this workspace cannot send one.
     pub refusal: Option<String>,
+    /// The effective low-balance alert threshold (owner's override, or the default).
+    pub alert_threshold: i64,
+    /// The owner's own override, when set (`None` = the default applies).
+    pub alert_threshold_override: Option<i32>,
+    /// Credits mode, balance at/below threshold, still holding at least one credit.
+    pub below_threshold: bool,
+    /// The exact banner sentence when [`Self::below_threshold`], else `None`.
+    pub low_balance_banner: Option<String>,
     pub last_charged_at: Option<DateTime<Utc>>,
     pub recent: Vec<LedgerLine>,
 }
@@ -840,19 +975,35 @@ pub async fn wallet_summary(
         tracing::warn!(error = %e, "monthly SMS credit grant could not be applied on read");
     }
 
-    let row: Option<(String, i32)> =
-        sqlx::query_as("SELECT sms_mode, credits_balance FROM accounts WHERE id = $1")
-            .bind(account_id)
-            .fetch_optional(pool)
-            .await
-            .map_err(|e| format!("wallet read failed: {e}"))?;
-    let (mode, balance) = row.unwrap_or_else(|| ("credits".to_string(), 0));
+    let row: Option<(String, i32, Option<i32>)> = sqlx::query_as(
+        "SELECT sms_mode, credits_balance, sms_alert_threshold FROM accounts WHERE id = $1",
+    )
+    .bind(account_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("wallet read failed: {e}"))?;
+    let (mode, balance, alert_override) = row.unwrap_or_else(|| ("credits".to_string(), 0, None));
 
     let grant = plan_monthly_grant(pool, account_id).await?;
     let unlimited = grant < 0;
     let cap = rollover_cap(grant);
     let period = period_of(now);
     let month_start_at = month_start(now);
+
+    // A credits-mode workspace already at/below its threshold gets its once-per-period email here on
+    // the READ (the send path fires it on the charge too). Idempotent by `sms_alert_sent_period`.
+    if let Err(e) = maybe_alert_low_balance(pool, account_id, balance as i64).await {
+        tracing::warn!(account_id = %account_id, error = %e, "low-balance alert check failed on read");
+    }
+
+    let alert_threshold = alert_threshold_for(pool, account_id, grant).await?;
+    let below_threshold =
+        mode == "credits" && !unlimited && balance >= 1 && balance as i64 <= alert_threshold;
+    let low_balance_banner = if below_threshold {
+        Some(low_balance_banner(balance as i64))
+    } else {
+        None
+    };
 
     let this_month_used: i64 = sqlx::query_scalar(
         "SELECT COALESCE(-SUM(amount), 0)::bigint FROM credit_transactions
@@ -976,6 +1127,10 @@ pub async fn wallet_summary(
         platform_ready,
         can_text,
         refusal,
+        alert_threshold,
+        alert_threshold_override: alert_override,
+        below_threshold,
+        low_balance_banner,
         last_charged_at,
         recent,
     })

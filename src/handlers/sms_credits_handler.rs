@@ -166,3 +166,104 @@ pub async fn checkout_credit_pack(
         sms_wallet::create_credit_pack_checkout(&state, account_id, body.pack_id.trim()).await?;
     Ok(Json(out))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct ThresholdInput {
+    /// `null` clears the override (back to the default); an integer sets the workspace's own level.
+    pub threshold: Option<i64>,
+}
+
+/// PUT /api/v1/sms/credits/threshold — {"threshold": 15 | null}. The owner's own low-balance alert
+/// level. `null` (or an absent key) clears it back to the default (20% of the monthly grant, or 10
+/// credits when the plan grants none).
+pub async fn set_sms_alert_threshold(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(body): Json<ThresholdInput>,
+) -> Result<Json<Value>, AppError> {
+    let account_id = caller_account(&auth)?;
+    if let Some(v) = body.threshold {
+        if !(0..=1_000_000).contains(&v) {
+            return Err(AppError::BadRequest(
+                "Alert threshold must be between 0 and 1,000,000 credits.".to_string(),
+            ));
+        }
+    }
+    sqlx::query("UPDATE accounts SET sms_alert_threshold = $1, updated_at = now() WHERE id = $2")
+        .bind(body.threshold.map(|v| v as i32))
+        .bind(account_id)
+        .execute(&state.db)
+        .await?;
+    Ok(Json(summary_json(&state, account_id).await?))
+}
+
+/// GET /api/v1/admin/sms/credits — every workspace's SMS credit state (admin): its mode, balance,
+/// the monthly grant, the effective alert threshold, and whether it is below it. The grant is read
+/// from the entitlement model the Admin console writes (`tier_features.limit_value` for
+/// `credits_monthly`), the same table `sms_wallet::plan_monthly_grant` reads — never `plans`.
+pub async fn admin_list_sms_credits(
+    State(state): State<AppState>,
+    _auth: AuthenticatedUser,
+) -> Json<Value> {
+    use sqlx::Row;
+    let rows = sqlx::query(
+        "SELECT a.id, a.name, a.email,
+                COALESCE(pt.name, (SELECT dt.name FROM plan_tiers dt
+                                    WHERE dt.slug = 'free' AND dt.is_active
+                                    ORDER BY dt.created_at LIMIT 1), 'Free') AS plan_name,
+                a.sms_mode, a.credits_balance, a.sms_alert_threshold,
+                COALESCE((SELECT tf.limit_value
+                            FROM tier_features tf JOIN features f ON f.id = tf.feature_id
+                           WHERE tf.tier_id = a.plan_tier_id AND tf.enabled
+                             AND f.key = 'credits_monthly'
+                           LIMIT 1), 0) AS monthly_grant
+           FROM accounts a
+           LEFT JOIN plan_tiers pt ON pt.id = a.plan_tier_id
+          ORDER BY a.credits_balance ASC, a.created_at DESC",
+    )
+    .fetch_all(&state.db)
+    .await;
+
+    match rows {
+        Ok(rows) => {
+            let accounts: Vec<Value> = rows
+                .iter()
+                .map(|row| {
+                    let grant = row.get::<i32, _>("monthly_grant") as i64;
+                    let balance = row.get::<i32, _>("credits_balance") as i64;
+                    let mode = row.get::<String, _>("sms_mode");
+                    let overridden = row.get::<Option<i32>, _>("sms_alert_threshold");
+                    let threshold = overridden
+                        .map(i64::from)
+                        .unwrap_or_else(|| sms_wallet::default_alert_threshold(grant));
+                    let below_threshold =
+                        mode == "credits" && grant >= 0 && balance >= 1 && balance <= threshold;
+                    json!({
+                        "id": row.get::<Uuid, _>("id").to_string(),
+                        "name": row.get::<Option<String>, _>("name").unwrap_or_default(),
+                        "email": row.get::<String, _>("email"),
+                        "plan_name": row.get::<String, _>("plan_name"),
+                        "sms_mode": mode,
+                        "credits_balance": row.get::<i32, _>("credits_balance"),
+                        "monthly_grant": grant,
+                        "alert_threshold": threshold,
+                        "alert_threshold_override": overridden,
+                        "below_threshold": below_threshold,
+                    })
+                })
+                .collect();
+
+            let below = accounts
+                .iter()
+                .filter(|c| c["below_threshold"] == json!(true))
+                .count();
+            Json(json!({
+                "success": true,
+                "total_accounts": accounts.len(),
+                "accounts_below_threshold": below,
+                "accounts": accounts,
+            }))
+        }
+        Err(e) => Json(json!({"success": false, "error": e.to_string()})),
+    }
+}
