@@ -321,7 +321,7 @@ const TextingView = () => {
         <div><div class="text-xs uppercase text-gray-500">Rollover cap</div><div class="text-xl font-semibold" data-texting-cap>${fmtNum(D.rollover_cap)}</div></div>
       </div>
       ${D.my_number ? html`<p class="text-sm text-gray-700 mt-3" data-texting-my-number>
-        My number: <strong>${fmtE164(D.my_number.number)}</strong> &mdash; supplied by SwiftSoftware
+        My number: <strong>${fmtE164(D.my_number.number)}</strong> — supplied by SwiftSoftware
       </p>` : ''}
       <p class="text-sm text-gray-600 mt-3" data-texting-cap-sentence>${capSentence(D)}</p>
       <p class="text-sm text-gray-600 mt-1" data-texting-next-grant>
@@ -387,13 +387,13 @@ const TextingView = () => {
 
     ${D && isOperatorSession() && html`<div class="card mb-4" data-texting-operator-add>
       <h2 class="text-lg font-semibold">Operator — add credits to an account</h2>
-      <p class="text-sm text-gray-600 mt-1">Add text credits to any workspace by hand. Recorded as an admin grant &mdash; separate from the monthly grant and never subject to the rollover cap.</p>
+      <p class="text-sm text-gray-600 mt-1">Add text credits to any workspace by hand. Recorded as an admin grant — separate from the monthly grant and never subject to the rollover cap.</p>
       <div class="flex flex-wrap gap-2 items-end mt-2">
         <label class="text-xs text-gray-600 flex flex-col">
           <span>Workspace</span>
           <select class="border rounded px-2 py-1 text-sm" style="max-width:24rem" data-texting-add-account>
-            <option value="">Choose a workspace&hellip;</option>
-            ${st.adminList && st.adminList.accounts ? st.adminList.accounts.map(a => html`<option value=${a.id}>${a.name || '(unnamed)'} &mdash; ${a.email} (${fmtNum(a.credits_balance)} credits)</option>`) : ''}
+            <option value="">Choose a workspace…</option>
+            ${st.adminList && st.adminList.accounts ? st.adminList.accounts.map(a => html`<option value=${a.id}>${a.name || '(unnamed)'} — ${a.email} (${fmtNum(a.credits_balance)} credits)</option>`) : ''}
           </select>
         </label>
         <label class="text-xs text-gray-600 flex flex-col">
