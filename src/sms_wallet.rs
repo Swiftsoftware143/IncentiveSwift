@@ -443,7 +443,11 @@ fn from_number_of(meta: &Option<serde_json::Value>) -> String {
 /// (today the only telnyx_sms row there is, the one every send already used). Derived from the
 /// account's role, not from a marker on the row, so re-saving the key in Integrations can never
 /// silently drop the platform credential.
-async fn platform_sender(pool: &PgPool) -> Result<ResolvedSender, String> {
+///
+/// Returns the decrypted api_key and the key's OWN `from_number` from metadata — which may be
+/// empty. The caller decides whether an empty from_number is fatal (the number pass-over lets a
+/// workspace text from an ASSIGNED number instead, so the key itself needs no number).
+async fn platform_credential(pool: &PgPool) -> Result<(String, String), String> {
     let row: Option<(String, Option<serde_json::Value>)> = sqlx::query_as(
         "SELECT pk.api_key, pk.metadata
            FROM provider_keys pk
@@ -461,14 +465,21 @@ async fn platform_sender(pool: &PgPool) -> Result<ResolvedSender, String> {
     let Some((stored, meta)) = row else {
         return Err(PLATFORM_NOT_READY_SENTENCE.to_string());
     };
+    let api_key = decrypt_key(pool, &stored).await?;
     let from_number = from_number_of(&meta);
+    Ok((api_key, from_number))
+}
+
+/// The platform sender for carrier-required confirmations (no workspace): the key's OWN number is
+/// the sender, so it must be present.
+async fn platform_sender(pool: &PgPool) -> Result<ResolvedSender, String> {
+    let (api_key, from_number) = platform_credential(pool).await?;
     if from_number.is_empty() {
         tracing::warn!(
             "SMS platform credential has no from_number in metadata — a text cannot leave until one is stored (Integrations -> Telnyx SMS)"
         );
         return Err(PLATFORM_NOT_READY_SENTENCE.to_string());
     }
-    let api_key = decrypt_key(pool, &stored).await?;
     Ok(ResolvedSender {
         api_key,
         from_number,
@@ -602,13 +613,23 @@ pub async fn resolve_sender(
     match account_mode(pool, account_id).await?.as_str() {
         "own_key" => own_sender(pool, account_id).await,
         _ => {
-            let mut sender = platform_sender(pool).await?;
-            sender.mode = PayMode::Credits;
+            let (api_key, mut from_number) = platform_credential(pool).await?;
             // Number pass-over: the workspace texts FROM its assigned fleet number, not the key's.
+            // The key carries no number of its own on purpose — a number is assigned per workspace.
             if let Some(n) = assigned_number(pool, account_id).await? {
-                sender.from_number = n.number;
+                from_number = n.number;
             }
-            Ok(sender)
+            if from_number.is_empty() {
+                return Err(
+                    "No sending number is assigned to this workspace yet. Please contact support to have a number assigned."
+                        .to_string(),
+                );
+            }
+            Ok(ResolvedSender {
+                api_key,
+                from_number,
+                mode: PayMode::Credits,
+            })
         }
     }
 }
@@ -860,8 +881,13 @@ pub async fn wallet_summary(
     // The platform credential belongs to an ADMIN workspace, so a tenant-scoped connection cannot
     // see it: read it in the service scope (the scope the send path itself runs in). Without this
     // every tenant's Texting screen read "not switched on" while the sender was in fact working.
-    let platform_ready =
-        crate::db::scope::service_scope(async { platform_sender(pool).await.is_ok() }).await;
+    // A workspace with an ASSIGNED number is ready when the key merely exists (the number is the
+    // sender); without one, the key's own number must be present.
+    let platform_ready = if my_number.is_some() {
+        crate::db::scope::service_scope(async { platform_credential(pool).await.is_ok() }).await
+    } else {
+        crate::db::scope::service_scope(async { platform_sender(pool).await.is_ok() }).await
+    };
     let plan_name = crate::features::plan_tier_name(pool, account_id)
         .await
         .ok()
