@@ -1918,8 +1918,27 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
 
 
 
+<section id="sms-numbers">
+  <h2 class="sec-title"><span class="sec-num">S47</span> &#128222; Phone numbers</h2>
+  <div class="card">
+    <p>Where the operator gives each workspace its sending number &mdash; the number it texts from when it pays with IncentiveSwift credits.</p>
+    <h3>Assigning a number</h3>
+    <ul>
+      <li>Numbers are bought on the fleet Telnyx account. Enter the workspace&rsquo;s <strong>account id</strong>, the <strong>number</strong> in E.164 form (for example <code>+1306&hellip;</code>), an optional <strong>label</strong> and an optional <strong>messaging profile</strong>, then press <strong>Assign</strong>.</li>
+      <li>Once assigned, the number is that workspace&rsquo;s sender identity in credits mode, and inbound replies route to the account that owns the receiving number.</li>
+    </ul>
+    <h3>Reassigning, deactivating and releasing</h3>
+    <ul>
+      <li><strong>Reassign</strong> moves a number to a different account id.</li>
+      <li><strong>Deactivate / Activate</strong> takes a number out of use, or puts it back, without deleting it.</li>
+      <li><strong>Release</strong> removes the assignment and frees the number for reassignment.</li>
+      <li>Numbers are passed at cost &mdash; there is no markup and no per-number price on this screen.</li>
+    </ul>
+  </div>
+</section>
+
 <section id="texting">
-  <h2 class="sec-title"><span class="sec-num">S47</span> &#128172; Texting</h2>
+  <h2 class="sec-title"><span class="sec-num">S48</span> &#128172; Texting</h2>
   <div class="card">
     <p>How your workspace pays for text messages &mdash; and whether it can send one right now. Every workspace picks one of two ways to pay:</p>
     <ul>
