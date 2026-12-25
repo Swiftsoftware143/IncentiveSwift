@@ -281,7 +281,7 @@ const ADMIN_GROUPS = [
     { id: 'portfolio' }, { id: 'workspaces' }, { id: 'my-plan' }, { id: 'plans' }, { id: 'plan-tiers' }, { id: 'domains' }, { id: 'surfaces' },
   ]},
   { id: 'system-support', label: 'System & Support', items: [
-    { id: 'integration' }, { id: 'marketing-boost' }, { id: 'payment-providers' }, { id: 'email-provider' }, { id: 'api-keys' }, { id: 'mcp' }, { id: 'site-config' }, { id: 'settings' }, { id: 'feedback' }, { id: 'support-tickets' },
+    { id: 'integration' }, { id: 'sms-numbers' }, { id: 'marketing-boost' }, { id: 'payment-providers' }, { id: 'email-provider' }, { id: 'api-keys' }, { id: 'mcp' }, { id: 'site-config' }, { id: 'settings' }, { id: 'feedback' }, { id: 'support-tickets' },
   ]},
 ];
 

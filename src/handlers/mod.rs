@@ -66,6 +66,7 @@ pub mod viral_handler;
 
 pub mod sms_credits_handler;
 pub mod sms_handler;
+pub mod sms_numbers_handler;
 
 pub mod business_handler;
 pub mod calendar_events;

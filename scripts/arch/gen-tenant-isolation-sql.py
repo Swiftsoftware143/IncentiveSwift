@@ -73,6 +73,7 @@ DIRECT = {
     "library_media": "account_id",
     "library_messages": "account_id",
     "library_destinations": "account_id",
+    "sms_numbers": "account_id",
 }
 
 # Tables whose tenant_id MUST stay NULLABLE even when every current row is attributed: the writer

@@ -1109,6 +1109,18 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
             "/api/v1/sms/credits/packs/checkout",
             post(handlers::sms_credits_handler::checkout_credit_pack),
         )
+        // Number pass-over (admin): assign / reassign / release a phone number on the fleet Telnyx
+        // account to a workspace. Admin-guarded by path (/api/v1/admin/*).
+        .route(
+            "/api/v1/admin/sms/numbers",
+            get(handlers::sms_numbers_handler::list_numbers)
+                .post(handlers::sms_numbers_handler::assign_number),
+        )
+        .route(
+            "/api/v1/admin/sms/numbers/:id",
+            put(handlers::sms_numbers_handler::update_number)
+                .delete(handlers::sms_numbers_handler::release_number),
+        )
         // Admin routes
         .route(
             "/api/v1/admin/pledges",

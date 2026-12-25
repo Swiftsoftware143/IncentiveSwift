@@ -528,6 +528,69 @@ pub async fn has_own_key(pool: &PgPool, account_id: Uuid) -> Result<bool, String
     Ok(n > 0)
 }
 
+// ── assigned numbers (number pass-over, kanban t_3695b751) ──────────────────────────────────────
+
+/// A phone number the operator bought on the fleet Telnyx account and assigned to a workspace. It
+/// carries NO price: numbers are passed at cost (the operator's Telnyx bill is theirs).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AssignedNumber {
+    pub id: Uuid,
+    pub number: String,
+    pub messaging_profile_id: Option<String>,
+    pub label: Option<String>,
+    pub active: bool,
+    pub assigned_at: DateTime<Utc>,
+}
+
+/// The workspace's active assigned number (the one it texts FROM in credits mode), if any.
+pub async fn assigned_number(
+    pool: &PgPool,
+    account_id: Uuid,
+) -> Result<Option<AssignedNumber>, String> {
+    let row: Option<(
+        Uuid,
+        String,
+        Option<String>,
+        Option<String>,
+        bool,
+        DateTime<Utc>,
+    )> = sqlx::query_as(
+        "SELECT id, number, messaging_profile_id, label, active, assigned_at
+               FROM sms_numbers
+              WHERE account_id = $1 AND active = true
+              ORDER BY assigned_at DESC
+              LIMIT 1",
+    )
+    .bind(account_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("assigned number read failed: {e}"))?;
+
+    Ok(row.map(
+        |(id, number, messaging_profile_id, label, active, assigned_at)| AssignedNumber {
+            id,
+            number,
+            messaging_profile_id,
+            label,
+            active,
+            assigned_at,
+        },
+    ))
+}
+
+/// The account that owns a RECEIVING number — inbound routing looks up the NUMBER, never the key
+/// (several workspaces share the installation's Telnyx key, so a key cannot say whose number it is).
+pub async fn account_for_number(pool: &PgPool, number: &str) -> Result<Option<Uuid>, String> {
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT account_id FROM sms_numbers WHERE number = $1 AND active = true LIMIT 1",
+    )
+    .bind(number)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("number lookup failed: {e}"))?;
+    Ok(id)
+}
+
 /// Resolve the credential + pay mode for one send. `None` = no workspace (compliance confirmation).
 pub async fn resolve_sender(
     pool: &PgPool,
@@ -541,6 +604,10 @@ pub async fn resolve_sender(
         _ => {
             let mut sender = platform_sender(pool).await?;
             sender.mode = PayMode::Credits;
+            // Number pass-over: the workspace texts FROM its assigned fleet number, not the key's.
+            if let Some(n) = assigned_number(pool, account_id).await? {
+                sender.from_number = n.number;
+            }
             Ok(sender)
         }
     }
@@ -731,6 +798,8 @@ pub struct WalletSummary {
     pub period: String,
     pub plan_name: String,
     pub own_key_connected: bool,
+    /// The workspace's assigned fleet number (number pass-over), if any.
+    pub my_number: Option<AssignedNumber>,
     pub platform_ready: bool,
     pub can_text: bool,
     /// The plain sentence shown instead of a text when this workspace cannot send one.
@@ -787,6 +856,7 @@ pub async fn wallet_summary(
     .map_err(|e| format!("grant read failed: {e}"))?;
 
     let own_key_connected = has_own_key(pool, account_id).await?;
+    let my_number = assigned_number(pool, account_id).await?;
     // The platform credential belongs to an ADMIN workspace, so a tenant-scoped connection cannot
     // see it: read it in the service scope (the scope the send path itself runs in). Without this
     // every tenant's Texting screen read "not switched on" while the sender was in fact working.
@@ -876,6 +946,7 @@ pub async fn wallet_summary(
         period,
         plan_name,
         own_key_connected,
+        my_number,
         platform_ready,
         can_text,
         refusal,

@@ -141,11 +141,23 @@ async fn handle_verified_inbound(
     let to_clean = to_num.trim_start_matches('+').to_string();
     let text_upper = text.to_uppercase().trim().to_string();
 
+    // Number pass-over (kanban t_3695b751): which workspace owns the RECEIVING number? Looked up by
+    // the number, never the key — several workspaces share the installation's Telnyx key, so a key
+    // cannot say whose number a message came in on. This account receives the reply.
+    let owner_account = match crate::sms_wallet::account_for_number(pool, &to_clean).await {
+        Ok(Some(a)) => Some(a),
+        Ok(None) => None,
+        Err(e) => {
+            tracing::warn!(error = %e, "sms_number lookup failed for inbound message");
+            None
+        }
+    };
+
     // 1. Store inbound message
     if let Some(mid) = message_id {
         sqlx::query(
-            "INSERT INTO inbound_messages (message_id, from_number, to_number, body, direction)
-             VALUES ($1, $2, $3, $4, $5)
+            "INSERT INTO inbound_messages (message_id, from_number, to_number, body, direction, account_id)
+             VALUES ($1, $2, $3, $4, $5, $6)
              ON CONFLICT (message_id) DO NOTHING",
         )
         .bind(mid)
@@ -153,6 +165,7 @@ async fn handle_verified_inbound(
         .bind(&to_clean)
         .bind(text)
         .bind(direction)
+        .bind(owner_account)
         .execute(pool)
         .await
         .ok();
@@ -168,8 +181,10 @@ async fn handle_verified_inbound(
         let outcome = crate::sms_opt_out::handle_keyword(pool, from_num, text, keyword).await;
         // The confirmation is the ONE message a suppressed number still receives, so this send
         // bypasses the do-not-text gate it just set (TCPA: one final confirmation message).
-        // No workspace on a carrier keyword: the installation's credential, never charged.
-        let reply = send_telnyx_sms_inner(&state, None, from_num, &outcome.reply, true).await;
+        // Route by the RECEIVING number: the reply goes from the workspace that owns it, never
+        // charged (a carrier keyword is never billed).
+        let reply =
+            send_telnyx_sms_inner(&state, owner_account, from_num, &outcome.reply, true).await;
         let reply_error = reply.as_ref().err().cloned();
         let reply_sent = reply.is_ok();
         if let Some(e) = &reply_error {

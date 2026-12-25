@@ -1025,6 +1025,8 @@ mod tests {
             "/api/v1/sms/credits/packs",
             "/api/v1/sms/credits/packs/checkout",
             "/api/v1/admin/sms/credits/run-grants",
+            "/api/v1/admin/sms/numbers",
+            "/api/v1/admin/sms/numbers/some-id",
             "/api/v1/auth/me",
             // Ending every other session (2026-11-01) is an act on the caller's OWN account, so it
             // takes a credential like the password change beside it: no id in the path, nothing to

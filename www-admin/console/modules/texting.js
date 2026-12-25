@@ -33,6 +33,15 @@ const fmtNum = (n) => {
   return v.toFixed(2);
 };
 
+// +13055551234 -> (305) 555-1234 (best effort; returns the input when it is not a US 11-digit).
+const fmtE164 = (n) => {
+  if (!n) return '—';
+  const d = String(n).replace(/\D/g, '');
+  if (d.length === 11 && d[0] === '1') return '(' + d.slice(1, 4) + ') ' + d.slice(4, 7) + '-' + d.slice(7);
+  if (d.length === 10) return '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6);
+  return n;
+};
+
 const capSentence = (w) => {
   if (!w || w.monthly_grant <= 0) {
     return 'This plan includes no monthly text-message credits, so there is nothing to roll over.';
@@ -154,6 +163,9 @@ const TextingView = () => {
         <div><div class="text-xs uppercase text-gray-500">Used this month</div><div class="text-xl font-semibold" data-texting-used>${fmtNum(D.this_month_used)}</div></div>
         <div><div class="text-xs uppercase text-gray-500">Rollover cap</div><div class="text-xl font-semibold" data-texting-cap>${fmtNum(D.rollover_cap)}</div></div>
       </div>
+      ${D.my_number ? html`<p class="text-sm text-gray-700 mt-3" data-texting-my-number>
+        My number: <strong>${fmtE164(D.my_number.number)}</strong> &mdash; supplied by SwiftSoftware
+      </p>` : ''}
       <p class="text-sm text-gray-600 mt-3" data-texting-cap-sentence>${capSentence(D)}</p>
       <p class="text-sm text-gray-600 mt-1" data-texting-next-grant>
         Next grant: <strong>${fmtDay(D.next_grant_at)}</strong>${D.next_grant_amount > 0 ? ' (adds up to ' + fmtNum(D.next_grant_amount) + ' credits)' : ''}.

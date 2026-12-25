@@ -33,6 +33,7 @@ const MODULES = [
   './modules/accounts.js',
   './modules/integrations.js',
   './modules/texting.js',
+  './modules/sms-numbers.js',
   './modules/settings.js',
   './modules/hosting.js',
   './modules/content.js',
