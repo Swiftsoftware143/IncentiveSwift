@@ -163,7 +163,7 @@ pub async fn get_provider_key(
 pub async fn upsert_provider_key(
     State(state): State<AppState>,
     auth: AuthenticatedUser,
-    Json(body): Json<UpsertInput>,
+    Json(mut body): Json<UpsertInput>,
 ) -> Result<Json<Value>, AppError> {
     let account_id = Uuid::parse_str(&auth.account_id)
         .map_err(|_| AppError::BadRequest("Invalid account ID".to_string()))?;
@@ -284,6 +284,38 @@ pub async fn upsert_provider_key(
         .map_err(|reason| {
             AppError::BadRequest(format!("base_url refused by security policy: {}", reason))
         })?;
+    }
+
+    // BYO-Telnyx-key inbound (kanban t_09bcb6fd): `metadata.public_key` is the workspace's Telnyx
+    // account public key — the webhook signing key replies verify against. Validate it at this
+    // door too (base64, 32 bytes), drop a blank one, and KEEP a key saved earlier on the Texting
+    // screen when this save's metadata does not mention it: the metadata column is replaced whole,
+    // so re-saving from the Integrations card must never silently wipe the signing key.
+    if body.provider == "telnyx_sms" {
+        if let Some(meta) = body.metadata.as_mut().and_then(|m| m.as_object_mut()) {
+            match meta
+                .get("public_key")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+            {
+                Some("") => {
+                    meta.remove("public_key");
+                }
+                Some(v) => {
+                    let checked =
+                        crate::sms_byok::validate_public_key(v).map_err(AppError::BadRequest)?;
+                    meta.insert("public_key".to_string(), json!(checked));
+                }
+                None => {}
+            }
+            if !meta.contains_key("public_key") {
+                if let Ok(Some(existing)) =
+                    crate::sms_byok::saved_public_key(&state.db, account_id).await
+                {
+                    meta.insert("public_key".to_string(), json!(existing));
+                }
+            }
+        }
     }
 
     // Upsert using EXCLUDED pattern

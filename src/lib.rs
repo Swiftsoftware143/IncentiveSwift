@@ -129,6 +129,9 @@ mod credential_watch;
 pub mod rewards;
 pub mod secret_box;
 pub mod security;
+/// BYO-Telnyx-key inbound: the workspace's own account public key (webhook signing key)
+/// (kanban t_09bcb6fd).
+pub mod sms_byok;
 /// SMS opt-out handling: STOP / START / HELP keywords and the do-not-text list (kanban t_2953aded).
 pub mod sms_opt_out;
 /// The SMS credit wallet: one credit per text, monthly plan grant, rollover cap, BYO Telnyx key

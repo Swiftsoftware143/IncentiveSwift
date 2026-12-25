@@ -476,7 +476,7 @@ pub struct ResolvedSender {
     pub mode: PayMode,
 }
 
-async fn decrypt_key(pool: &PgPool, stored: &str) -> Result<String, String> {
+pub async fn decrypt_key(pool: &PgPool, stored: &str) -> Result<String, String> {
     let key = crate::security::provider_key_crypto::decrypt_from_storage(pool, stored.trim())
         .await
         .map_err(|e| format!("provider key decrypt failed: {e}"))?;
@@ -798,14 +798,48 @@ pub async fn assigned_number(
 
 /// The account that owns a RECEIVING number — inbound routing looks up the NUMBER, never the key
 /// (several workspaces share the installation's Telnyx key, so a key cannot say whose number it is).
+///
+/// Two places hold a workspace's receiving number, and BOTH are matched on the digits only (a
+/// number arrives as `+1306…` or `1306…` depending on the caller):
+///   1. `sms_numbers` — the fleet number the operator assigned to a credits-mode workspace;
+///   2. `provider_keys.metadata.from_number` — a BYOK (`own_key`) workspace's OWN Telnyx number
+///      (kanban t_09bcb6fd). Without arm 2 an inbound reply on a BYOK number resolved to no
+///      workspace, so a STOP/HELP reply went out on the platform credential and the chat/campaign
+///      arms could not attribute the message to the workspace the number belongs to.
+///
+/// The assigned fleet number wins when both could match: it is an explicit operator assignment.
 pub async fn account_for_number(pool: &PgPool, number: &str) -> Result<Option<Uuid>, String> {
+    let digits: String = number.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return Ok(None);
+    }
+
     let id: Option<Uuid> = sqlx::query_scalar(
-        "SELECT account_id FROM sms_numbers WHERE number = $1 AND active = true LIMIT 1",
+        "SELECT account_id FROM sms_numbers
+          WHERE active = true
+            AND regexp_replace(number, '[^0-9]', '', 'g') = $1
+          ORDER BY assigned_at DESC
+          LIMIT 1",
     )
-    .bind(number)
+    .bind(&digits)
     .fetch_optional(pool)
     .await
     .map_err(|e| format!("number lookup failed: {e}"))?;
+    if id.is_some() {
+        return Ok(id);
+    }
+
+    let id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT account_id FROM provider_keys
+          WHERE provider = 'telnyx_sms' AND is_active = true
+            AND regexp_replace(COALESCE(metadata->>'from_number', ''), '[^0-9]', '', 'g') = $1
+          ORDER BY updated_at DESC
+          LIMIT 1",
+    )
+    .bind(&digits)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("BYOK number lookup failed: {e}"))?;
     Ok(id)
 }
 
@@ -1026,6 +1060,11 @@ pub struct WalletSummary {
     pub period: String,
     pub plan_name: String,
     pub own_key_connected: bool,
+    /// The workspace's own Telnyx account public key (webhook signing key) is saved — required for
+    /// inbound replies on its own number to verify (kanban t_09bcb6fd).
+    pub webhook_public_key_saved: bool,
+    /// Masked fingerprint of that key for the screen (`ABCDEF…WXYZ`); never the full value.
+    pub webhook_public_key_masked: Option<String>,
     /// The workspace's assigned fleet number (number pass-over), if any.
     pub my_number: Option<AssignedNumber>,
     pub platform_ready: bool,
@@ -1131,6 +1170,13 @@ pub async fn wallet_summary(
     .map_err(|e| format!("grant read failed: {e}"))?;
 
     let own_key_connected = has_own_key(pool, account_id).await?;
+    let saved_webhook_key = crate::sms_byok::saved_public_key(pool, account_id)
+        .await
+        .unwrap_or(None);
+    let webhook_public_key_saved = saved_webhook_key.is_some();
+    let webhook_public_key_masked = saved_webhook_key
+        .as_deref()
+        .map(crate::sms_byok::mask_public_key);
     let my_number = assigned_number(pool, account_id).await?;
     // The platform credential belongs to an ADMIN workspace, so a tenant-scoped connection cannot
     // see it: read it in the service scope (the scope the send path itself runs in). Without this
@@ -1226,6 +1272,8 @@ pub async fn wallet_summary(
         period,
         plan_name,
         own_key_connected,
+        webhook_public_key_saved,
+        webhook_public_key_masked,
         my_number,
         platform_ready,
         can_text,

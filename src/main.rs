@@ -135,6 +135,9 @@ pub mod referral_vesting;
 pub mod rewards;
 mod secret_box;
 pub mod security;
+/// BYO-Telnyx-key inbound: the workspace's own account public key (webhook signing key)
+/// (kanban t_09bcb6fd).
+pub mod sms_byok;
 /// SMS opt-out handling: STOP / START / HELP keywords and the do-not-text list (kanban t_2953aded).
 pub mod sms_opt_out;
 /// The SMS credit wallet: one credit per text, monthly plan grant, rollover cap, BYO Telnyx key
@@ -1100,6 +1103,14 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
         .route(
             "/api/v1/sms/mode",
             put(handlers::sms_credits_handler::set_sms_mode),
+        )
+        .route(
+            "/api/v1/sms/webhook-key",
+            put(handlers::sms_credits_handler::put_webhook_key),
+        )
+        .route(
+            "/api/v1/sms/webhook-key/fetch",
+            post(handlers::sms_credits_handler::fetch_webhook_key),
         )
         .route(
             "/api/v1/admin/sms/credits",

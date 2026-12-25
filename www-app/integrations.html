@@ -162,12 +162,23 @@ function wireMapping(){
 
 function keyFor(p){ return KEYS[String(p).toLowerCase()] || null; }
 
+// Human labels for the metadata fields a provider asks for (kanban t_09bcb6fd). The field LIST is
+// still data-driven from available_providers.requires_metadata — this only words the two Telnyx
+// SMS inputs plainly: the number you text from, and (for your own Telnyx account) the account
+// public key Telnyx signs your inbound replies with.
+var META_FIELD_UI = {
+  from_number: { label: 'Texting number (the number you send from, e.g. +1306…)', ph: '+1306…' },
+  public_key: { label: 'Webhook signing key — your Telnyx account public key (Telnyx Mission Control → Account → Keys; base64, 32 bytes)', ph: 'paste the base64 public key' }
+};
+
 function metadataInputs(p){
   var req = p.requires_metadata || [];
   if (!req.length) return {html:'', fields:[]};
-  var h = '<label>Metadata (required: ' + req.map(esc).join(', ') + ')</label>';
+  var h = '<label>Connection details</label>';
   req.forEach(function(f){
-    h += '<input class="input meta-field" data-field="'+esc(f)+'" placeholder="'+esc(f)+'" style="margin-bottom:6px" autocomplete="off">';
+    var m = META_FIELD_UI[f] || {};
+    h += '<label style="display:block;font-size:12px;color:#475569;margin-top:6px">' + esc(m.label || f) + '</label>';
+    h += '<input class="input meta-field" data-field="'+esc(f)+'" placeholder="'+esc(m.ph || f)+'" style="margin-bottom:6px" autocomplete="off">';
   });
   return {html:h, fields:req};
 }

@@ -3,6 +3,9 @@
 //! Routes:
 //!   GET  /api/v1/sms/credits             — the wallet: mode, this month used, balance, next grant
 //!   PUT  /api/v1/sms/mode                — choose "IncentiveSwift credits" or "my own Telnyx key"
+//!   PUT  /api/v1/sms/webhook-key         — save (or clear) the workspace's own Telnyx account
+//!                                          public key, so its inbound replies verify (t_09bcb6fd)
+//!   POST /api/v1/sms/webhook-key/fetch   — read that public key from Telnyx with the stored key
 //!   POST /api/v1/admin/sms/credits/run-grants — apply this month's plan grant for every workspace
 //!
 //! All the arithmetic lives in `crate::sms_wallet` (the one send path charges from there too), so
@@ -194,6 +197,49 @@ pub async fn set_sms_alert_threshold(
         .bind(account_id)
         .execute(&state.db)
         .await?;
+    Ok(Json(summary_json(&state, account_id).await?))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WebhookKeyInput {
+    /// The workspace's Telnyx account Ed25519 public key (base64, 32 bytes) — the key Telnyx
+    /// signs that account's inbound deliveries with. `null`/blank clears it.
+    pub public_key: Option<String>,
+}
+
+/// PUT /api/v1/sms/webhook-key — {"public_key": "<base64 32-byte Ed25519 public key> | null"}.
+///
+/// Stores the workspace's OWN Telnyx account public key in `provider_keys.metadata.public_key`
+/// (kanban t_09bcb6fd), so inbound replies on its own number verify. Validated at save: base64
+/// decoding to 32 bytes, or a 400 with a plain sentence. `null`/blank clears it. The value is a
+/// public key — public by nature — and only that one metadata field is written, so `from_number`
+/// is never touched.
+pub async fn put_webhook_key(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(body): Json<WebhookKeyInput>,
+) -> Result<Json<Value>, AppError> {
+    let account_id = caller_account(&auth)?;
+    crate::sms_byok::save_public_key(&state.db, account_id, body.public_key.as_deref())
+        .await
+        .map_err(AppError::BadRequest)?;
+    Ok(Json(summary_json(&state, account_id).await?))
+}
+
+/// POST /api/v1/sms/webhook-key/fetch — read the workspace's Telnyx account public key from Telnyx
+/// (`GET /v2/public_key`) with the Telnyx API key the workspace already saved, validate it and
+/// store it. One click instead of copying from Mission Control.
+pub async fn fetch_webhook_key(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+) -> Result<Json<Value>, AppError> {
+    let account_id = caller_account(&auth)?;
+    let key = crate::sms_byok::fetch_public_key_from_telnyx(&state, account_id)
+        .await
+        .map_err(AppError::BadRequest)?;
+    crate::sms_byok::save_public_key(&state.db, account_id, Some(&key))
+        .await
+        .map_err(AppError::BadRequest)?;
     Ok(Json(summary_json(&state, account_id).await?))
 }
 

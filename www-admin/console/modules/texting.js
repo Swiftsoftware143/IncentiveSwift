@@ -51,7 +51,7 @@ const capSentence = (w) => {
 };
 
 const TextingView = () => {
-  const st = viewState('texting', { data: null, packs: null, busy: false, msg: '', err: '', thrMsg: '', thrErr: '', adminList: null, adminErr: '' });
+  const st = viewState('texting', { data: null, packs: null, busy: false, msg: '', err: '', thrMsg: '', thrErr: '', whMsg: '', whErr: '', adminList: null, adminErr: '' });
   if (!st._loaded) { st._loaded = true; load(); }
 
   async function load() {
@@ -152,6 +152,38 @@ const TextingView = () => {
     st.busy = false; renderApp();
   }
 
+  // BYO-Telnyx-key inbound (kanban t_09bcb6fd): save (or clear) the workspace's own Telnyx account
+  // public key — the webhook signing key Telnyx signs that account's inbound deliveries with.
+  async function saveWebhookKey() {
+    if (st.busy) return;
+    st.busy = true; st.whMsg = ''; st.whErr = ''; renderApp();
+    const el = document.querySelector('[data-texting-webhook-input]');
+    const raw = el ? el.value.trim() : '';
+    try {
+      await API.put('/sms/webhook-key', { public_key: raw === '' ? null : raw });
+      st.whMsg = raw === ''
+        ? 'Signing key cleared. Replies sent to your Telnyx number will be refused until a key is saved.'
+        : 'Signing key saved. Replies signed with your Telnyx account key are accepted and routed to this workspace.';
+      await load();
+    } catch (e) {
+      st.whErr = 'Could not save the signing key: ' + ((e && e.message) || e);
+    }
+    st.busy = false; renderApp();
+  }
+
+  async function fetchWebhookKey() {
+    if (st.busy) return;
+    st.busy = true; st.whMsg = ''; st.whErr = ''; renderApp();
+    try {
+      await API.post('/sms/webhook-key/fetch', {});
+      st.whMsg = 'Read your Telnyx account public key from Telnyx and saved it.';
+      await load();
+    } catch (e) {
+      st.whErr = 'Could not fetch the key from Telnyx: ' + ((e && e.message) || e);
+    }
+    st.busy = false; renderApp();
+  }
+
   async function loadAdminBalances() {
     try {
       st.adminList = await API.get('/admin/sms/credits');
@@ -200,6 +232,26 @@ const TextingView = () => {
                 : html`<span class="text-xs text-gray-500">Connect your Telnyx key in <a class="underline" href="/integrations.html" data-texting-connect-key>Integrations</a> first.</span>`)}
         </div>
       </div>
+    </div>`}
+
+    ${D && (D.own_key_connected || mode === 'own_key') && html`<div class="card mb-4" data-texting-webhook>
+      <h2 class="text-lg font-semibold">Webhook signing key — inbound replies</h2>
+      <p class="text-sm text-gray-600 mt-1">Replies sent to your own Telnyx number come back to IncentiveSwift signed with <strong>your</strong> Telnyx account key. Paste that account's public key here so they can be verified and routed to this workspace. In Telnyx Mission Control open <em>Account → Keys</em> and copy the account's Ed25519 public key (base64, 32 bytes). Your outgoing texts are not affected.</p>
+      ${D.webhook_public_key_saved
+        ? html`<p class="text-sm text-green-700 mt-2" data-texting-webhook-state="saved">Saved — replies signed with your key are accepted and routed to this workspace. Key: <strong data-texting-webhook-masked>${D.webhook_public_key_masked || ''}</strong></p>`
+        : html`<p class="text-sm text-amber-700 mt-2" data-texting-webhook-state="missing">Not saved — replies sent to your Telnyx number cannot be verified and will be refused until you paste your Telnyx account public key here.</p>`}
+      <div class="flex flex-wrap gap-2 items-end mt-2">
+        <label class="text-xs text-gray-600 flex flex-col">
+          <span>Telnyx account public key</span>
+          <input type="text" class="border rounded px-2 py-1 text-sm" style="min-width:22rem"
+                 placeholder="paste the base64 public key from Telnyx Mission Control → Account → Keys"
+                 autocomplete="off" data-texting-webhook-input />
+        </label>
+        <button class="btn btn-sm btn-outline" disabled=${st.busy} data-texting-webhook-save onClick=${saveWebhookKey}>Save signing key</button>
+        <button class="btn btn-sm btn-outline" disabled=${st.busy} data-texting-webhook-fetch onClick=${fetchWebhookKey}>Fetch from Telnyx</button>
+      </div>
+      ${st.whMsg && html`<div class="text-sm text-green-700 mt-1" data-texting-webhook-msg>${st.whMsg}</div>`}
+      ${st.whErr && html`<div class="text-sm text-red-600 mt-1" data-texting-webhook-err>${st.whErr}</div>`}
     </div>`}
 
     ${D && D.low_balance_banner && html`<div class="card mb-4" data-texting-low-balance style="border-left:4px solid #f59e0b">
@@ -326,10 +378,11 @@ register({
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   "texting": {
     title: "Texting",
-    desc: "How this workspace pays for text messages. Text with your own Telnyx account (their bill, credits untouched) or with IncentiveSwift credits — 1 credit per text, charged on the send. Each plan's monthly grant is set per plan, unused credits roll over but never past 2 months of grant, and an empty wallet refuses the next text with one plain sentence. A low-balance alert warns you (banner plus one email a month) when your credits reach a threshold you can set.",
+    desc: "How this workspace pays for text messages. Text with your own Telnyx account (their bill, credits untouched) or with IncentiveSwift credits — 1 credit per text, charged on the send. Each plan's monthly grant is set per plan, unused credits roll over but never past 2 months of grant, and an empty wallet refuses the next text with one plain sentence. A low-balance alert warns you (banner plus one email a month) when your credits reach a threshold you can set. When you text with your own Telnyx account, paste that account's public key under Webhook signing key so replies to your number can be verified and routed to your workspace.",
     actions: [
       "See the current texting mode, balance and this month's usage",
       "Switch between IncentiveSwift credits and your own Telnyx account",
+      "When texting with your own Telnyx account: save (or fetch from Telnyx) your account public key — the webhook signing key — and see whether it is saved",
       "Set the low-balance alert threshold (or keep the default)",
       "See the next monthly grant date and the rollover cap",
       "Operator: run the monthly grant, and see every workspace below its alert threshold"

@@ -318,7 +318,7 @@ at any time.</p>
   </div>
   <div class="card">
     <h3>Telnyx SMS</h3>
-    <p>The <strong>Telnyx SMS</strong> card on the Integrations screen takes your Telnyx API key and the number you text from. <strong>Test connection</strong> checks the key with Telnyx directly and reports which messaging profile the account points at and where its replies are delivered &mdash; no text is sent by the test. A key Telnyx refuses is reported as rejected, never as connected. Until a sending number is saved the app refuses to send rather than guess one, and a reply that arrives is accepted only when it carries Telnyx's own signature.</p>
+    <p>The <strong>Telnyx SMS</strong> card on the Integrations screen takes your Telnyx API key, the number you text from and &mdash; when you text through your own Telnyx account &mdash; your account&rsquo;s <strong>public key</strong> (the webhook signing key that verifies replies; copy it from Telnyx Mission Control, <em>Account &rarr; Keys</em>). <strong>Test connection</strong> checks the key with Telnyx directly and reports which messaging profile the account points at and where its replies are delivered &mdash; no text is sent by the test. A key Telnyx refuses is reported as rejected, never as connected. Until a sending number is saved the app refuses to send rather than guess one, and a reply that arrives is accepted only when it carries Telnyx&rsquo;s own signature &mdash; checked against IncentiveSwift&rsquo;s account key and, for each workspace on its own Telnyx account, that workspace&rsquo;s saved account public key.</p>
   </div>
   <div class="card">
     <h3>Lead sync into CoreSwift</h3>
@@ -1943,7 +1943,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <p>How your workspace pays for text messages &mdash; and whether it can send one right now. Every workspace picks one of two ways to pay:</p>
     <ul>
       <li><strong>IncentiveSwift credits</strong> &mdash; <strong>1 credit = 1 text message</strong>, taken when the text is sent. Texts go out through IncentiveSwift&rsquo;s own Telnyx account, so you never store a key.</li>
-      <li><strong>Your own Telnyx account</strong> &mdash; connect your Telnyx key on the <a href="/integrations.html">Integrations</a> page, then press <strong>Use my key</strong>. Texts go on your own Telnyx bill and your IncentiveSwift credits are never touched.</li>
+      <li><strong>Your own Telnyx account</strong> &mdash; connect your Telnyx key and the number you text from on the <a href="/integrations.html">Integrations</a> page, then press <strong>Use my key</strong>. Texts go on your own Telnyx bill and your IncentiveSwift credits are never touched.</li>
     </ul>
     <h3>Monthly grant and rollover</h3>
     <ul>
@@ -1980,6 +1980,14 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li>Press <strong>Buy credits</strong> on the Texting screen to see the packs on offer &mdash; a fixed number of text credits for a fixed price. The operator sets the packs (it is data, not code), so the list on screen is whatever the installation offers.</li>
       <li>The purchase goes through the workspace&rsquo;s usual payment provider. On a successful payment the credits land on the balance immediately and are listed as a purchase &mdash; separate from the monthly grant and <strong>never subject to the rollover cap</strong>.</li>
       <li>When no payment provider is configured, the screen says so plainly and no purchase can be started.</li>
+    </ul>
+    <h3>Inbound replies on your own Telnyx number</h3>
+    <ul>
+      <li>When a workspace texts with its <strong>own Telnyx account</strong>, Telnyx signs each reply delivered to IncentiveSwift with <strong>that account&rsquo;s key</strong> &mdash; not IncentiveSwift&rsquo;s own. IncentiveSwift therefore needs your account&rsquo;s <strong>public key</strong> (the webhook signing key) to accept the reply.</li>
+      <li>The Texting screen shows a <strong>Webhook signing key</strong> card whenever you have connected your own Telnyx account. It says whether a key is saved and shows its short fingerprint. Paste the key &mdash; in Telnyx Mission Control open <em>Account &rarr; Keys</em> and copy the account&rsquo;s Ed25519 public key (base64, 32 bytes) &mdash; then press <strong>Save signing key</strong>. <strong>Fetch from Telnyx</strong> reads it from Telnyx with the API key you already saved.</li>
+      <li>The same key can be pasted when you connect Telnyx SMS on the <a href="/integrations.html">Integrations</a> page (the <em>Webhook signing key</em> field). It is a public value, stored beside your number on the workspace&rsquo;s Telnyx connection.</li>
+      <li>If no key is saved, replies sent to your number <strong>cannot be verified and are refused</strong> &mdash; the Texting card warns you before that happens. Your outgoing texts are not affected. A delivery is accepted when it is signed by your key or by IncentiveSwift&rsquo;s own; missing, forged, stale or repeated deliveries are still refused.</li>
+      <li>Inbound replies on your number are routed to the workspace that owns the number: the message is stored for that workspace and a STOP / START / HELP confirmation (or a chat-funnel reply) goes out from your own Telnyx account &mdash; on your bill, with no IncentiveSwift credits taken.</li>
     </ul>
     <h3>Your sending number</h3>
     <ul>

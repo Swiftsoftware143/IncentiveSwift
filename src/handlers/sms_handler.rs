@@ -22,15 +22,41 @@ use reqwest::Client;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+/// Read the RECEIVING number out of a raw Telnyx delivery — best effort, ONLY to order the
+/// candidate signing keys (the owning workspace's own key first) and to name the specific
+/// configuration gap when an own_key workspace has no key saved. Nothing is written or acted on
+/// from this read; the payload is only used after a candidate key authenticates the raw bytes.
+fn receiving_number_from_raw_body(raw_body: &[u8]) -> Option<String> {
+    let body: Value = serde_json::from_slice(raw_body).ok()?;
+    let to = body
+        .pointer("/data/payload/to/0/phone_number")
+        .or_else(|| body.pointer("/data/payload/to"))
+        .and_then(|v| v.as_str())?
+        .trim();
+    let digits: String = to.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        None
+    } else {
+        Some(digits)
+    }
+}
+
 /// POST /api/v1/channels/inbound — Telnyx inbound webhook with chat funnel routing.
 ///
 /// ANONYMOUS BY NECESSITY (Telnyx holds no session of ours), so the credential is the Ed25519
 /// signature Telnyx puts over `telnyx-timestamp|body` (`telnyx-signature-ed25519` +
-/// `telnyx-timestamp`), verified against this deployment's account public key BEFORE a single byte
-/// is parsed or written (kanban t_6c4eed85). Order: config → presence → authenticity → freshness →
-/// replay. The raw bytes are what was signed, so the body comes in as `Bytes`, never `Json<Value>`.
-/// Fail closed: no key configured = 503 for every caller; a missing/forged/stale/replayed delivery =
-/// 401. Neither writes anything.
+/// `telnyx-timestamp`), verified BEFORE a single effect is applied (kanban t_6c4eed85). Order:
+/// config → presence → authenticity → freshness → replay. The raw bytes are what was signed, so
+/// the body comes in as `Bytes`, never `Json<Value>`. Fail closed: no key available = 503 for every
+/// caller; a missing/forged/stale/replayed delivery = 401. Neither writes anything.
+///
+/// CANDIDATE KEYS (kanban t_09bcb6fd): a workspace in `own_key` mode sends from its OWN Telnyx
+/// account, whose deliveries Telnyx signs with that account's Ed25519 key — never the
+/// deployment's. So the candidates are the deployment key PLUS every `own_key` workspace's saved
+/// account public key (`provider_keys.metadata.public_key`), the owning workspace's key first
+/// (resolved from the receiving number in the raw body). A delivery signed by any candidate is
+/// accepted. An `own_key` workspace with NO public key saved fails closed with a named 503
+/// (`telnyx_byok_public_key_missing`) and one log line per workspace, not a generic 401.
 pub async fn channel_inbound_webhook(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -38,17 +64,60 @@ pub async fn channel_inbound_webhook(
 ) -> Response {
     let now = telnyx_signature::now_unix();
     let tolerance = state.config.telnyx_signature_tolerance_secs;
-    let key = telnyx_signature::signing_key(&state.db).await;
+    let deployment_key = telnyx_signature::signing_key(&state.db).await;
+    let byok_keys = crate::sms_byok::own_key_candidates(&state.db).await;
 
-    let delivery = match telnyx_signature::verify(
-        key.as_deref(),
-        &headers,
-        &raw_body,
-        now,
-        tolerance,
+    // Best effort: whose number is this? Used only to order the candidate keys and to identify a
+    // BYOK workspace that has no signing key saved. No effect is applied from this read.
+    let receiving = receiving_number_from_raw_body(&raw_body);
+    let owner = match receiving.as_deref() {
+        Some(n) => crate::sms_wallet::account_for_number(&state.db, n)
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
+
+    let mut keys: Vec<&str> = Vec::new();
+    if let Some(account_id) = owner {
+        if let Some(c) = byok_keys.iter().find(|c| c.account_id == account_id) {
+            keys.push(c.public_key.as_str());
+        }
+    }
+    if let Some(k) = deployment_key.as_deref() {
+        keys.push(k);
+    }
+    for c in &byok_keys {
+        if Some(c.account_id) != owner {
+            keys.push(c.public_key.as_str());
+        }
+    }
+
+    let delivery = match telnyx_signature::verify_with_keys(
+        &keys, &headers, &raw_body, now, tolerance,
     ) {
         Ok(delivery) => delivery,
         Err(rejection) => {
+            // An own_key workspace with no saved Telnyx public key cannot have its deliveries
+            // verified: fail closed with the cause named (one log line per workspace, not per
+            // Telnyx retry) instead of the generic authentication refusal.
+            let unverified = matches!(
+                rejection.reason,
+                "telnyx_signature_verification_failed"
+                    | "telnyx_verification_not_configured"
+                    | "telnyx_public_key_invalid"
+            );
+            if unverified {
+                if let Some(account_id) = owner {
+                    if crate::sms_byok::own_key_missing_public_key(&state.db, account_id)
+                        .await
+                        .unwrap_or(false)
+                    {
+                        crate::sms_byok::log_missing_public_key_once(account_id);
+                        return crate::sms_byok::missing_key_rejection().into_response();
+                    }
+                }
+            }
             if rejection.is_configuration() {
                 tracing::error!(reason = rejection.reason, detail = %rejection.detail,
                         "Telnyx inbound webhook refused: this deployment is not configured to verify deliveries");

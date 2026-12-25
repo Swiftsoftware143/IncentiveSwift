@@ -279,6 +279,97 @@ pub fn verify(
     })
 }
 
+/// Verify one Telnyx delivery against SEVERAL candidate account public keys (kanban t_09bcb6fd).
+///
+/// A BYO-Telnyx-key workspace's deliveries are signed with ITS OWN account key, so the receiver
+/// hands every candidate here (the deployment key plus each own_key workspace's saved public key).
+/// The first key that authenticates the delivery wins:
+///   * header presence is checked ONCE, before any key — a delivery without the signature headers
+///     is refused the same way a single-key verify refuses it;
+///   * a candidate key that is malformed is skipped (it can never authenticate anything);
+///   * a candidate that does not match the signature is skipped;
+///   * a delivery a candidate AUTHENTICATED but that failed on freshness returns that refusal
+///     immediately — it was signed by a key we trust, and no other key changes the clock verdict.
+///
+/// When no candidate authenticates: a parseable key that did not match is an authentication
+/// failure (401 `telnyx_signature_verification_failed`); only when NO candidate was a parseable
+/// key is it a configuration failure (503 `telnyx_public_key_invalid`).
+pub fn verify_with_keys(
+    keys: &[&str],
+    headers: &HeaderMap,
+    body: &[u8],
+    now_unix: i64,
+    tolerance_secs: i64,
+) -> Result<VerifiedDelivery, TelnyxRejection> {
+    let candidates: Vec<&str> = keys
+        .iter()
+        .map(|k| k.trim())
+        .filter(|k| !k.is_empty())
+        .collect();
+    if candidates.is_empty() {
+        return Err(TelnyxRejection::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "telnyx_verification_not_configured",
+            "No Telnyx account signing key is available — neither TELNYX_PUBLIC_KEY / the \
+             `telnyx_public_key` row in admin_settings nor any own-key workspace's saved Telnyx \
+             account public key — so no Telnyx delivery can be verified and every one is refused.",
+        ));
+    }
+
+    // PRESENCE — the same refusal a single-key verify answers, before any key is tried.
+    if header(headers, SIGNATURE_HEADER)
+        .filter(|s| !s.trim().is_empty())
+        .is_none()
+    {
+        return Err(TelnyxRejection::new(
+            StatusCode::UNAUTHORIZED,
+            "telnyx_signature_missing",
+            format!("Missing required header: {SIGNATURE_HEADER}"),
+        ));
+    }
+    if header(headers, TIMESTAMP_HEADER)
+        .filter(|s| !s.trim().is_empty())
+        .is_none()
+    {
+        return Err(TelnyxRejection::new(
+            StatusCode::UNAUTHORIZED,
+            "telnyx_signature_missing",
+            format!("Missing required header: {TIMESTAMP_HEADER}"),
+        ));
+    }
+
+    let mut auth_failure: Option<TelnyxRejection> = None;
+    let mut config_failure: Option<TelnyxRejection> = None;
+    for key in &candidates {
+        match verify(Some(key), headers, body, now_unix, tolerance_secs) {
+            Ok(delivery) => return Ok(delivery),
+            Err(rejection) => match rejection.reason {
+                "telnyx_signature_verification_failed" => {
+                    if auth_failure.is_none() {
+                        auth_failure = Some(rejection);
+                    }
+                }
+                "telnyx_public_key_invalid" | "telnyx_verification_not_configured" => {
+                    config_failure = Some(rejection);
+                }
+                // Authenticated by this key but stale / malformed timestamp (or a header problem):
+                // the verdict is final, not a reason to try another key.
+                _ => return Err(rejection),
+            },
+        }
+    }
+
+    Err(auth_failure.or(config_failure).unwrap_or_else(|| {
+        TelnyxRejection::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "telnyx_public_key_invalid",
+            "No candidate Telnyx public key could be parsed; no delivery can be verified until \
+                 a valid key is saved."
+                .to_string(),
+        )
+    }))
+}
+
 /// Remembers the signatures of deliveries whose effect already landed, so the same signed request
 /// cannot be applied twice inside the freshness window.
 ///
@@ -537,5 +628,101 @@ mod tests {
         let rejection = replayed_rejection();
         assert_eq!(rejection.status, StatusCode::UNAUTHORIZED);
         assert_eq!(rejection.reason, "telnyx_signature_replayed");
+    }
+
+    // ── multiple candidate keys (kanban t_09bcb6fd) ──────────────────────────────────────────
+
+    #[test]
+    fn a_delivery_signed_by_any_candidate_key_verifies() {
+        let deployment = key();
+        let tenant = key();
+        let ts = NOW.to_string();
+        let sig = sign(&tenant, &ts, BODY);
+        let verified = verify_with_keys(
+            &[&deployment.public_b64, &tenant.public_b64],
+            &headers(&sig, &ts),
+            BODY,
+            NOW,
+            300,
+        )
+        .expect("the tenant's own key must verify its own delivery");
+        assert_eq!(verified.signature, sig);
+    }
+
+    #[test]
+    fn no_candidate_matching_is_an_authentication_failure() {
+        let a = key();
+        let b = key();
+        let stranger = key();
+        let ts = NOW.to_string();
+        let sig = sign(&stranger, &ts, BODY);
+        let rejection = verify_with_keys(
+            &[&a.public_b64, &b.public_b64],
+            &headers(&sig, &ts),
+            BODY,
+            NOW,
+            300,
+        )
+        .expect_err("nobody's key may verify a stranger's delivery");
+        assert_eq!(rejection.status, StatusCode::UNAUTHORIZED);
+        assert_eq!(rejection.reason, "telnyx_signature_verification_failed");
+    }
+
+    #[test]
+    fn a_malformed_candidate_is_skipped_and_a_good_one_still_verifies() {
+        let good = key();
+        let ts = NOW.to_string();
+        let sig = sign(&good, &ts, BODY);
+        let verified = verify_with_keys(
+            &["not base64!!", "", &good.public_b64],
+            &headers(&sig, &ts),
+            BODY,
+            NOW,
+            300,
+        )
+        .expect("a junk candidate must not hide the valid one");
+        assert_eq!(verified.signature, sig);
+    }
+
+    #[test]
+    fn only_malformed_candidates_is_a_configuration_failure_and_no_keys_is_unconfigured() {
+        let k = key();
+        let ts = NOW.to_string();
+        let sig = sign(&k, &ts, BODY);
+        let rejection = verify_with_keys(&["not base64!!"], &headers(&sig, &ts), BODY, NOW, 300)
+            .expect_err("an unparseable key verifies nothing");
+        assert_eq!(rejection.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(rejection.reason, "telnyx_public_key_invalid");
+
+        let rejection = verify_with_keys(&[], &headers(&sig, &ts), BODY, NOW, 300)
+            .expect_err("no keys at all is not configured");
+        assert_eq!(rejection.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(rejection.reason, "telnyx_verification_not_configured");
+    }
+
+    #[test]
+    fn candidate_verification_keeps_the_presence_and_freshness_guards() {
+        let k = key();
+        let ts = NOW.to_string();
+        let sig = sign(&k, &ts, BODY);
+        let mut h = headers(&sig, &ts);
+        h.remove(SIGNATURE_HEADER);
+        let rejection = verify_with_keys(&[&k.public_b64], &h, BODY, NOW, 300)
+            .expect_err("presence is checked before any key");
+        assert_eq!(rejection.reason, "telnyx_signature_missing");
+
+        // Signed correctly but from the past: the freshness verdict is final, not retried away.
+        let stale = NOW - 3_600;
+        let ts_stale = stale.to_string();
+        let sig_stale = sign(&k, &ts_stale, BODY);
+        let rejection = verify_with_keys(
+            &[&k.public_b64, &key().public_b64],
+            &headers(&sig_stale, &ts_stale),
+            BODY,
+            NOW,
+            300,
+        )
+        .expect_err("a stale delivery is refused even when the signature is genuine");
+        assert_eq!(rejection.reason, "telnyx_timestamp_out_of_tolerance");
     }
 }
