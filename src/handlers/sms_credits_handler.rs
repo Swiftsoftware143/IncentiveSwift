@@ -126,3 +126,43 @@ pub async fn admin_run_sms_grants(
         "failures": failures,
     })))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct CheckoutInput {
+    pub pack_id: String,
+}
+
+/// GET /api/v1/sms/credits/packs — the credit packs offered on the Texting screen, plus whether a
+/// payment provider is configured to actually take a payment.
+pub async fn get_credit_packs(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+) -> Result<Json<Value>, AppError> {
+    let account_id = caller_account(&auth)?;
+    let packs = sms_wallet::credit_packs(&state.db)
+        .await
+        .map_err(AppError::Internal)?;
+    let payment_ready = crate::billing::checkout::resolve_plan_provider(&state, account_id)
+        .await
+        .map(|r| r.is_some())
+        .unwrap_or(false);
+    Ok(Json(json!({
+        "success": true,
+        "packs": packs,
+        "payment_ready": payment_ready,
+    })))
+}
+
+/// POST /api/v1/sms/credits/packs/checkout — create a one-off Stripe checkout for a credit pack.
+/// Returns `checkout_url` (the workspace is redirected to Stripe), or an `error` sentence — a 200
+/// with no URL, matching the loyalty-plan till — when no provider is configured or Stripe refuses.
+pub async fn checkout_credit_pack(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(body): Json<CheckoutInput>,
+) -> Result<Json<Value>, AppError> {
+    let account_id = caller_account(&auth)?;
+    let out =
+        sms_wallet::create_credit_pack_checkout(&state, account_id, body.pack_id.trim()).await?;
+    Ok(Json(out))
+}

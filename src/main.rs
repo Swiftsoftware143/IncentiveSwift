@@ -1101,6 +1101,14 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
             "/api/v1/admin/sms/credits/run-grants",
             post(handlers::sms_credits_handler::admin_run_sms_grants),
         )
+        .route(
+            "/api/v1/sms/credits/packs",
+            get(handlers::sms_credits_handler::get_credit_packs),
+        )
+        .route(
+            "/api/v1/sms/credits/packs/checkout",
+            post(handlers::sms_credits_handler::checkout_credit_pack),
+        )
         // Admin routes
         .route(
             "/api/v1/admin/pledges",

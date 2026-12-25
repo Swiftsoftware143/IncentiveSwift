@@ -691,6 +691,13 @@ async fn handle_stripe_checkout_completed(
         return Ok("plan_granted");
     }
 
+    // A one-off SMS credit-pack purchase (`stripe_checkout_sessions`, kind='credit_pack'). Tried
+    // BEFORE the loyalty arm so a credit-pack session is never misread as a loyalty subscription;
+    // the loyalty arm's own SELECT also filters `kind = 'loyalty_plan'`, so the two cannot overlap.
+    if let Some(outcome) = crate::sms_wallet::complete_credit_pack_session(state, event).await? {
+        return Ok(outcome);
+    }
+
     // A LOYALTY-PLAN purchase, created by `handlers::loyalty_plans::subscribe` — the flow that used
     // to be delivered to its own Stripe address and was silently DROPPED here when the operator
     // pointed their one Stripe endpoint at this receiver (kanban t_b474bd74).

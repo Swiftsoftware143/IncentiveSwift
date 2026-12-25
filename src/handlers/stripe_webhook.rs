@@ -66,7 +66,7 @@ pub async fn complete_loyalty_session(
     let row = sqlx::query(
         "SELECT s.account_id, s.credits, a.loyalty_plan \
          FROM stripe_checkout_sessions s JOIN accounts a ON a.id = s.account_id \
-         WHERE s.stripe_session_id = $1",
+         WHERE s.stripe_session_id = $1 AND s.kind = 'loyalty_plan'",
     )
     .bind(session_id)
     .fetch_optional(&state.db)

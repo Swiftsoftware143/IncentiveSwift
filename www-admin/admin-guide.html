@@ -1934,13 +1934,19 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     </ul>
     <h3>When the wallet is empty</h3>
     <ul>
-      <li>A text is never sent on an empty wallet. The sender stops before anything reaches a carrier and the customer reads one plain sentence: &ldquo;Out of text-message credits. Ask for a top-up, or connect your own Telnyx account in Integrations, to keep texting.&rdquo; The same sentence is printed on the Texting screen whenever the workspace cannot send.</li>
+      <li>A text is never sent on an empty wallet. The sender stops before anything reaches a carrier and the customer reads one plain sentence: &ldquo;You have run out of text credits &mdash; top up or connect your own Telnyx account.&rdquo; The same sentence is printed on the Texting screen whenever the workspace cannot send.</li>
       <li>If the carrier refuses a text, the credit is put straight back &mdash; a refused text is never billed.</li>
       <li>A carrier-required STOP / HELP / START confirmation is always sent and never charged.</li>
     </ul>
     <h3>Operator: applying the monthly grant</h3>
     <ul>
       <li>The grant applies itself the first time a workspace opens this screen or sends a text, and it catches up every month it missed &mdash; so a month is never lost. <strong>Run monthly grant now</strong> on the screen applies it for every workspace at once.</li>
+    </ul>
+    <h3>Buying extra credits</h3>
+    <ul>
+      <li>Press <strong>Buy credits</strong> on the Texting screen to see the packs on offer &mdash; a fixed number of text credits for a fixed price. The operator sets the packs (it is data, not code), so the list on screen is whatever the installation offers.</li>
+      <li>The purchase goes through the workspace&rsquo;s usual payment provider. On a successful payment the credits land on the balance immediately and are listed as a purchase &mdash; separate from the monthly grant and <strong>never subject to the rollover cap</strong>.</li>
+      <li>When no payment provider is configured, the screen says so plainly and no purchase can be started.</li>
     </ul>
   </div>
 </section>

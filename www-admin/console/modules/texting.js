@@ -42,7 +42,7 @@ const capSentence = (w) => {
 };
 
 const TextingView = () => {
-  const st = viewState('texting', { data: null, busy: false, msg: '', err: '' });
+  const st = viewState('texting', { data: null, packs: null, busy: false, msg: '', err: '' });
   if (!st._loaded) { st._loaded = true; load(); }
 
   async function load() {
@@ -53,7 +53,26 @@ const TextingView = () => {
       st.data = null;
       st.err = 'Could not load your texting status: ' + ((e && e.message) || e);
     }
+    try {
+      st.packs = await API.get('/sms/credits/packs');
+    } catch (e) { /* packs are best-effort; the wallet still renders */ }
     renderApp();
+  }
+
+  async function buyPack(packId) {
+    if (st.busy) return;
+    st.busy = true; st.msg = ''; st.err = ''; renderApp();
+    try {
+      const r = await API.post('/sms/credits/packs/checkout', { pack_id: packId });
+      if (r && r.checkout_url) {
+        window.location.href = r.checkout_url;
+        return;
+      }
+      st.err = (r && r.error) || 'Could not start the purchase.';
+    } catch (e) {
+      st.err = 'Could not start the purchase: ' + ((e && e.message) || e);
+    }
+    st.busy = false; renderApp();
   }
 
   async function setMode(mode) {
@@ -139,6 +158,23 @@ const TextingView = () => {
       <p class="text-sm text-gray-600 mt-1" data-texting-next-grant>
         Next grant: <strong>${fmtDay(D.next_grant_at)}</strong>${D.next_grant_amount > 0 ? ' (adds up to ' + fmtNum(D.next_grant_amount) + ' credits)' : ''}.
       </p>
+    </div>`}
+
+    ${D && html`<div class="card mb-4" data-texting-buy>
+      <h2 class="text-lg font-semibold">Buy credits</h2>
+      ${(st.packs && st.packs.packs && st.packs.packs.length > 0)
+        ? html`<div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-2">
+            ${st.packs.packs.map(p => html`<div class="card" data-texting-pack>
+              <div class="font-semibold">${p.label}</div>
+              <div class="text-sm text-gray-600">$${(p.price_cents / 100).toFixed(2)}</div>
+              <button class="btn btn-sm btn-primary mt-2" disabled=${st.busy}
+                data-texting-buy-pack onClick=${() => buyPack(p.id)}>Buy</button>
+            </div>`)}
+          </div>
+          ${!st.packs.payment_ready
+            ? html`<p class="text-sm text-gray-500 mt-2" data-texting-no-payment>No payment provider is configured yet, so a purchase cannot be taken. Please contact support.</p>`
+            : ''}`
+        : html`<div class="text-sm text-gray-500">No credit packs are configured yet.</div>`}
     </div>`}
 
     ${D && !D.can_text && html`<div class="card mb-4" data-texting-refusal style="border-left:4px solid #dc2626">

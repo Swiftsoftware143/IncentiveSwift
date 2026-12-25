@@ -880,6 +880,297 @@ pub async fn wallet_summary(
     })
 }
 
+// ── credit pack top-ups (one-off purchase, NOT the monthly grant) ───────────────────────────────
+
+/// The ledger action for a one-off credit purchase. Distinct from [`GRANT_ACTION`] on purpose: a
+/// purchase is NOT subject to the rollover cap, so the balance write goes around
+/// [`ensure_monthly_grant`] and is recorded under its own action.
+pub const PURCHASE_ACTION: &str = "sms_credit_purchase";
+
+/// One credit pack, as set by the operator in `admin_settings.sms_credit_packs`. DATA, never code.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CreditPack {
+    pub id: String,
+    pub label: String,
+    pub credits: i32,
+    pub price_cents: i64,
+}
+
+/// The packs offered on the Texting screen, from the operator's `admin_settings.sms_credit_packs`
+/// JSON. Empty when none are configured.
+pub async fn credit_packs(pool: &PgPool) -> Result<Vec<CreditPack>, String> {
+    let value: Option<serde_json::Value> =
+        sqlx::query_scalar("SELECT value FROM admin_settings WHERE key = 'sms_credit_packs'")
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("credit pack read failed: {e}"))?;
+
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    if let Some(packs) = value.get("packs").and_then(|p| p.as_array()) {
+        for p in packs {
+            let id = p
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let label = p
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let credits = p.get("credits").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let price_cents = p.get("price_cents").and_then(|v| v.as_i64()).unwrap_or(0);
+            if !id.is_empty() && credits > 0 && price_cents > 0 {
+                out.push(CreditPack {
+                    id,
+                    label,
+                    credits,
+                    price_cents,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The `checkout.session.completed` arm for a one-off SMS credit pack purchase.
+///
+/// `None` means the event does NOT name a credit-pack checkout of ours (the `kind` column says so,
+/// or no row carries that session id) — the caller must continue with its other arms. `Some(…)`
+/// means it IS ours and has been claimed or already was.
+///
+/// The workspace is resolved from the SIGNED event's session id against OUR OWN row, never from the
+/// request body; the session is claimed exactly once (`AND status = 'pending'`); and the credits
+/// are added to `accounts.credits_balance` with NO rollover cap — a purchase is not a grant.
+pub async fn complete_credit_pack_session(
+    state: &AppState,
+    payload: &serde_json::Value,
+) -> Result<Option<&'static str>, crate::error::AppError> {
+    use sqlx::Row;
+
+    let session = &payload["data"]["object"];
+    let session_id = session["id"].as_str().unwrap_or("").trim();
+    if session_id.is_empty() {
+        tracing::warn!("Credit pack webhook: checkout.session.completed without a session id");
+        return Ok(Some("ignored_missing_session_id"));
+    }
+
+    let row = sqlx::query(
+        "SELECT account_id, credits FROM stripe_checkout_sessions \
+         WHERE stripe_session_id = $1 AND kind = 'credit_pack'",
+    )
+    .bind(session_id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    let Some(row) = row else {
+        return Ok(None); // not a credit-pack checkout — another arm owns it (or nothing does)
+    };
+
+    let account_id: Uuid = row.try_get("account_id")?;
+    let credits: i32 = row.try_get("credits")?;
+
+    let claimed = sqlx::query(
+        "UPDATE stripe_checkout_sessions SET status = 'completed', completed_at = NOW(), webhook_raw = $1 \
+         WHERE stripe_session_id = $2 AND kind = 'credit_pack' AND status = 'pending'",
+    )
+    .bind(payload)
+    .bind(session_id)
+    .execute(&state.db)
+    .await?;
+
+    if claimed.rows_affected() == 0 {
+        tracing::info!(
+            %account_id,
+            stripe_session_id = %session_id,
+            "credit pack: session already completed — no second credit"
+        );
+        return Ok(Some("ignored_already_completed"));
+    }
+
+    // Add the purchased credits with NO cap. One statement returns the new balance for the ledger.
+    let new_balance: i32 = sqlx::query_scalar(
+        "UPDATE accounts SET credits_balance = credits_balance + $1, updated_at = NOW() \
+         WHERE id = $2 RETURNING credits_balance",
+    )
+    .bind(credits)
+    .bind(account_id)
+    .fetch_one(&state.db)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO credit_transactions \
+            (account_id, amount, balance_after, action, reference_type, reference_id, description) \
+         VALUES ($1, $2, $3, $4, 'credit_pack', $5, $6)",
+    )
+    .bind(account_id)
+    .bind(credits)
+    .bind(new_balance)
+    .bind(PURCHASE_ACTION)
+    .bind(session_id)
+    .bind(format!(
+        "Bought {credits} text credits — a one-off purchase, not part of the monthly grant."
+    ))
+    .execute(&state.db)
+    .await?;
+
+    tracing::info!(
+        account_id = %account_id,
+        stripe_session_id = %session_id,
+        credits,
+        "SMS credit pack purchased"
+    );
+    Ok(Some("credit_pack_completed"))
+}
+
+/// Create a one-off Stripe checkout for a credit pack. Returns `checkout_url` on success, or an
+/// `error` sentence (200, matching the loyalty-plan till) when there is no payment provider.
+pub async fn create_credit_pack_checkout(
+    state: &AppState,
+    account_id: Uuid,
+    pack_id: &str,
+) -> Result<serde_json::Value, crate::error::AppError> {
+    let pack = credit_packs(&state.db)
+        .await
+        .map_err(crate::error::AppError::Internal)?
+        .into_iter()
+        .find(|p| p.id == pack_id);
+
+    let Some(pack) = pack else {
+        return Ok(serde_json::json!({
+            "checkout_url": null,
+            "error": "That credit pack is not available."
+        }));
+    };
+
+    // Same merchant resolution as every other money path (buyer's own active provider first, then a
+    // platform-operator's) — so a workspace that brought its own Stripe account pays through it.
+    let resolved = crate::billing::checkout::resolve_plan_provider(state, account_id).await?;
+    let Some((provider_account, provider_type)) = resolved else {
+        tracing::warn!(%account_id, pack = %pack.id, "credit pack REFUSED: no active payment provider");
+        return Ok(serde_json::json!({
+            "checkout_url": null,
+            "error": "Buying extra credits is not available yet — no payment provider is configured. Please contact support."
+        }));
+    };
+
+    if provider_type != "stripe" {
+        return Ok(serde_json::json!({
+            "checkout_url": null,
+            "error": format!("A {provider_type} provider is configured, but only Stripe checkout is implemented. No charge can occur.")
+        }));
+    }
+
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT api_key FROM payment_providers \
+         WHERE account_id = $1 AND provider_type = 'stripe' AND is_active = true \
+         ORDER BY created_at, id LIMIT 1",
+    )
+    .bind(provider_account)
+    .fetch_optional(&state.db)
+    .await?;
+
+    let stripe_key = match crate::security::provider_key_crypto::decrypt_from_storage(
+        &state.db,
+        stored.as_deref().unwrap_or("").trim(),
+    )
+    .await
+    .ok()
+    .filter(|k| !k.trim().is_empty())
+    {
+        Some(k) => k,
+        None => {
+            return Ok(serde_json::json!({
+                "checkout_url": null,
+                "error": "No charge was made — the payment key on file could not be read. Please contact support."
+            }))
+        }
+    };
+
+    let base_url = std::env::var("APP_BASE_URL")
+        .unwrap_or_else(|_| "https://app.incentiveswift.com".to_string());
+    let success_url = format!("{base_url}/admin/#texting?purchase=success");
+    let cancel_url = format!("{base_url}/admin/#texting?purchase=cancelled");
+
+    let client = &state.http_client;
+    let params = [
+        ("mode", "payment"),
+        ("payment_method_types[]", "card"),
+        ("line_items[0][price_data][currency]", "usd"),
+        (
+            "line_items[0][price_data][unit_amount]",
+            &pack.price_cents.to_string(),
+        ),
+        (
+            "line_items[0][price_data][product_data][name]",
+            &format!("Text credits — {}", pack.label),
+        ),
+        ("line_items[0][quantity]", "1"),
+        ("success_url", &success_url),
+        ("cancel_url", &cancel_url),
+        ("metadata[account_id]", &account_id.to_string()),
+        ("metadata[credit_pack_id]", &pack.id),
+    ];
+
+    let api_base =
+        std::env::var("STRIPE_API_BASE").unwrap_or_else(|_| "https://api.stripe.com".to_string());
+
+    let resp = client
+        .post(format!("{api_base}/v1/checkout/sessions"))
+        .header("Authorization", format!("Bearer {stripe_key}"))
+        .form(&params)
+        .send()
+        .await;
+
+    match resp {
+        Ok(r) if r.status().is_success() => {
+            let json: serde_json::Value = r
+                .json()
+                .await
+                .map_err(|e| crate::error::AppError::Internal(e.to_string()))?;
+            let stripe_session_id = json["id"].as_str().unwrap_or("").to_string();
+            let checkout_url = json["url"].as_str().unwrap_or("").to_string();
+
+            if !stripe_session_id.is_empty() {
+                sqlx::query(
+                    "INSERT INTO stripe_checkout_sessions \
+                        (account_id, stripe_session_id, amount, credits, status, kind) \
+                     VALUES ($1, $2, $3, $4, 'pending', 'credit_pack')",
+                )
+                .bind(account_id)
+                .bind(&stripe_session_id)
+                .bind(pack.price_cents as i32)
+                .bind(pack.credits)
+                .execute(&state.db)
+                .await?;
+            }
+
+            Ok(serde_json::json!({
+                "checkout_url": checkout_url,
+                "session_id": stripe_session_id,
+                "pack": pack,
+            }))
+        }
+        Ok(r) => {
+            tracing::warn!(%account_id, status = %r.status(), "credit pack: Stripe refused the checkout");
+            Ok(serde_json::json!({
+                "checkout_url": null,
+                "error": format!("No charge was made — the payment provider refused the checkout ({}).", r.status())
+            }))
+        }
+        Err(e) => {
+            tracing::warn!(%account_id, error = %e, "credit pack: Stripe checkout failed");
+            Ok(serde_json::json!({
+                "checkout_url": null,
+                "error": "No charge was made — the payment provider could not be reached. Please try again."
+            }))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

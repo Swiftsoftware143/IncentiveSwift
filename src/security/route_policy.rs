@@ -1022,6 +1022,8 @@ mod tests {
             // like the credits balance beside them.
             "/api/v1/sms/credits",
             "/api/v1/sms/mode",
+            "/api/v1/sms/credits/packs",
+            "/api/v1/sms/credits/packs/checkout",
             "/api/v1/admin/sms/credits/run-grants",
             "/api/v1/auth/me",
             // Ending every other session (2026-11-01) is an act on the caller's OWN account, so it
