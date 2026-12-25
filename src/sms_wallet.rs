@@ -889,6 +889,12 @@ pub struct SendReceipt {
     pub withheld: Option<String>,
 }
 
+/// True when a text costs a credit. A carrier-required keyword confirmation (STOP/HELP/START,
+/// `compliance_reply = true`) is never billed — every other text is.
+pub fn text_is_billable(compliance_reply: bool) -> bool {
+    !compliance_reply
+}
+
 /// Send one text message for a workspace, charging the wallet when that workspace is on
 /// IncentiveSwift credits. Every gate lives here, in one order:
 ///   1. a reserved fiction number is never texted;
@@ -898,8 +904,9 @@ pub struct SendReceipt {
 ///      an empty wallet refuses here, BEFORE the provider is called;
 ///   5. the text is sent; if the provider refuses (or cannot be reached) the credit is refunded.
 ///
-/// `account_id = None` is the carrier-required STOP/HELP confirmation: the installation's
-/// credential, never charged.
+/// `compliance_reply = true` is the carrier-required STOP/HELP/START confirmation: it bypasses
+/// the do-not-text gate and is NEVER billed ([`text_is_billable`]), even when the receiving
+/// number belongs to a workspace and the reply goes out from that workspace's number.
 pub async fn send_text(
     state: &AppState,
     account_id: Option<Uuid>,
@@ -945,9 +952,11 @@ pub async fn send_text(
         format!("+{to}")
     };
 
-    // 4. Credits mode: catch up the monthly grant, then take one credit (or refuse).
+    // 4. Credits mode: catch up the monthly grant, then take one credit (or refuse). A
+    // carrier-required keyword confirmation (STOP/HELP/START) is never billed — it must still
+    // reach a number on an empty wallet, so the charge step is skipped for it.
     let mut charged = 0i32;
-    if sender.mode == PayMode::Credits {
+    if sender.mode == PayMode::Credits && text_is_billable(compliance_reply) {
         let Some(account_id) = account_id else {
             return Err(PLATFORM_NOT_READY_SENTENCE.to_string());
         };
@@ -1607,5 +1616,12 @@ mod tests {
         assert_eq!(rollover_cap(100), 200);
         assert_eq!(rollover_cap(-1), 0);
         assert_eq!(rollover_cap(0), 0);
+    }
+
+    #[test]
+    fn compliance_reply_is_never_billed() {
+        // A carrier keyword confirmation is not a billable text; every other text is.
+        assert!(!text_is_billable(true));
+        assert!(text_is_billable(false));
     }
 }
