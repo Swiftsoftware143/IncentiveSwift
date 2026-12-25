@@ -7635,6 +7635,7 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
                                 "inventory_cap": r.inventory_cap,
                                 "inventory_used": r.inventory_used,
                                 "sold_out": r.inventory_cap.map(|cap| r.inventory_used >= cap).unwrap_or(false),
+                                "image_url": r.has_image.then(|| crate::rewards::terms::image_url(r.id)),
                             })
                         })
                         .collect();

@@ -469,6 +469,17 @@ button:disabled{opacity:.6;cursor:not-allowed}
             data.rewards.forEach(function (r) {
               var row = document.createElement('div');
               row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid #eef2f7;';
+              // The reward's real card artwork (server returns image_url only when it has one), so
+              // the member list shows the same card the console and the result page show.
+              var left = document.createElement('div');
+              left.style.cssText = 'display:flex;align-items:center;gap:10px;min-width:0;';
+              if (r.image_url) {
+                var thumb = document.createElement('img');
+                thumb.src = r.image_url;
+                thumb.alt = '';
+                thumb.style.cssText = 'height:40px;width:40px;object-fit:cover;border-radius:8px;border:1px solid #e2e8f0;flex:0 0 auto;';
+                left.appendChild(thumb);
+              }
               var info = document.createElement('div');
               var nm = document.createElement('div');
               nm.textContent = r.name;
@@ -477,6 +488,7 @@ button:disabled{opacity:.6;cursor:not-allowed}
               px.textContent = r.points_price + ' ' + cur + (r.value_label ? ' · ' + r.value_label : '');
               px.style.cssText = 'color:#64748b;font-size:13px;';
               info.appendChild(nm); info.appendChild(px);
+              left.appendChild(info);
               var blocked = r.sold_out ? 'Sold out' : (r.points_price > data.balance ? ('You need ' + (r.points_price - data.balance) + ' more points') : null);
               if (!blocked) {
                 if (!redeemKeys[r.id]) {
@@ -512,12 +524,12 @@ button:disabled{opacity:.6;cursor:not-allowed}
                     })
                     .catch(function () { btn.disabled = false; btn.textContent = 'Redeem'; });
                 };
-                row.appendChild(info); row.appendChild(btn);
+                row.appendChild(left); row.appendChild(btn);
               } else {
                 var why = document.createElement('div');
                 why.textContent = blocked;
                 why.style.cssText = 'color:#b45309;font-size:13px;';
-                row.appendChild(info); row.appendChild(why);
+                row.appendChild(left); row.appendChild(why);
               }
               list.appendChild(row);
             });

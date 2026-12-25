@@ -340,6 +340,71 @@ pub async fn seed_standard(state: &AppState, tid: Uuid) -> Result<(), AppError> 
         .execute(&state.db)
         .await?;
     }
+    seed_standard_artwork(state, tid).await?;
+    Ok(())
+}
+
+/// Official card artwork for each standard reward, embedded so every account's seeded bank carries
+/// the real Dining Advantage / Hotel Savings Card art instead of a placeholder icon (David
+/// 2026-12-25). These are the same JPEG bytes the live reward_images rows hold.
+mod standard_art {
+    pub const DINING_25: &[u8] = include_bytes!("../../assets/reward-cards/dining-voucher-25.jpg");
+    pub const DINING_50: &[u8] = include_bytes!("../../assets/reward-cards/dining-voucher-50.jpg");
+    pub const DINING_100: &[u8] =
+        include_bytes!("../../assets/reward-cards/dining-voucher-100.jpg");
+    pub const DINING_200: &[u8] =
+        include_bytes!("../../assets/reward-cards/dining-voucher-200.jpg");
+    pub const HOTEL_100: &[u8] = include_bytes!("../../assets/reward-cards/hotel-savings-100.jpg");
+    pub const HOTEL_200: &[u8] = include_bytes!("../../assets/reward-cards/hotel-savings-200.jpg");
+    pub const HOTEL_300: &[u8] = include_bytes!("../../assets/reward-cards/hotel-savings-300.jpg");
+    pub const HOTEL_500: &[u8] = include_bytes!("../../assets/reward-cards/hotel-savings-500.jpg");
+}
+
+/// The embedded card artwork for one standard reward name (an owner-renamed reward has none).
+fn standard_image(name: &str) -> Option<&'static [u8]> {
+    match name {
+        "Hotel Savings Card — $100" => Some(standard_art::HOTEL_100),
+        "Hotel Savings Card — $200" => Some(standard_art::HOTEL_200),
+        "Hotel Savings Card — $300" => Some(standard_art::HOTEL_300),
+        "Hotel Savings Card — $500" => Some(standard_art::HOTEL_500),
+        "Dining Voucher — $25" => Some(standard_art::DINING_25),
+        "Dining Voucher — $50" => Some(standard_art::DINING_50),
+        "Dining Voucher — $100" => Some(standard_art::DINING_100),
+        "Dining Voucher — $200" => Some(standard_art::DINING_200),
+        _ => None,
+    }
+}
+
+/// Attach the official card art to any standard reward of this account that has NO image yet —
+/// the state a bank is in the moment `seed_standard` creates its eight rewards. An image an owner
+/// uploaded or removed is never overwritten here: only a missing row is filled, and the lookup
+/// returns at most that one reward.
+async fn seed_standard_artwork(state: &AppState, tid: Uuid) -> Result<(), AppError> {
+    for (name, _) in STANDARD_REWARDS {
+        let Some(bytes) = standard_image(name) else {
+            continue;
+        };
+        let missing: Option<Uuid> = sqlx::query_scalar(
+            "SELECT r.id FROM rewards r \
+             LEFT JOIN reward_images ri ON ri.reward_id = r.id \
+             WHERE r.account_id = $1 AND lower(r.name) = lower($2) AND ri.reward_id IS NULL",
+        )
+        .bind(tid)
+        .bind(name)
+        .fetch_optional(&state.db)
+        .await?;
+        if let Some(reward_id) = missing {
+            sqlx::query(
+                "INSERT INTO reward_images (reward_id, content_type, bytes, updated_at) \
+                 VALUES ($1, 'image/jpeg', $2, now()) \
+                 ON CONFLICT (reward_id) DO NOTHING",
+            )
+            .bind(reward_id)
+            .bind(bytes)
+            .execute(&state.db)
+            .await?;
+        }
+    }
     Ok(())
 }
 
@@ -1062,6 +1127,9 @@ pub struct PointsReward {
     pub inventory_cap: Option<i32>,
     pub inventory_used: i32,
     pub is_active: bool,
+    /// Whether the reward carries card artwork (`reward_images` row) — the member list shows the
+    /// same real card image the console and the result page show.
+    pub has_image: bool,
 }
 
 /// The ONE seam the member-facing list and the MCP tool both call: the account's default workspace
@@ -1076,11 +1144,13 @@ pub async fn points_redeemable(
             AppError::Conflict(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.to_string())
         })?;
     let rewards = sqlx::query_as::<_, PointsReward>(
-        "SELECT id, name, kind, value_cents, points_price, inventory_cap, inventory_used, is_active \
-           FROM rewards \
-          WHERE account_id = $1 \
-            AND is_active = true AND points_price IS NOT NULL \
-          ORDER BY points_price ASC, lower(name)",
+        "SELECT r.id, r.name, r.kind, r.value_cents, r.points_price, r.inventory_cap, \
+                r.inventory_used, r.is_active, (ri.reward_id IS NOT NULL) AS has_image \
+           FROM rewards r \
+           LEFT JOIN reward_images ri ON ri.reward_id = r.id \
+          WHERE r.account_id = $1 \
+            AND r.is_active = true AND r.points_price IS NOT NULL \
+          ORDER BY r.points_price ASC, lower(r.name)",
     )
     .bind(account_id)
     .fetch_all(pool)
@@ -1154,6 +1224,7 @@ pub async fn member_points_rewards(
                 "inventory_cap": r.inventory_cap,
                 "inventory_used": r.inventory_used,
                 "sold_out": sold_out,
+                "image_url": r.has_image.then(|| terms::image_url(r.id)),
                 "points_short": short,
             })
         })
