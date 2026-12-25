@@ -40,6 +40,14 @@ const showUpgradePrompt = (msg) => {
 };
 
 
+// kanban t_e6fbea44 — the CoreSwift support chat module (./modules/support-chat.js) is imported at
+// runtime so deleting or breaking that one file removes the bubble and nothing else; the console
+// keeps booting. Once it arrives, sync it to the session that is live right now.
+let _supportChat = null;
+import('./modules/support-chat.js')
+  .then(function (m) { _supportChat = m; if (_supportChat) _supportChat.supportChatSync(!!API.token); })
+  .catch(function (e) { console.error('[console] support-chat module failed to load', e); });
+
 // ---- the support session's two storage keys, declared ONCE (kanban t_e687199c) -------------------
 // `impersonate_token` / `impersonate_company` are what "a support session is open" means to this
 // console: the picker writes them (startImpersonation), the banner and the Stop control read them
@@ -552,12 +560,18 @@ const renderApp = () => {
     const mainEl = document.querySelector('#app .main');
     if (mainEl) mainEl.scrollTop = 0;
   }
+  // kanban t_e6fbea44 — the in-app CoreSwift support chat is session chrome too: mounted only while
+  // a session is live, removed the moment it ends so the sign-in screen never shows the bubble.
+  // Imported at runtime (below) so a missing module costs the bubble, not the whole console.
+  if (_supportChat) _supportChat.supportChatSync(!!API.token);
   // kanban t_0b60f14d — the Feedback bubble is console chrome and it is dead before sign-in
   // (openFeedbackModal refuses with "Sign in to send feedback"). It is created once at module eval
   // and lives in document.body, outside #app, so the sign-in branch in App cannot remove it: drive
   // its visibility from the one render loop instead, or it floats over the login card.
+  // One bubble per page (kanban t_e6fbea44): it stands down while the support chat holds the corner
+  // (both sit at right 20 / bottom 20); the Feedback screen stays in the sidebar.
   const fab = document.getElementById('feedbackFab');
-  if (fab) fab.style.display = API.token ? 'flex' : 'none';
+  if (fab) fab.style.display = (API.token && !(_supportChat && _supportChat.supportChatActive())) ? 'flex' : 'none';
   // Keep the inline guide on the screen the operator/tenant is looking at (the widget cannot follow a
   // preact SPA by path/hash). Only when signed in, so the sign-in form shows no screen's guide —
   // and the sign-out path (this card's logout, the 401 funnel, or the sidebar's own Logout) tells

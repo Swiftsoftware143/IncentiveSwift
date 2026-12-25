@@ -38,6 +38,7 @@ const MODULES = [
   './modules/hosting.js',
   './modules/content.js',
   './modules/support.js',
+  './modules/support-chat.js',
   './modules/impersonation.js',
   './modules/ops.js',
   './modules/profile.js',

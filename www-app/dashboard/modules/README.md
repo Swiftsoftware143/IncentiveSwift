@@ -26,6 +26,7 @@ feature, card and all, and nothing else — `dashBoot()` looks each loader up be
 | `api-keys.js` | API keys: list, create, reveal, regenerate, revoke, credential ledger |
 | `plan-billing.js` | Plan & billing: limits, billing term, plan-request state, payment history, checkout return |
 | `support.js` | Feedback button + modal, and the fleet feedback widget |
+| `support-chat.js` | In-app CoreSwift support chat bubble (signed-in only; the desk id is resolved at runtime) |
 
 ## Two names in the task card have no screen in this file (measured, not assumed)
 
