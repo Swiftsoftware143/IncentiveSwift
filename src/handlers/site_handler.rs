@@ -346,7 +346,7 @@ fn legal_page(slug: &str, title: &str, body: &str, tail: &str) -> String {
     // next apply (the same reason the day/night switch lives in HEAD above). The placement block
     // lifts the page's own day/night switch clear of the 56x56 bubble in the bottom-right corner.
     out.push_str("<!-- Nova (NewOaks) chat: SwiftSoftware assistant, right-side bubble -->\n");
-    out.push_str("<style id=\"nova-chat-placement\">.ws-theme-toggle{right:16px!important;bottom:216px!important;z-index:900!important}@media (max-width:768px){.ws-theme-toggle{right:12px!important;bottom:250px!important}}#inline-guide-widget{bottom:172px!important}#ig-panel{bottom:228px!important}</style>\n");
+    out.push_str("<style id=\"nova-chat-placement\">.ws-theme-toggle{right:16px!important;bottom:216px!important;z-index:900!important}@media (max-width:768px){.ws-theme-toggle{right:12px!important;bottom:250px!important}}#inline-guide-widget{bottom:172px!important}#ig-panel{bottom:228px!important}.container p,.container li,.container a{overflow-wrap:anywhere}</style>\n");
     out.push_str("<script>window.chatpilotConfig = { chatbotId: \"0dcd184fa285431d96042e6dbea0267b\", domain: \"https://www.newoaks.ai\", chatModeOnly: true };</script>\n");
     out.push_str(
         "<script src=\"https://www.newoaks.ai/embed.min.js\" charset=\"utf-8\" defer></script>\n",
@@ -921,6 +921,9 @@ mod tests {
         assert!(page.contains("window.chatpilotConfig"));
         assert!(page.contains("https://www.newoaks.ai/embed.min.js"));
         assert!(page.contains(r#"<script src="/nova-chat.js" defer></script>"#));
+        // Legal prose carries long plain-text URLs: without overflow-wrap the phone layout viewport
+        // widens past 390px and the right-anchored Nova bubble lands off-screen (measured).
+        assert!(page.contains("overflow-wrap:anywhere"));
     }
 
     // The renderer must be a no-op on the head that is actually PUBLISHED (kanban t_3fb0d3d2): the
