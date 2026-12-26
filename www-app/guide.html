@@ -332,7 +332,7 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
 <p>A branded address of your own (<code>inbox.yourbusiness.com</code>) is not offered yet; for now your mail is read and answered at <strong>inbox.incentiveswift.com</strong>. How much you can add is read from the plan you are on, and an operator can raise it for you on request.</p>
 
 <h2 id="plans-billing">💳 Plans &amp; Billing</h2>
-      <p>Your dashboard's <strong>Plan &amp; billing</strong> card shows the plan this workspace is on, what each plan includes, and the way up. <strong>Nothing is charged from this screen:</strong> pressing <strong>Upgrade to …</strong> (or <strong>Downgrade to …</strong>) files a request for our team, and the card underneath — <strong>Your plan requests</strong> — lists every request this workspace has filed with its live state: <em>open</em> until the team picks it up, then the state they set, and <em>this workspace is on it now</em> once they have moved you onto the plan you asked for. Picking a paid plan on the pricing page at signup files the same request, so a fresh workspace's first ask is never lost.</p>
+      <p>Your dashboard's <strong>Plan &amp; billing</strong> card shows the plan this workspace is on, what each plan includes, and the way up. <strong>Nothing is charged from this screen:</strong> pressing <strong>Upgrade to …</strong> (or <strong>Downgrade to …</strong>) files a request for our team, and the card underneath — <strong>Your plan requests</strong> — lists every request this workspace has filed with its live state: <em>open</em> until the team picks it up, then the state they set, and <em>this workspace is on it now</em> once they have moved you onto the plan you asked for. A request filed while the workspace is still new lands on the same list, so a fresh workspace's first ask is never lost.</p>
       <p>If you filed a request by mistake, or you no longer want the change, press <strong>Withdraw</strong> on that row. The request leaves our queue, nothing was charged, and you can ask again at any time. Withdraw is offered only while the request is still open: once the team has moved the workspace onto the plan, that row is the record of the switch and it stays. A message you sent us through support is not a plan request and cannot be withdrawn — reply on it instead, and the team picks it up.</p>
 
       <h2 id="api-keys">🔑 API Keys</h2><p>Your workspace key is the credential your own software uses to talk to IncentiveSwift as this workspace: an AI client, an internal script, or another Swift app you connect. Treat it like a password — anyone holding it can reach this workspace&rsquo;s data.</p><ul><li><strong>One key per workspace.</strong> Your dashboard&rsquo;s <strong>API keys</strong> card shows it with its start, when it was created and when it was last used. Every new workspace gets one automatically, so there is nothing to switch on.</li><li><strong>View</strong> shows the key with one click — no password, because every view is recorded and the key is hidden by default; <strong>Copy</strong> puts it on your clipboard without showing it. The key stays viewable, so you can copy it again any time; every view is recorded in <strong>Key activity</strong> underneath.</li><li><strong>Regenerate</strong> retires the current key and issues a new one in the same step — the old key stops working the moment you confirm, so anything using it needs the new value.</li><li><strong>Revoke</strong> removes access immediately. With no active key the card offers <strong>Create key</strong> instead, so a workspace can never be left with a key it cannot replace.</li></ul><h2 id="campaign-types">🎮 Campaign Types</h2>
@@ -1162,35 +1162,29 @@ function closeMobile() {
       <table>
         <thead><tr><th>Service</th><th>Plan</th><th>Commission</th></tr></thead>
         <tbody>
-          <tr><td rowspan="3"><strong>ADASwift</strong></td><td>Pro Plan</td><td>10%</td></tr>
-          <tr><td>Enterprise Plan</td><td>10%</td></tr>
+          <tr><td rowspan="2"><strong>ADASwift</strong></td><td>Paid plans</td><td>10%</td></tr>
           <tr><td>Monthly Scan</td><td>15%</td></tr>
-          <tr><td rowspan="2"><strong>MissedCall Respondr</strong></td><td>Pro Plan</td><td>10%</td></tr>
+          <tr><td rowspan="2"><strong>MissedCall Respondr</strong></td><td>Paid plans</td><td>10%</td></tr>
           <tr><td>Credit Packs</td><td>10%</td></tr>
-          <tr><td rowspan="3"><strong>WorkflowSwift</strong></td><td>Starter Plan</td><td>10%</td></tr>
-          <tr><td>Professional Plan</td><td>10%</td></tr>
-          <tr><td>Enterprise Plan</td><td>10%</td></tr>
+          <tr><td><strong>WorkflowSwift</strong></td><td>Paid plans</td><td>10%</td></tr>
         </tbody>
       </table>
 
       <h3>Affiliate Products (All Services)</h3>
-      <p>The full list of all 13 affiliate products across all SwiftSoftware services:</p>
+      <p>Every affiliate product across all SwiftSoftware services:</p>
       <table>
         <thead><tr><th>Service</th><th>Product</th><th>Commission</th></tr></thead>
         <tbody>
-          <tr><td rowspan="4"><strong>ADASwift</strong></td><td>Free Plan</td><td>10%</td></tr>
-          <tr><td>Pro Plan</td><td>10%</td></tr>
-          <tr><td>Enterprise Plan</td><td>10%</td></tr>
+          <tr><td rowspan="3"><strong>ADASwift</strong></td><td>Free plan</td><td>10%</td></tr>
+          <tr><td>Paid plans</td><td>10%</td></tr>
           <tr><td>Monthly Scan</td><td>15%</td></tr>
-          <tr><td rowspan="5"><strong>MissedCall</strong></td><td>Free Plan</td><td>10%</td></tr>
-          <tr><td>Pro Plan</td><td>10%</td></tr>
+          <tr><td rowspan="5"><strong>MissedCall</strong></td><td>Free plan</td><td>10%</td></tr>
+          <tr><td>Paid plans</td><td>10%</td></tr>
           <tr><td>Credit Pack - 1,000</td><td>10%</td></tr>
           <tr><td>Credit Pack - 5,000</td><td>10%</td></tr>
           <tr><td>Phone Number</td><td>5%</td></tr>
-          <tr><td rowspan="4"><strong>WorkflowSwift</strong></td><td>Free Plan</td><td>10%</td></tr>
-          <tr><td>Starter Plan</td><td>10%</td></tr>
-          <tr><td>Professional Plan</td><td>10%</td></tr>
-          <tr><td>Enterprise Plan</td><td>10%</td></tr>
+          <tr><td rowspan="2"><strong>WorkflowSwift</strong></td><td>Free plan</td><td>10%</td></tr>
+          <tr><td>Paid plans</td><td>10%</td></tr>
         </tbody>
       </table>
 
