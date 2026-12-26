@@ -107,16 +107,18 @@ pub async fn admin_run_sms_grants(
     let mut failures: Vec<String> = Vec::new();
 
     for id in &ids {
-        match sms_wallet::plan_monthly_grant(&state.db, *id).await {
-            Ok(g) if g <= 0 => skipped += 1,
-            Ok(_) => match sms_wallet::ensure_monthly_grant(&state.db, *id, now).await {
+        let grant = sms_wallet::plan_monthly_grant(&state.db, *id).await;
+        let comp = sms_wallet::portfolio_comp_for(&state.db, *id).await;
+        match (grant, comp) {
+            (Ok(g), Ok(c)) if g <= 0 && c <= 0 => skipped += 1,
+            (Ok(_), Ok(_)) => match sms_wallet::ensure_grants(&state.db, *id, now).await {
                 Ok(added) => {
                     applied += 1;
                     credits_added += added;
                 }
                 Err(e) => failures.push(format!("{id}: {e}")),
             },
-            Err(e) => failures.push(format!("{id}: {e}")),
+            (Err(e), _) | (_, Err(e)) => failures.push(format!("{id}: {e}")),
         }
     }
 
@@ -328,12 +330,16 @@ pub async fn admin_list_sms_credits(
     _auth: AuthenticatedUser,
 ) -> Json<Value> {
     use sqlx::Row;
+    let comp_setting = sms_wallet::portfolio_comp_setting(&state.db)
+        .await
+        .unwrap_or_default();
     let rows = sqlx::query(
         "SELECT a.id, a.name, a.email,
                 COALESCE(pt.name, (SELECT dt.name FROM plan_tiers dt
                                     WHERE dt.slug = 'free' AND dt.is_active
                                     ORDER BY dt.created_at LIMIT 1), 'Free') AS plan_name,
                 a.sms_mode, a.credits_balance, a.sms_alert_threshold,
+                EXISTS(SELECT 1 FROM portfolio_companies pc WHERE pc.account_id = a.id) AS is_portfolio,
                 COALESCE((SELECT tf.limit_value
                             FROM tier_features tf JOIN features f ON f.id = tf.feature_id
                            WHERE tf.tier_id = a.plan_tier_id AND tf.enabled
@@ -360,6 +366,12 @@ pub async fn admin_list_sms_credits(
                         .unwrap_or_else(|| sms_wallet::default_alert_threshold(grant));
                     let below_threshold =
                         mode == "credits" && grant >= 0 && balance >= 1 && balance <= threshold;
+                    let is_portfolio = row.get::<bool, _>("is_portfolio");
+                    let portfolio_comp = if is_portfolio && comp_setting.enabled {
+                        comp_setting.credits_per_month
+                    } else {
+                        0
+                    };
                     json!({
                         "id": row.get::<Uuid, _>("id").to_string(),
                         "name": row.get::<Option<String>, _>("name").unwrap_or_default(),
@@ -368,6 +380,8 @@ pub async fn admin_list_sms_credits(
                         "sms_mode": mode,
                         "credits_balance": row.get::<i32, _>("credits_balance"),
                         "monthly_grant": grant,
+                        "is_portfolio": is_portfolio,
+                        "portfolio_comp": portfolio_comp,
                         "alert_threshold": threshold,
                         "alert_threshold_override": overridden,
                         "below_threshold": below_threshold,
@@ -383,9 +397,124 @@ pub async fn admin_list_sms_credits(
                 "success": true,
                 "total_accounts": accounts.len(),
                 "accounts_below_threshold": below,
+                "portfolio_comp_enabled": comp_setting.enabled,
+                "portfolio_comp_credits": comp_setting.credits_per_month,
                 "accounts": accounts,
             }))
         }
         Err(e) => Json(json!({"success": false, "error": e.to_string()})),
     }
+}
+
+// ── the portfolio comp setting (kanban t_90368bb5) ──────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct PortfolioCompInput {
+    /// Whether the automatic monthly comp grant is switched on.
+    pub enabled: bool,
+    /// Whole credits each portfolio company gets per month, on top of its plan grant.
+    pub credits_per_month: i64,
+}
+
+/// The setting plus the accounts it applies to: every portfolio company
+/// (`portfolio_companies.account_id`), its balance, and whether this month's comp row exists.
+async fn portfolio_comp_json(state: &AppState) -> Result<Json<Value>, AppError> {
+    use sqlx::Row;
+    let setting = sms_wallet::portfolio_comp_setting(&state.db)
+        .await
+        .map_err(AppError::Internal)?;
+    let period = sms_wallet::period_of(Utc::now());
+    let rows = sqlx::query(
+        "SELECT a.id, a.name, a.email, a.credits_balance,
+                COALESCE((SELECT SUM(ct.amount) FROM credit_transactions ct
+                           WHERE ct.account_id = a.id AND ct.action = 'sms_credit_comp'
+                             AND ct.reference_id = $1), 0)::bigint AS comp_this_period,
+                COALESCE((SELECT max(ct.reference_id) FROM credit_transactions ct
+                           WHERE ct.account_id = a.id AND ct.action = 'sms_credit_comp'), '') AS last_comp_period
+           FROM portfolio_companies pc
+           JOIN accounts a ON a.id = pc.account_id
+          ORDER BY a.name",
+    )
+    .bind(&period)
+    .fetch_all(&state.db)
+    .await?;
+
+    let accounts: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "id": row.get::<Uuid, _>("id").to_string(),
+                "name": row.get::<Option<String>, _>("name").unwrap_or_default(),
+                "email": row.get::<Option<String>, _>("email").unwrap_or_default(),
+                "credits_balance": row.get::<i32, _>("credits_balance"),
+                "comp_this_period": row.get::<i64, _>("comp_this_period"),
+                "last_comp_period": row.get::<String, _>("last_comp_period"),
+            })
+        })
+        .collect();
+
+    Ok(Json(json!({
+        "success": true,
+        "enabled": setting.enabled,
+        "credits_per_month": setting.credits_per_month,
+        "period": period,
+        "eligible_count": accounts.len(),
+        "eligible_accounts": accounts,
+    })))
+}
+
+/// GET /api/v1/admin/sms/credits/portfolio-comp — the portfolio comp setting and the accounts it
+/// reaches. Operator-only (the `/api/v1/admin/*` surface guard + the role check here).
+pub async fn get_portfolio_comp(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+) -> Result<Json<Value>, AppError> {
+    if !crate::security::auth::is_platform_admin(&auth.role) {
+        return Err(AppError::Forbidden("Admin role required".to_string()));
+    }
+    portfolio_comp_json(&state).await
+}
+
+/// PUT /api/v1/admin/sms/credits/portfolio-comp — {"enabled": bool, "credits_per_month": N}.
+///
+/// The setting lives in `admin_settings.sms_portfolio_comp` — DATA, never code — so an operator can
+/// change the amount or switch the comp off on the Texting screen. The grant itself is lazy and
+/// idempotent per month (`credit_transactions_sms_comp_uidx`), so a change applies from the next
+/// wallet read and never re-credits a month that already has its comp row.
+pub async fn set_portfolio_comp(
+    State(state): State<AppState>,
+    auth: AuthenticatedUser,
+    Json(body): Json<PortfolioCompInput>,
+) -> Result<Json<Value>, AppError> {
+    if !crate::security::auth::is_platform_admin(&auth.role) {
+        return Err(AppError::Forbidden("Admin role required".to_string()));
+    }
+    if !(0..=1_000_000).contains(&body.credits_per_month) {
+        return Err(AppError::BadRequest(
+            "Portfolio credit must be between 0 and 1,000,000 credits a month.".to_string(),
+        ));
+    }
+    if body.enabled && body.credits_per_month <= 0 {
+        return Err(AppError::BadRequest(
+            "Enter how many credits the portfolio companies get each month (a whole number above zero), or switch the portfolio credit off.".to_string(),
+        ));
+    }
+    let value = json!({
+        "enabled": body.enabled,
+        "credits_per_month": body.credits_per_month,
+    });
+    let admin_account_id = Uuid::parse_str(&auth.account_id).ok();
+    sqlx::query(
+        "INSERT INTO admin_settings (key, value, description, updated_at, updated_by)
+         VALUES ($1, $2, $3, NOW(), $4)
+         ON CONFLICT (key) DO UPDATE
+            SET value = EXCLUDED.value, updated_at = NOW(), updated_by = EXCLUDED.updated_by",
+    )
+    .bind(sms_wallet::PORTFOLIO_COMP_KEY)
+    .bind(&value)
+    .bind("Automatic monthly comp text-message credits for the portfolio companies (portfolio_companies.account_id), granted on top of each plan's monthly grant and counted in the rollover cap. {enabled, credits_per_month} — set by an operator on the Texting screen.")
+    .bind(admin_account_id)
+    .execute(&state.db)
+    .await?;
+    portfolio_comp_json(&state).await
 }

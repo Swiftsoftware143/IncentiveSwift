@@ -1985,6 +1985,14 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <ul>
       <li>The operator can add text credits to any workspace by hand from the Texting screen &mdash; pick the workspace, the number of credits and an optional note, then press <strong>Add credits</strong>. The grant lands on the balance immediately and is recorded as an <strong>admin grant</strong>, separate from the monthly grant and <strong>never subject to the rollover cap</strong> &mdash; so the amount you choose is exactly what lands.</li>
     </ul>
+    <h3>Portfolio credit (comp)</h3>
+    <ul>
+      <li>The <strong>portfolio companies</strong> (the businesses listed in <code>portfolio_companies</code>) get an automatic <strong>comp credit every month</strong>, on top of their plan grant. SwiftSoftware funds it &mdash; the company is not billed for it.</li>
+      <li>The amount is <strong>data</strong>: the operator sets it on the Texting screen under <em>Operator &rarr; portfolio credit (comp)</em> &mdash; switched on at <strong>2,000 credits a month</strong> per portfolio company, or switched off. No amount lives in code.</li>
+      <li>Because the comp arrives every month, the <strong>rollover cap counts it</strong>: 2 &times; (plan grant + portfolio credit). For a portfolio company on Enterprise that is 2 &times; (2,000 + 2,000) = <strong>8,000 credits</strong>.</li>
+      <li>Each month&rsquo;s comp is its own ledger line &mdash; &ldquo;Portfolio credit &mdash; NN text-message credits added at no charge&rdquo; &mdash; so the workspace can tell it apart from the plan&rsquo;s monthly grant on the Texting screen and in the credit history. It lands <strong>once a month</strong> and never twice.</li>
+      <li>Only the accounts named in <code>portfolio_companies</code> are comped. The <em>portfolio</em> tick on a workspace is <strong>not</strong> what decides it &mdash; that tick is also set on the operator&rsquo;s own workspace and on David&rsquo;s login, and neither is comped.</li>
+    </ul>
     <h3>Buying extra credits</h3>
     <ul>
       <li>Press <strong>Buy credits</strong> on the Texting screen to see the packs on offer &mdash; a fixed number of text credits for a fixed price. The operator sets the packs (it is data, not code), so the list on screen is whatever the installation offers.</li>

@@ -1124,6 +1124,14 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
             "/api/v1/admin/sms/credits/add",
             post(handlers::sms_credits_handler::admin_add_sms_credits),
         )
+        // Portfolio comp credits (kanban t_90368bb5): the operator setting that says whether the
+        // portfolio companies (portfolio_companies.account_id) get an automatic monthly comp grant
+        // on top of their plan grant, and how much. DATA in admin_settings.sms_portfolio_comp.
+        .route(
+            "/api/v1/admin/sms/credits/portfolio-comp",
+            get(handlers::sms_credits_handler::get_portfolio_comp)
+                .put(handlers::sms_credits_handler::set_portfolio_comp),
+        )
         .route(
             "/api/v1/sms/credits/packs",
             get(handlers::sms_credits_handler::get_credit_packs),

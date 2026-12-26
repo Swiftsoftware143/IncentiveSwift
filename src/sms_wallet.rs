@@ -42,6 +42,16 @@ pub const REFUND_ACTION: &str = "sms_refund";
 /// rollover cap — the operator decided the number, so nothing is silently dropped.
 pub const ADMIN_GRANT_ACTION: &str = "sms_credit_admin_grant";
 
+/// The ledger action for the automatic PORTFOLIO COMP grant (kanban t_90368bb5, David
+/// 2026-12-26): one row per account per month, on top of the plan's monthly grant, admin-funded
+/// (the portfolio tenant is not invoiced for it). Distinct from [`GRANT_ACTION`] so the customer
+/// can tell a plan grant from a comp grant in the ledger.
+pub const COMP_ACTION: &str = "sms_credit_comp";
+
+/// `admin_settings` key holding the portfolio comp setting — DATA, never code:
+/// `{"enabled": true|false, "credits_per_month": N}`. An absent row means switched off.
+pub const PORTFOLIO_COMP_KEY: &str = "sms_portfolio_comp";
+
 /// The plain refusal when a credits-mode wallet is empty. ONE constant so the API, the send path
 /// and the console screen print the same sentence. The wording is the card's (t_3695b751).
 pub const NO_CREDITS_SENTENCE: &str =
@@ -162,13 +172,129 @@ pub async fn plan_monthly_grant(pool: &PgPool, account_id: Uuid) -> Result<i64, 
         .map_err(|e| format!("plan grant read failed: {e}"))
 }
 
-/// Rollover cap in credits: 2 months of grant. 0 when the grant is unlimited or absent.
-pub fn rollover_cap(grant: i64) -> i64 {
-    if grant > 0 {
-        grant * ROLLOVER_CAP_MONTHS as i64
+/// Rollover cap in credits: 2 months of everything granted each month. When the account also gets
+/// a portfolio comp grant the cap counts it — 2 x (plan grant + comp grant) — so the one rule
+/// ("unused credits roll over, up to two months of credits") stays true (David, 2026-12-26).
+/// 0 when the plan grant is unlimited (an unlimited wallet has nothing to cap).
+pub fn rollover_cap_including(grant: i64, comp: i64) -> i64 {
+    if grant < 0 {
+        return 0;
+    }
+    let monthly = grant.max(0) + comp.max(0);
+    if monthly > 0 {
+        monthly * ROLLOVER_CAP_MONTHS as i64
     } else {
         0
     }
+}
+
+/// Rollover cap in credits: 2 months of the plan grant alone (no comp grant).
+pub fn rollover_cap(grant: i64) -> i64 {
+    rollover_cap_including(grant, 0)
+}
+
+// ── the portfolio comp grant (DATA: admin_settings.sms_portfolio_comp) ──────────────────────────
+
+/// The operator's portfolio comp setting, read from `admin_settings.sms_portfolio_comp`.
+/// An absent row means switched off — nothing is comped until an operator turns it on.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Default)]
+pub struct PortfolioCompSetting {
+    pub enabled: bool,
+    pub credits_per_month: i64,
+}
+
+/// Read `admin_settings.sms_portfolio_comp` (DATA — the operator sets it on the Texting screen).
+pub async fn portfolio_comp_setting(pool: &PgPool) -> Result<PortfolioCompSetting, String> {
+    let value: Option<serde_json::Value> =
+        sqlx::query_scalar("SELECT value FROM admin_settings WHERE key = $1")
+            .bind(PORTFOLIO_COMP_KEY)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| format!("portfolio comp setting read failed: {e}"))?;
+    let Some(v) = value else {
+        return Ok(PortfolioCompSetting::default());
+    };
+    Ok(PortfolioCompSetting {
+        enabled: v.get("enabled").and_then(|b| b.as_bool()).unwrap_or(false),
+        credits_per_month: v
+            .get("credits_per_month")
+            .and_then(|n| n.as_i64())
+            .unwrap_or(0)
+            .max(0),
+    })
+}
+
+/// Is this account one of the portfolio companies? The population is
+/// `portfolio_companies.account_id` — the table the hub writes and the same one `plan_seating`
+/// seats on the top tier. The `accounts.is_portfolio` flag is NOT the authority: it is also set
+/// on the operator's own workspace and on David's login account (kanban t_90368bb5).
+///
+/// `portfolio_companies` is FORCE RLS, so this read runs in the SERVICE scope: who is comped is
+/// the system's decision, never one tenant's view of the table.
+pub async fn is_portfolio_account(pool: &PgPool, account_id: Uuid) -> Result<bool, String> {
+    crate::db::scope::service_scope(async {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM portfolio_companies WHERE account_id = $1)",
+        )
+        .bind(account_id)
+        .fetch_one(pool)
+        .await
+    })
+    .await
+    .map_err(|e| format!("portfolio lookup failed: {e}"))
+}
+
+/// The monthly comp grant this account is owed: 0 unless the setting is enabled AND the account
+/// parents a portfolio company. DATA-only: the number comes from `admin_settings.sms_portfolio_comp`.
+pub async fn portfolio_comp_for(pool: &PgPool, account_id: Uuid) -> Result<i64, String> {
+    let setting = portfolio_comp_setting(pool).await?;
+    if !setting.enabled || setting.credits_per_month <= 0 {
+        return Ok(0);
+    }
+    if !is_portfolio_account(pool, account_id).await? {
+        return Ok(0);
+    }
+    Ok(setting.credits_per_month)
+}
+
+/// The months a ledger action still owes, in order: everything after the last recorded row for
+/// `action`, up to and including `current`. With nothing on record the first month is `current`
+/// (a new wallet is never back-paid for months before the feature existed).
+async fn due_periods(
+    pool: &PgPool,
+    account_id: Uuid,
+    action: &str,
+    current: &str,
+) -> Result<Vec<String>, String> {
+    let last: Option<String> = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT max(reference_id) FROM credit_transactions
+          WHERE account_id = $1 AND action = $2 AND reference_type = 'month'",
+    )
+    .bind(account_id)
+    .bind(action)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("grant read failed: {e}"))?
+    .flatten();
+
+    let mut due: Vec<String> = Vec::new();
+    match last.as_deref().and_then(parse_period) {
+        Some(_) => {
+            let mut cursor = last.clone().unwrap_or_default();
+            for _ in 0..120 {
+                let Some(next) = next_period(&cursor) else {
+                    break;
+                };
+                if next.as_str() > current {
+                    break;
+                }
+                due.push(next.clone());
+                cursor = next;
+            }
+        }
+        None => due.push(current.to_string()),
+    }
+    Ok(due)
 }
 
 /// The balance after one monthly grant: it may top a balance UP to the rollover cap, and it must
@@ -203,42 +329,23 @@ pub async fn ensure_monthly_grant(
         return Ok(0);
     }
     let current = period_of(now);
-    let last: Option<String> = sqlx::query_scalar(
-        "SELECT max(reference_id) FROM credit_transactions
-          WHERE account_id = $1 AND action = $2 AND reference_type = 'month'",
-    )
-    .bind(account_id)
-    .bind(GRANT_ACTION)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| format!("grant read failed: {e}"))?
-    .flatten();
-
     // Which months are due? Everything after the last recorded grant, up to this month. With no
     // grant on record the first grant is THIS month (a new wallet is not back-paid for months
     // before the feature existed).
-    let mut due: Vec<String> = Vec::new();
-    match last.as_deref().and_then(parse_period) {
-        Some(_) => {
-            let mut cursor = last.clone().unwrap_or_default();
-            for _ in 0..120 {
-                let Some(next) = next_period(&cursor) else {
-                    break;
-                };
-                if next.as_str() > current.as_str() {
-                    break;
-                }
-                due.push(next.clone());
-                cursor = next;
-            }
-        }
-        None => due.push(current.clone()),
-    }
+    let due = due_periods(pool, account_id, GRANT_ACTION, &current).await?;
     if due.is_empty() {
         return Ok(0);
     }
 
-    let cap = rollover_cap(grant);
+    // The cap counts a portfolio comp grant too (David 2026-12-26): 2 x (plan + comp).
+    let comp = match portfolio_comp_for(pool, account_id).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(account_id = %account_id, error = %e, "portfolio comp lookup failed — capping on the plan grant alone");
+            0
+        }
+    };
+    let cap = rollover_cap_including(grant, comp);
     let mut added: i64 = 0;
 
     for period in due {
@@ -314,6 +421,116 @@ pub async fn ensure_monthly_grant(
     }
 
     Ok(added)
+}
+
+/// Credit every PORTFOLIO COMP month that is due and not yet recorded, up to `now`'s month
+/// (kanban t_90368bb5, David 2026-12-26).
+///
+/// Same idiom as [`ensure_monthly_grant`]: the partial unique index
+/// (`credit_transactions_sms_comp_uidx`, one row per account per month) is the once-per-month
+/// guard, the wallet row is locked `FOR UPDATE`, and only the row that actually inserted moves
+/// the balance. The cap counts the comp — 2 x (plan grant + comp grant) — so a month's comp that
+/// lands on a full wallet is recorded as a 0-credit row rather than silently dropped.
+///
+/// Only a portfolio company (`portfolio_companies.account_id`) with the operator setting switched
+/// on is comped; every other account gets `Ok(0)` and no ledger row. Returns the credits added.
+pub async fn ensure_portfolio_comp_grant(
+    pool: &PgPool,
+    account_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<i64, String> {
+    let comp = portfolio_comp_for(pool, account_id).await?;
+    if comp <= 0 {
+        return Ok(0);
+    }
+    let grant = plan_monthly_grant(pool, account_id).await.unwrap_or(0);
+    let cap = rollover_cap_including(grant, comp);
+    let current = period_of(now);
+    let due = due_periods(pool, account_id, COMP_ACTION, &current).await?;
+    if due.is_empty() {
+        return Ok(0);
+    }
+
+    let mut added: i64 = 0;
+    for period in due {
+        let mut tx = pool
+            .begin()
+            .await
+            .map_err(|e| format!("comp grant tx failed: {e}"))?;
+
+        let balance: i32 =
+            sqlx::query_scalar("SELECT credits_balance FROM accounts WHERE id = $1 FOR UPDATE")
+                .bind(account_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| format!("comp grant balance read failed: {e}"))?;
+
+        let new_balance = granted_balance(balance as i64, comp, cap);
+        let delta = (new_balance - balance as i64).max(0) as i32;
+        let description = if delta > 0 {
+            format!(
+                "Portfolio credit — {comp} text-message credits added at no charge for {period}; balance is now {new_balance} (unused credits roll over, up to {cap})."
+            )
+        } else {
+            format!(
+                "Portfolio credit — {comp} text-message credits allocated at no charge for {period}, but the balance is already at or above the {cap} rollover cap, so nothing was added."
+            )
+        };
+
+        let inserted: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO credit_transactions
+                (account_id, amount, balance_after, action, reference_type, reference_id, description)
+             VALUES ($1, $2, $3, $4, 'month', $5, $6)
+             ON CONFLICT (account_id, reference_id) WHERE action = 'sms_credit_comp' DO NOTHING
+             RETURNING id",
+        )
+        .bind(account_id)
+        .bind(delta)
+        .bind(new_balance as i32)
+        .bind(COMP_ACTION)
+        .bind(&period)
+        .bind(&description)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| format!("comp grant ledger write failed: {e}"))?;
+
+        if inserted.is_some() {
+            sqlx::query(
+                "UPDATE accounts SET credits_balance = $1, updated_at = now() WHERE id = $2",
+            )
+            .bind(new_balance as i32)
+            .bind(account_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| format!("comp grant balance write failed: {e}"))?;
+            added += delta as i64;
+        }
+        tx.commit()
+            .await
+            .map_err(|e| format!("comp grant commit failed: {e}"))?;
+    }
+
+    Ok(added)
+}
+
+/// Apply every grant this account is owed for `now`'s month: the plan's monthly grant, then the
+/// portfolio comp grant. Returns the credits added in total. The plan grant failure is returned
+/// (it is the wallet's core grant); a comp-grant failure is logged and never fails the read or
+/// the send — the comp is extra, and the next read retries it.
+pub async fn ensure_grants(
+    pool: &PgPool,
+    account_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<i64, String> {
+    let plan = ensure_monthly_grant(pool, account_id, now).await?;
+    let comp = match ensure_portfolio_comp_grant(pool, account_id, now).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(account_id = %account_id, error = %e, "portfolio comp grant could not be applied");
+            0
+        }
+    };
+    Ok(plan + comp)
 }
 
 // ── charging ─────────────────────────────────────────────────────────────────────────────────────
@@ -979,7 +1196,7 @@ pub async fn send_text(
         let Some(account_id) = account_id else {
             return Err(PLATFORM_NOT_READY_SENTENCE.to_string());
         };
-        if let Err(e) = ensure_monthly_grant(pool, account_id, Utc::now()).await {
+        if let Err(e) = ensure_grants(pool, account_id, Utc::now()).await {
             tracing::warn!(error = %e, "monthly SMS credit grant could not be applied before a send");
         }
         match charge_text(pool, account_id, &to_e164).await {
@@ -1078,10 +1295,17 @@ pub struct WalletSummary {
     pub balance: i64,
     /// The plan's monthly grant: -1 unlimited, 0 none, N credits.
     pub monthly_grant: i64,
+    /// The automatic portfolio COMP grant this workspace gets each month ON TOP of the plan grant
+    /// (kanban t_90368bb5). 0 for every workspace that is not a portfolio company, or while the
+    /// operator has the comp switched off. Admin-funded — the workspace is not invoiced for it.
+    pub portfolio_comp: i64,
     pub unlimited: bool,
     pub rollover_cap: i64,
     pub this_month_used: i64,
     pub granted_this_month: i64,
+    /// The part of this month's credits that came from the portfolio comp grant (its own ledger
+    /// line under [`COMP_ACTION`]); 0 when no comp applies.
+    pub comp_granted_this_month: i64,
     pub next_grant_at: String,
     /// What the next monthly grant will add if nothing is spent in between.
     pub next_grant_amount: i64,
@@ -1123,7 +1347,7 @@ pub async fn wallet_summary(
     account_id: Uuid,
     now: DateTime<Utc>,
 ) -> Result<WalletSummary, String> {
-    if let Err(e) = ensure_monthly_grant(pool, account_id, now).await {
+    if let Err(e) = ensure_grants(pool, account_id, now).await {
         tracing::warn!(error = %e, "monthly SMS credit grant could not be applied on read");
     }
 
@@ -1138,7 +1362,17 @@ pub async fn wallet_summary(
 
     let grant = plan_monthly_grant(pool, account_id).await?;
     let unlimited = grant < 0;
-    let cap = rollover_cap(grant);
+    // The portfolio comp grant (DATA: admin_settings.sms_portfolio_comp) — 0 unless this workspace
+    // parents a portfolio company and the operator has the comp switched on.
+    let comp = match portfolio_comp_for(pool, account_id).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!(account_id = %account_id, error = %e, "portfolio comp lookup failed on the wallet read");
+            0
+        }
+    };
+    // The cap counts the comp too: 2 x (plan + comp).
+    let cap = rollover_cap_including(grant, comp);
     let period = period_of(now);
     let month_start_at = month_start(now);
 
@@ -1161,10 +1395,11 @@ pub async fn wallet_summary(
     // this period carries amount = 0 (kanban t_96097172).
     let cap_hit_this_period: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM credit_transactions
-                        WHERE account_id = $1 AND action = $2 AND reference_id = $3 AND amount = 0)",
+                        WHERE account_id = $1 AND action IN ($2, $3) AND reference_id = $4 AND amount = 0)",
     )
     .bind(account_id)
     .bind(GRANT_ACTION)
+    .bind(COMP_ACTION)
     .bind(&period)
     .fetch_one(pool)
     .await
@@ -1188,14 +1423,28 @@ pub async fn wallet_summary(
 
     let granted_this_month: i64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(amount), 0)::bigint FROM credit_transactions
-          WHERE account_id = $1 AND action = $2 AND reference_id = $3",
+          WHERE account_id = $1 AND action IN ($2, $3) AND reference_id = $4",
     )
     .bind(account_id)
     .bind(GRANT_ACTION)
+    .bind(COMP_ACTION)
     .bind(&period)
     .fetch_one(pool)
     .await
     .map_err(|e| format!("grant read failed: {e}"))?;
+
+    // What a comp credit line looks like on the ledger this month (its own line, separate from the
+    // plan grant, so the Texting screen can tell them apart — kanban t_90368bb5).
+    let comp_granted_this_month: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(amount), 0)::bigint FROM credit_transactions
+          WHERE account_id = $1 AND action = $2 AND reference_id = $3",
+    )
+    .bind(account_id)
+    .bind(COMP_ACTION)
+    .bind(&period)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| format!("comp grant read failed: {e}"))?;
 
     let own_key_connected = has_own_key(pool, account_id).await?;
     let saved_webhook_key = crate::sms_byok::saved_public_key(pool, account_id)
@@ -1222,8 +1471,11 @@ pub async fn wallet_summary(
         .flatten()
         .unwrap_or_else(|| "Unknown".to_string());
 
-    let next_grant_amount = if grant > 0 {
-        std::cmp::min(grant, (cap - balance as i64).max(0))
+    // The next monthly grant: the plan grant plus any portfolio comp, capped by what the rollover
+    // cap has room for.
+    let monthly_total = if grant < 0 { 0 } else { grant.max(0) + comp };
+    let next_grant_amount = if monthly_total > 0 {
+        std::cmp::min(monthly_total, (cap - balance as i64).max(0))
     } else {
         0
     };
@@ -1255,12 +1507,13 @@ pub async fn wallet_summary(
     let recent_rows: Vec<(DateTime<Utc>, String, i32, i32, Option<String>)> = sqlx::query_as(
         "SELECT created_at, action, amount, balance_after, description
            FROM credit_transactions
-          WHERE account_id = $1 AND action IN ($2, $3, $4)
+          WHERE account_id = $1 AND action IN ($2, $3, $4, $5)
           ORDER BY created_at DESC
           LIMIT 8",
     )
     .bind(account_id)
     .bind(GRANT_ACTION)
+    .bind(COMP_ACTION)
     .bind(SEND_ACTION)
     .bind(REFUND_ACTION)
     .fetch_all(pool)
@@ -1291,10 +1544,12 @@ pub async fn wallet_summary(
         mode_label: mode_enum.label().to_string(),
         balance: balance as i64,
         monthly_grant: grant,
+        portfolio_comp: comp,
         unlimited,
         rollover_cap: cap,
         this_month_used,
         granted_this_month,
+        comp_granted_this_month,
         next_grant_at: next_grant_at(now).to_rfc3339(),
         next_grant_amount,
         period,
@@ -1719,5 +1974,45 @@ mod tests {
         // A carrier keyword confirmation is not a billable text; every other text is.
         assert!(!text_is_billable(true));
         assert!(text_is_billable(false));
+    }
+
+    #[test]
+    fn comp_counts_toward_the_rollover_cap() {
+        // David 2026-12-26: cap = 2 x (plan grant + comp grant) = 8,000 for a 2,000 + 2,000 wallet.
+        assert_eq!(rollover_cap_including(2000, 2000), 8000);
+        // No comp = the old plan-only cap.
+        assert_eq!(rollover_cap_including(2000, 0), 4000);
+        // Comp alone still caps at two months of comp.
+        assert_eq!(rollover_cap_including(0, 2000), 4000);
+        // An unlimited plan grant has nothing to cap.
+        assert_eq!(rollover_cap_including(-1, 2000), 0);
+        // Nothing granted at all = no cap.
+        assert_eq!(rollover_cap_including(0, 0), 0);
+        // Nothing can go negative.
+        assert_eq!(rollover_cap_including(-5, -5), 0);
+    }
+
+    #[test]
+    fn plan_and_comp_grants_fill_the_cap_in_two_months() {
+        // Month 1 from an empty wallet: 2,000 plan + 2,000 comp = 4,000.
+        let cap = rollover_cap_including(2000, 2000);
+        let after_plan = granted_balance(0, 2000, cap);
+        let after_comp = granted_balance(after_plan, 2000, cap);
+        assert_eq!((after_plan, after_comp), (2000, 4000));
+        // Month 2 with nothing spent: both grants land whole at the 8,000 cap.
+        let after_plan2 = granted_balance(after_comp, 2000, cap);
+        let after_comp2 = granted_balance(after_plan2, 2000, cap);
+        assert_eq!((after_plan2, after_comp2), (6000, 8000));
+        // Month 3 with nothing spent: at the cap, so neither grant adds anything.
+        assert_eq!(granted_balance(after_comp2, 2000, cap), 8000);
+        assert_eq!(granted_balance(8000, 2000, cap), 8000);
+    }
+
+    #[test]
+    fn comp_action_is_its_own_ledger_line() {
+        // Distinct from the plan grant so the Texting screen and the history can tell them apart.
+        assert_ne!(COMP_ACTION, GRANT_ACTION);
+        assert_ne!(COMP_ACTION, ADMIN_GRANT_ACTION);
+        assert_eq!(PORTFOLIO_COMP_KEY, "sms_portfolio_comp");
     }
 }

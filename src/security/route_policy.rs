@@ -1028,6 +1028,9 @@ mod tests {
             "/api/v1/admin/sms/credits",
             "/api/v1/admin/sms/credits/run-grants",
             "/api/v1/admin/sms/credits/add",
+            // The portfolio comp setting (kanban t_90368bb5): it decides who is comped and for how
+            // much, so it is an operator surface and must never answer anonymously.
+            "/api/v1/admin/sms/credits/portfolio-comp",
             "/api/v1/admin/sms/numbers",
             "/api/v1/admin/sms/numbers/some-id",
             "/api/v1/auth/me",

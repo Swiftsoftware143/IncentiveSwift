@@ -5,6 +5,8 @@
  * THE ENDPOINT FAMILY THIS MODULE OWNS — and nothing else:
  *   GET /api/v1/sms/credits   (the wallet: mode, this month used, balance, next grant, cap)
  *   PUT /api/v1/sms/mode      (choose "IncentiveSwift credits" or "my own Telnyx account")
+ *   GET/PUT /api/v1/admin/sms/credits/portfolio-comp  (operator: the monthly portfolio comp
+ *     credit — on/off and how many credits each portfolio company gets on top of its plan grant)
  *
  * BLAST RADIUS (David's rule — modularity is blast radius). Deleting this file and its import line
  * in ../app.js removes exactly this screen, its nav line and its API calls.
@@ -46,12 +48,17 @@ const capSentence = (w) => {
   if (!w || w.monthly_grant <= 0) {
     return 'This plan includes no monthly text-message credits, so there is nothing to roll over.';
   }
+  if (w.portfolio_comp > 0) {
+    return 'Unused credits carry forward each month, but your balance never grows past 2 months of your monthly credits (' +
+      fmtNum(w.rollover_cap) + ' credits = 2 x ' + fmtNum(w.monthly_grant) + ' plan grant + ' +
+      fmtNum(w.portfolio_comp) + ' portfolio credit). Anything above that cap is not kept.';
+  }
   return 'Unused credits carry forward each month, but your balance never grows past 2 months of your grant (' +
     fmtNum(w.rollover_cap) + ' credits). Anything above that cap is not kept.';
 };
 
 const TextingView = () => {
-  const st = viewState('texting', { data: null, packs: null, busy: false, msg: '', err: '', thrMsg: '', thrErr: '', whMsg: '', whErr: '', adminList: null, adminErr: '', addMsg: '', addErr: '' });
+  const st = viewState('texting', { data: null, packs: null, busy: false, msg: '', err: '', thrMsg: '', thrErr: '', whMsg: '', whErr: '', adminList: null, adminErr: '', addMsg: '', addErr: '', comp: null, compMsg: '', compErr: '' });
   if (!st._loaded) { st._loaded = true; load(); }
 
   async function load() {
@@ -65,7 +72,10 @@ const TextingView = () => {
     try {
       st.packs = await API.get('/sms/credits/packs');
     } catch (e) { /* packs are best-effort; the wallet still renders */ }
-    if (isOperatorSession()) { try { st.adminList = await API.get('/admin/sms/credits'); } catch (e) { /* best-effort */ } }
+    if (isOperatorSession()) {
+      try { st.adminList = await API.get('/admin/sms/credits'); } catch (e) { /* best-effort */ }
+      try { st.comp = await API.get('/admin/sms/credits/portfolio-comp'); } catch (e) { /* best-effort */ }
+    }
     renderApp();
   }
 
@@ -113,6 +123,34 @@ const TextingView = () => {
       await load();
     } catch (e) {
       st.err = 'Could not run the monthly grant: ' + ((e && e.message) || e);
+    }
+    st.busy = false; renderApp();
+  }
+
+  // Operator-only: the portfolio COMP credit setting (kanban t_90368bb5). DATA in
+  // admin_settings.sms_portfolio_comp — who is comped (portfolio_companies.account_id), how much
+  // each month, on top of the plan grant. This is the screen that reaches
+  // GET/PUT /api/v1/admin/sms/credits/portfolio-comp.
+  async function savePortfolioComp() {
+    if (st.busy) return;
+    st.busy = true; st.compMsg = ''; st.compErr = ''; renderApp();
+    const enEl = document.querySelector('[data-texting-comp-enabled]');
+    const amEl = document.querySelector('[data-texting-comp-amount]');
+    const enabled = !!(enEl && enEl.checked);
+    const amount = Number(amEl ? amEl.value.trim() : '');
+    if (!Number.isInteger(amount) || amount < 0) {
+      st.compErr = 'Enter a whole number of credits a month (0 or more).';
+      st.busy = false; renderApp();
+      return;
+    }
+    try {
+      st.comp = await API.put('/admin/sms/credits/portfolio-comp', { enabled, credits_per_month: amount });
+      st.compMsg = enabled
+        ? 'Saved. Each portfolio company gets ' + fmtNum(amount) + ' extra ' + plural(amount, 'credit', 'credits') + ' a month on top of its plan grant (counted in the rollover cap).'
+        : 'Saved. The portfolio credit is switched off — no extra credits are granted.';
+      await load();
+    } catch (e) {
+      st.compErr = 'Could not save the portfolio credit setting: ' + ((e && e.message) || e);
     }
     st.busy = false; renderApp();
   }
@@ -317,6 +355,7 @@ const TextingView = () => {
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
         <div><div class="text-xs uppercase text-gray-500">Balance</div><div class="text-xl font-semibold" data-texting-balance>${fmtNum(D.balance)}</div></div>
         <div><div class="text-xs uppercase text-gray-500">Monthly grant</div><div class="text-xl font-semibold" data-texting-grant>${D.unlimited ? 'Unlimited' : fmtNum(D.monthly_grant)}</div></div>
+        ${D.portfolio_comp > 0 && html`<div><div class="text-xs uppercase text-gray-500">Portfolio credit</div><div class="text-xl font-semibold" data-texting-portfolio-comp>+${fmtNum(D.portfolio_comp)}</div></div>`}
         <div><div class="text-xs uppercase text-gray-500">Used this month</div><div class="text-xl font-semibold" data-texting-used>${fmtNum(D.this_month_used)}</div></div>
         <div><div class="text-xs uppercase text-gray-500">Rollover cap</div><div class="text-xl font-semibold" data-texting-cap>${fmtNum(D.rollover_cap)}</div></div>
       </div>
@@ -324,6 +363,9 @@ const TextingView = () => {
         My number: <strong>${fmtE164(D.my_number.number)}</strong> — supplied by SwiftSoftware
       </p>` : ''}
       <p class="text-sm text-gray-600 mt-3" data-texting-cap-sentence>${capSentence(D)}</p>
+      ${D.portfolio_comp > 0 && html`<p class="text-sm text-gray-600 mt-1" data-texting-portfolio-comp-note>
+        You also get <strong>${fmtNum(D.portfolio_comp)}</strong> portfolio ${plural(D.portfolio_comp, 'credit', 'credits')} a month at no charge, on top of your plan grant${D.comp_granted_this_month ? ' — ' + fmtNum(D.comp_granted_this_month) + ' added this month' : ''}.
+      </p>`}
       <p class="text-sm text-gray-600 mt-1" data-texting-next-grant>
         Next grant: <strong>${fmtDay(D.next_grant_at)}</strong>${D.next_grant_amount > 0 ? ' (adds up to ' + fmtNum(D.next_grant_amount) + ' credits)' : ''}.
       </p>
@@ -359,6 +401,36 @@ const TextingView = () => {
       <div class="mt-2">
         <button class="btn btn-sm btn-outline" disabled=${st.busy} data-texting-run-grants onClick=${runGrants}>Run monthly grant now</button>
       </div>
+    </div>`}
+
+    ${D && isOperatorSession() && html`<div class="card mb-4" data-texting-operator-comp>
+      <h2 class="text-lg font-semibold">Operator — portfolio credit (comp)</h2>
+      <p class="text-sm text-gray-600 mt-1">The portfolio companies (the businesses listed in <strong>portfolio_companies</strong>) get this many extra text credits every month at no charge, on top of their plan grant. SwiftSoftware funds it — the company is not billed. It counts toward the rollover cap (2 x plan grant + comp), and every other workspace is unaffected. The setting is stored as data, so changing the number or switching it off takes effect on the next wallet read.</p>
+      <div class="flex flex-wrap gap-3 items-end mt-3">
+        <label class="text-xs text-gray-600 flex items-center gap-2">
+          <input type="checkbox" checked=${!!(st.comp && st.comp.enabled)} data-texting-comp-enabled />
+          <span>Give the portfolio companies this monthly credit</span>
+        </label>
+        <label class="text-xs text-gray-600 flex flex-col">
+          <span>Credits a month, per portfolio company</span>
+          <input type="number" min="0" step="1" class="border rounded px-2 py-1 text-sm" style="max-width:10rem"
+                 value=${st.comp ? st.comp.credits_per_month : 0} data-texting-comp-amount />
+        </label>
+        <button class="btn btn-sm btn-primary" disabled=${st.busy} data-texting-comp-save onClick=${savePortfolioComp}>Save portfolio credit</button>
+      </div>
+      ${st.compMsg && html`<div class="text-sm text-green-700 mt-2" data-texting-comp-msg>${st.compMsg}</div>`}
+      ${st.compErr && html`<div class="text-sm text-red-600 mt-2" data-texting-comp-err>${st.compErr}</div>`}
+      ${st.comp && st.comp.eligible_accounts && st.comp.eligible_accounts.length > 0 ? html`
+        <table class="table w-full text-sm mt-3">
+          <thead><tr><th>Portfolio company</th><th>Balance</th><th>Portfolio credit this month</th></tr></thead>
+          <tbody>${st.comp.eligible_accounts.map(a => html`<tr data-texting-comp-account>
+            <td>${a.name || '(unnamed)'}<div class="text-xs text-gray-500">${a.email}</div></td>
+            <td data-texting-comp-balance>${fmtNum(a.credits_balance)}</td>
+            <td data-texting-comp-this-period>${fmtNum(a.comp_this_period)}</td>
+          </tr>`)}</tbody>
+        </table>
+        <div class="text-xs text-gray-500 mt-2" data-texting-comp-count>${st.comp.eligible_count} portfolio ${plural(st.comp.eligible_count, 'company', 'companies')} — ${st.comp.enabled ? 'switched on at ' + fmtNum(st.comp.credits_per_month) + ' credits a month' : 'switched off'}.</div>
+      ` : html`<div class="text-sm text-gray-500 mt-2" data-texting-comp-none>No portfolio company is on record yet, so the portfolio credit reaches nobody.</div>`}
     </div>`}
 
     ${D && isOperatorSession() && html`<div class="card mb-4" data-texting-operator-balances>
@@ -435,14 +507,14 @@ register({
 Object.assign(window.appGuidePages = window.appGuidePages || {}, {
   "texting": {
     title: "Texting",
-    desc: "How this workspace pays for text messages. Text with your own Telnyx account (their bill, credits untouched) or with IncentiveSwift credits — 1 credit per text, charged on the send. Each plan's monthly grant is set per plan, unused credits roll over but never past 2 months of grant, and an empty wallet refuses the next text with one plain sentence. A low-balance alert warns you (banner plus one email a month) when your credits reach a threshold you can set. When you text with your own Telnyx account, paste that account's public key under Webhook signing key so replies to your number can be verified and routed to your workspace.",
+    desc: "How this workspace pays for text messages. Text with your own Telnyx account (their bill, credits untouched) or with IncentiveSwift credits — 1 credit per text, charged on the send. Each plan's monthly grant is set per plan, unused credits roll over but never past 2 months of grant (a portfolio company's extra no-charge credit counts toward that cap too), and an empty wallet refuses the next text with one plain sentence. A low-balance alert warns you (banner plus one email a month) when your credits reach a threshold you can set. When you text with your own Telnyx account, paste that account's public key under Webhook signing key so replies to your number can be verified and routed to your workspace.",
     actions: [
       "See the current texting mode, balance and this month's usage",
       "Switch between IncentiveSwift credits and your own Telnyx account",
       "When texting with your own Telnyx account: save (or fetch from Telnyx) your account public key — the webhook signing key — and see whether it is saved",
       "Set the low-balance alert threshold (or keep the default)",
-      "See the next monthly grant date and the rollover cap",
-      "Operator: run the monthly grant, and see every workspace below its alert threshold"
+      "See the next monthly grant date, the rollover cap and any portfolio credit this workspace gets at no charge",
+      "Operator: run the monthly grant, see every workspace below its alert threshold, and set the monthly portfolio credit (comp) amount or switch it off"
     ],
     guideHref: '/admin-guide.html#texting',
   }
