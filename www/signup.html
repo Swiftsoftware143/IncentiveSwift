@@ -104,37 +104,31 @@ body{font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,sans-serif
 </div>
 
 <script>
-/* WHICH TIER the visitor picked on /pricing (measured live 2026-10-21).
-   Every card on /pricing advertised a tier, but its CTA carried nothing, so a visitor who
-   clicked "Get Pro" landed on a page whose only plan word was "Free Plan" - the pick vanished.
-   The CTA now carries the slug, and this page says out loud what the account starts on. */
-var TIER_NAMES = {free: 'Free', pro: 'Pro', enterprise: 'Enterprise'};
-/* The operator can ADD a plan in the console (Plans screen), and /pricing already renders it from
-   the LIVE catalogue (GET /api/v1/plans). This page kept its own three-name list, so a plan the
-   console adds showed nothing here: the visitor picked it on /pricing and this page said only
-   "Starts on Free" (measured 2026-11-20). Fill the names from the same public catalogue and paint
-   again; the static three stay as the instant answer before the fetch lands. */
+/* WHICH PLAN the visitor arrived asking for. The public pages now offer only the free start, so
+   no page links here naming a plan; an invitation link may still carry one in ?plan=<slug>.
+   The plan's NAME is read from the public catalogue (GET /api/v1/plans) instead of being written
+   into this page, so no plan name sits in the public bytes. Every new account starts on Free. */
 var pickedTier = (new URLSearchParams(location.search).get('plan') || '').trim().toLowerCase();
+var pickedName = '';
 function paintPickedTier() {
-  var pickedLabel = TIER_NAMES[pickedTier];
-  if (!pickedLabel || pickedTier === 'free') return;
+  if (!pickedName || pickedTier === 'free') return;
   document.getElementById('signup-plan-badge').textContent = 'Starts on Free';
   var planNote = document.getElementById('signup-plan-note');
-  planNote.textContent = 'You picked ' + pickedLabel + '. New accounts start on Free \u2014 no card. '
+  planNote.textContent = 'You asked about ' + pickedName + '. New accounts start on Free \u2014 no card. '
     + 'Open Plan & billing in your dashboard whenever you want us to switch the workspace to '
-    + pickedLabel + '.';
+    + pickedName + '.';
   planNote.style.display = 'block';
 }
-paintPickedTier();
-fetch('/api/v1/plans').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
-  var list = (d && (d.plans || d.data)) || [];
-  var changed = false;
-  list.forEach(function (p) {
-    var s = ((p && p.slug) || '').trim().toLowerCase();
-    if (s && p.name && TIER_NAMES[s] !== p.name) { TIER_NAMES[s] = p.name; changed = true; }
-  });
-  if (changed) paintPickedTier();
-}).catch(function () { /* the static three still answer */ });
+if (pickedTier && pickedTier !== 'free') {
+  fetch('/api/v1/plans').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+    var list = (d && (d.plans || d.data)) || [];
+    list.forEach(function (p) {
+      var s = ((p && p.slug) || '').trim().toLowerCase();
+      if (s && s === pickedTier && p.name) pickedName = p.name;
+    });
+    if (pickedName) paintPickedTier();
+  }).catch(function () { /* the page still says every account starts on Free */ });
+}
 
 // ONE EMAIL = ONE ACCOUNT (kanban t_07261e69): the fallback copy of the server's refusal sentence
 // (used only when a proxy strips the body) and the one escaper this page needs to render it. The

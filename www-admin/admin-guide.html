@@ -1538,7 +1538,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <ul>
       <li>Select a tier to read its limits, then <strong>Edit tier</strong> to change them.</li>
       <li>Changes hit the live runtime gate immediately, so a limit you lower is enforced on the next request.</li>
-      <li><strong>Custom domains</strong> is a switch in the same dialog. On means customers on that plan may add their own domain on the Domains screen; off means that screen shows them an upgrade panel instead of a form. Saving changes the gate on the next request — no deploy and no restart. Seeded free = off, pro and enterprise = on; the row is the authority, so no plan name is ever compared in code.</li>
+      <li><strong>Custom domains</strong> is a switch in the same dialog. On means customers on that plan may add their own domain on the Domains screen; off means that screen shows them an upgrade panel instead of a form. Saving changes the gate on the next request — no deploy and no restart. Seeded off for the free plan and on for the paid plans; the row is the authority, so no plan name is ever compared in code.</li>
       <li>The top tier gets everything; the screen is the definition, the runtime is the enforcer.</li>
     </ul>
   </div>
