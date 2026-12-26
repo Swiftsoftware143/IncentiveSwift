@@ -364,7 +364,7 @@ const TextingView = () => {
       </p>` : ''}
       <p class="text-sm text-gray-600 mt-3" data-texting-cap-sentence>${capSentence(D)}</p>
       ${D.portfolio_comp > 0 && html`<p class="text-sm text-gray-600 mt-1" data-texting-portfolio-comp-note>
-        You also get <strong>${fmtNum(D.portfolio_comp)}</strong> portfolio ${plural(D.portfolio_comp, 'credit', 'credits')} a month at no charge, on top of your plan grant${D.comp_granted_this_month ? ' — ' + fmtNum(D.comp_granted_this_month) + ' added this month' : ''}.
+        You also get <strong>${fmtNum(D.portfolio_comp)}</strong> portfolio credits a month at no charge, on top of your plan grant${D.comp_granted_this_month ? ' — ' + fmtNum(D.comp_granted_this_month) + ' added this month' : ''}.
       </p>`}
       <p class="text-sm text-gray-600 mt-1" data-texting-next-grant>
         Next grant: <strong>${fmtDay(D.next_grant_at)}</strong>${D.next_grant_amount > 0 ? ' (adds up to ' + fmtNum(D.next_grant_amount) + ' credits)' : ''}.
