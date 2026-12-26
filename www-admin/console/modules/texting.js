@@ -146,7 +146,7 @@ const TextingView = () => {
     try {
       st.comp = await API.put('/admin/sms/credits/portfolio-comp', { enabled, credits_per_month: amount });
       st.compMsg = enabled
-        ? 'Saved. Each portfolio company gets ' + fmtNum(amount) + ' extra ' + plural(amount, 'credit', 'credits') + ' a month on top of its plan grant (counted in the rollover cap).'
+        ? 'Saved. Each portfolio company gets ' + fmtNum(amount) + ' extra credits a month on top of its plan grant (counted in the rollover cap).'
         : 'Saved. The portfolio credit is switched off — no extra credits are granted.';
       await load();
     } catch (e) {
@@ -429,7 +429,7 @@ const TextingView = () => {
             <td data-texting-comp-this-period>${fmtNum(a.comp_this_period)}</td>
           </tr>`)}</tbody>
         </table>
-        <div class="text-xs text-gray-500 mt-2" data-texting-comp-count>${st.comp.eligible_count} portfolio ${plural(st.comp.eligible_count, 'company', 'companies')} — ${st.comp.enabled ? 'switched on at ' + fmtNum(st.comp.credits_per_month) + ' credits a month' : 'switched off'}.</div>
+        <div class="text-xs text-gray-500 mt-2" data-texting-comp-count>${st.comp.eligible_count} portfolio ${st.comp.eligible_count === 1 ? 'company' : 'companies'} — ${st.comp.enabled ? 'switched on at ' + fmtNum(st.comp.credits_per_month) + ' credits a month' : 'switched off'}.</div>
       ` : html`<div class="text-sm text-gray-500 mt-2" data-texting-comp-none>No portfolio company is on record yet, so the portfolio credit reaches nobody.</div>`}
     </div>`}
 
