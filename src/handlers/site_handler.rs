@@ -341,6 +341,17 @@ fn legal_page(slug: &str, title: &str, body: &str, tail: &str) -> String {
         "<meta name=\"description\" content=\"{} for IncentiveSwift.\">\n",
         escape_ampersand(title)
     ));
+    // Nova (NewOaks) chat bubble — right-side. This renderer is the only writer of the legal pages,
+    // so the embed has to live HERE as well: a hand-edit of the served file is overwritten by the
+    // next apply (the same reason the day/night switch lives in HEAD above). The placement block
+    // lifts the page's own day/night switch clear of the 56x56 bubble in the bottom-right corner.
+    out.push_str("<!-- Nova (NewOaks) chat: SwiftSoftware assistant, right-side bubble -->\n");
+    out.push_str("<style id=\"nova-chat-placement\">.ws-theme-toggle{right:16px!important;bottom:216px!important;z-index:900!important}@media (max-width:768px){.ws-theme-toggle{right:12px!important;bottom:250px!important}}#inline-guide-widget{bottom:172px!important}#ig-panel{bottom:228px!important}</style>\n");
+    out.push_str("<script>window.chatpilotConfig = { chatbotId: \"0dcd184fa285431d96042e6dbea0267b\", domain: \"https://www.newoaks.ai\", chatModeOnly: true };</script>\n");
+    out.push_str(
+        "<script src=\"https://www.newoaks.ai/embed.min.js\" charset=\"utf-8\" defer></script>\n",
+    );
+    out.push_str("<script src=\"/nova-chat.js\" defer></script>\n");
     out.push_str("</head><body><div class=\"container\">\n<h1>");
     out.push_str(&escape_ampersand(title));
     out.push_str("</h1>\n");
@@ -905,6 +916,11 @@ mod tests {
             page.contains("<h1>Refund &amp; Cancellation Policy</h1>\nBODY</div></body></html>\n")
         );
         assert!(page.starts_with("<!DOCTYPE html><html lang=\"en\">\n<head>"));
+        // Nova (NewOaks) chat rides on every legal page: this renderer is the only writer, so the
+        // embed must come from the template, not a hand-edit of the served bytes.
+        assert!(page.contains("window.chatpilotConfig"));
+        assert!(page.contains("https://www.newoaks.ai/embed.min.js"));
+        assert!(page.contains(r#"<script src="/nova-chat.js" defer></script>"#));
     }
 
     // The renderer must be a no-op on the head that is actually PUBLISHED (kanban t_3fb0d3d2): the
