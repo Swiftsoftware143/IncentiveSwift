@@ -341,15 +341,18 @@ fn legal_page(slug: &str, title: &str, body: &str, tail: &str) -> String {
         "<meta name=\"description\" content=\"{} for IncentiveSwift.\">\n",
         escape_ampersand(title)
     ));
-    // Nova (NewOaks) chat bubble — right-side. This renderer is the only writer of the legal pages,
-    // so the embed has to live HERE as well: a hand-edit of the served file is overwritten by the
-    // next apply (the same reason the day/night switch lives in HEAD above). The placement block
-    // lifts the page's own day/night switch clear of the 56x56 bubble in the bottom-right corner.
-    out.push_str("<!-- Nova (NewOaks) chat: SwiftSoftware assistant, right-side bubble -->\n");
-    out.push_str("<style id=\"nova-chat-placement\">.ws-theme-toggle{right:16px!important;bottom:216px!important;z-index:900!important}@media (max-width:768px){.ws-theme-toggle{right:12px!important;bottom:250px!important}}#inline-guide-widget{bottom:172px!important}#ig-panel{bottom:228px!important}.container p,.container li,.container a{overflow-wrap:anywhere}</style>\n");
-    out.push_str("<script>window.chatpilotConfig = { chatbotId: \"0dcd184fa285431d96042e6dbea0267b\", domain: \"https://www.newoaks.ai\", chatModeOnly: true };</script>\n");
+    // Nova on the Swift Agent Hub — chat bubble, right-side (migrated 2026-12-26/27 from the NewOaks
+    // embed; the NewOaks bot stays alive as the backup and is not deleted). This renderer is the only
+    // writer of the legal pages, so the embed has to live HERE as well: a hand-edit of the served
+    // file is overwritten by the next apply (the same reason the day/night switch lives in HEAD
+    // above). The placement block lifts the page's own day/night switch clear of the 56x56 bubble in
+    // the bottom-right corner.
     out.push_str(
-        "<script src=\"https://www.newoaks.ai/embed.min.js\" charset=\"utf-8\" defer></script>\n",
+        "<!-- Nova (Swift Agent Hub) chat: SwiftSoftware assistant, right-side bubble -->\n",
+    );
+    out.push_str("<style id=\"nova-chat-placement\">.ws-theme-toggle{right:16px!important;bottom:216px!important;z-index:900!important}@media (max-width:768px){.ws-theme-toggle{right:12px!important;bottom:250px!important}}#inline-guide-widget{bottom:172px!important}#ig-panel{bottom:228px!important}.container p,.container li,.container a{overflow-wrap:anywhere}</style>\n");
+    out.push_str(
+        "<script src=\"https://agents.mcontrol.fyi/w/embed.js\" data-key=\"RrylOW4YOByW1lEtQJ2QUrwp\" async></script>\n",
     );
     out.push_str("<script src=\"/nova-chat.js\" defer></script>\n");
     out.push_str("</head><body><div class=\"container\">\n<h1>");
@@ -916,10 +919,10 @@ mod tests {
             page.contains("<h1>Refund &amp; Cancellation Policy</h1>\nBODY</div></body></html>\n")
         );
         assert!(page.starts_with("<!DOCTYPE html><html lang=\"en\">\n<head>"));
-        // Nova (NewOaks) chat rides on every legal page: this renderer is the only writer, so the
-        // embed must come from the template, not a hand-edit of the served bytes.
-        assert!(page.contains("window.chatpilotConfig"));
-        assert!(page.contains("https://www.newoaks.ai/embed.min.js"));
+        // Nova on the Swift Agent Hub rides on every legal page: this renderer is the only writer,
+        // so the embed must come from the template, not a hand-edit of the served bytes.
+        assert!(page.contains(r#"<script src="https://agents.mcontrol.fyi/w/embed.js" data-key="RrylOW4YOByW1lEtQJ2QUrwp" async></script>"#));
+        assert!(!page.contains("newoaks"));
         assert!(page.contains(r#"<script src="/nova-chat.js" defer></script>"#));
         // Legal prose carries long plain-text URLs: without overflow-wrap the phone layout viewport
         // widens past 390px and the right-anchored Nova bubble lands off-screen (measured).
