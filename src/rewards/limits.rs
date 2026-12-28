@@ -21,7 +21,9 @@
 use crate::db::scope::service_scope;
 use crate::error::AppError;
 use crate::state::AppState;
+use chrono::{DateTime, Utc};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 /// Months a Hotel Savings Card blocks a second one for the same email address.
 pub const HOTEL_CARD_WINDOW_MONTHS: i32 = 12;
@@ -94,4 +96,69 @@ pub async fn hotel_card_already_received(
         return Ok(None);
     };
     prior_hotel_card(&state.db, email).await
+}
+
+// ---------------------------------------------------------------------------
+// Travel incentive redemption cooldown (David 2026-12-28)
+// ---------------------------------------------------------------------------
+//
+// A person (same email, SAME account) may receive a travel incentive ONCE per N months by default.
+// Unlike the hotel-card rule (platform-wide, a fixed 12 months), N is DATA: the account's
+// `workspaces.travel_redemption_cooldown_months` reward setting (default 12, 0 = no limit, editable
+// in the console). Only a successful travel delivery counts — `sent` and carrying a destination —
+// a failed/denied/out-of-stock/retried attempt sent nothing and never blocks a later trip.
+
+/// Whether the reward is a travel incentive — the same name-based classification the delivery arm
+/// uses (`marketing_boost::classify` / `terms::reward_type_of`: travel/vacation/trip in the name).
+pub fn is_travel_incentive(reward_name: &str) -> bool {
+    super::marketing_boost::classify(reward_name) == Some(super::marketing_boost::CardType::Travel)
+}
+
+/// The date a travel incentive was last DELIVERED (status `sent`, with a chosen destination) to
+/// `email` inside this account within the last `months`, if any. `months <= 0` means no limit.
+/// `exclude_delivery` (the row a claim is working on) is skipped so a repeat press of an
+/// already-sent claim is never refused against its own prior send. Case-insensitive email match.
+pub async fn prior_travel_incentive(
+    pool: &PgPool,
+    account_id: Uuid,
+    email: &str,
+    months: i32,
+    exclude_delivery: Option<Uuid>,
+) -> Result<Option<DateTime<Utc>>, AppError> {
+    let email = email.trim();
+    if email.is_empty() || months <= 0 {
+        return Ok(None);
+    }
+    let prior = sqlx::query_scalar::<_, DateTime<Utc>>(
+        "SELECT COALESCE(d.sent_at, d.created_at) \
+           FROM reward_deliveries d \
+           JOIN rewards r ON r.id = d.reward_id \
+          WHERE d.tenant_id = $1 \
+            AND lower(d.recipient_email) = lower($2) \
+            AND d.status = 'sent' \
+            AND d.destination_id IS NOT NULL \
+            AND r.delivery_kind = 'marketing_boost' \
+            AND (lower(r.name) LIKE '%travel%' OR lower(r.name) LIKE '%vacation%' OR lower(r.name) LIKE '%trip%') \
+            AND d.id <> $4 \
+            AND COALESCE(d.sent_at, d.created_at) > now() - make_interval(months => $3) \
+          ORDER BY COALESCE(d.sent_at, d.created_at) DESC \
+          LIMIT 1",
+    )
+    .bind(account_id)
+    .bind(email)
+    .bind(months)
+    .bind(exclude_delivery.unwrap_or_else(Uuid::nil))
+    .fetch_optional(pool)
+    .await?;
+    Ok(prior)
+}
+
+/// The customer/operator sentence for a refused second travel incentive. Names the date the window
+/// frees and the account's own cooldown length (never a hard-coded number).
+pub fn travel_cooldown_message(prior: DateTime<Utc>, months: i32) -> String {
+    let date = prior.format("%Y-%m-%d");
+    format!(
+        "This email already received a travel incentive on {date} — travel incentives are limited \
+         to once every {months} months."
+    )
 }

@@ -173,6 +173,20 @@ pub async fn issue(
             .map(|e| !e.trim().is_empty())
             .unwrap_or(false);
 
+    // Travel incentives (David 2026-12-28): one per customer email every N months by default, N
+    // from the account's reward setting (default 12, 0 = no limit). Only a successful `sent`
+    // travel delivery counts, so a win parked in `awaiting_destination` never blocks its own
+    // first claim.
+    let is_travel = super::limits::is_travel_incentive(&reward_name);
+    let travel_cooldown: i32 = if is_travel {
+        sqlx::query_scalar("SELECT travel_redemption_cooldown_months FROM workspaces WHERE id = $1")
+            .bind(workspace_id)
+            .fetch_one(&state.db)
+            .await?
+    } else {
+        0
+    };
+
     let mut tx = state.db.begin().await?;
 
     if hotel_card {
@@ -206,6 +220,47 @@ pub async fn issue(
                 "terms": surface["terms"],
                 "faqs": surface["faqs"],
             }));
+        }
+    }
+
+    // Same critical section for travel: the email is locked, then the prior successful travel
+    // delivery is read, so two simultaneous issuers for one address cannot both pass the window.
+    if travel_cooldown > 0 {
+        if let Some(email) = recipient_email
+            .as_deref()
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+        {
+            super::limits::lock_email(&mut tx, email).await?;
+            if let Some(prior) = super::limits::prior_travel_incentive(
+                &state.db,
+                tenant_id,
+                email,
+                travel_cooldown,
+                None,
+            )
+            .await?
+            {
+                tx.rollback().await?;
+                // Refused BEFORE any stock is counted and nothing is sent: the recipient already
+                // received a travel incentive inside the window, and no outbox row is written.
+                return Ok(json!({
+                    "reward_id": reward_id,
+                    "reward_name": reward_name,
+                    "code": Value::Null,
+                    "claim_url": Value::Null,
+                    "status": "already_received",
+                    "message": super::limits::travel_cooldown_message(prior, travel_cooldown),
+                    "reward_type": surface["reward_type"],
+                    "custom_message": surface["custom_message"],
+                    "image_url": surface["image_url"],
+                    "fee_amount": surface["fee_amount"],
+                    "destination_label": surface["destination_label"],
+                    "destinations": surface["destinations"],
+                    "terms": surface["terms"],
+                    "faqs": surface["faqs"],
+                }));
+            }
         }
     }
 
@@ -266,8 +321,7 @@ pub async fn issue(
     let requires_approval = !auto_deliver || (threshold > 0 && value_cents > threshold);
     // A travel win parks until the winner picks a destination (one per voucher) — it must never be
     // sent without one, so it never enters 'queued' and the worker never burns a retry on it.
-    let is_travel = super::marketing_boost::classify(&reward_name)
-        == Some(super::marketing_boost::CardType::Travel);
+    // (`is_travel` is computed once, earlier, for the redemption-cooldown check.)
     let status = if requires_approval {
         "awaiting_approval"
     } else if is_travel {

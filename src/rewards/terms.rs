@@ -734,7 +734,8 @@ async fn claim_row(
     code: &str,
 ) -> Result<(sqlx::postgres::PgRow, Uuid), AppError> {
     let row = sqlx::query(
-        "SELECT d.id, d.reward_id, d.code, d.status, d.recipient_email, d.acknowledged_at, \
+        "SELECT d.id, d.reward_id, d.code, d.status, d.recipient_email, d.workspace_id, \
+                d.acknowledged_at, \
                 d.activation_fee_opted, r.name AS reward_name, r.value_cents, r.kind, \
                 r.delivery_body, r.account_id \
            FROM reward_deliveries d \
@@ -843,6 +844,42 @@ pub async fn post_claim(
                     "That destination is not offered on this reward.".into(),
                 ));
             }
+
+            // Travel redemption cooldown (David 2026-12-28): a person may receive a travel
+            // incentive ONCE per N months (the account's setting, default 12, 0 = no limit). Only
+            // a successful (sent) earlier travel delivery to this email counts; the row being
+            // claimed is excluded so its own repeat press is not refused against itself. Refused
+            // here records nothing new — no destination, no queue, no send.
+            let recipient_email: Option<String> = row.get("recipient_email");
+            if let Some(email) = recipient_email
+                .as_deref()
+                .map(str::trim)
+                .filter(|e| !e.is_empty())
+            {
+                let workspace_id: Uuid = row.get("workspace_id");
+                let months: i32 = sqlx::query_scalar(
+                    "SELECT travel_redemption_cooldown_months FROM workspaces WHERE id = $1",
+                )
+                .bind(workspace_id)
+                .fetch_one(&state.db)
+                .await?;
+                if months > 0 {
+                    if let Some(prior) = super::limits::prior_travel_incentive(
+                        &state.db,
+                        account_id,
+                        email,
+                        months,
+                        Some(id),
+                    )
+                    .await?
+                    {
+                        return Err(AppError::BadRequest(
+                            super::limits::travel_cooldown_message(prior, months),
+                        ));
+                    }
+                }
+            }
+
             let queued: Option<Uuid> = sqlx::query_scalar(
                 "UPDATE reward_deliveries \
                     SET destination_id = $2, \

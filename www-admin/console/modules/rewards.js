@@ -1073,7 +1073,7 @@ const RB_STATUS = {
 const RewardBank = () => {
   const st = viewState('reward-bank', {
     bank: null, integrations: [], tiers: [], deliveries: [], loaded: false,
-    busy: '', msg: '', err: '', draft: null, threshold: '',
+    busy: '', msg: '', err: '', draft: null, threshold: '', travelCooldown: '',
     // Account-level library banks (kanban t_86868d36): pick a reward image or a saved message
     // instead of retyping / re-uploading it.
     media: [], messages: [], pickMedia: '', pickMsg: '', preview: null,
@@ -1095,6 +1095,7 @@ const RewardBank = () => {
       st.deliveries = (dels && dels.deliveries) || [];
       st.tiers = (tiers && tiers.tiers) || [];
       if (st.bank && !st.draft) st.threshold = ((st.bank.threshold_cents || 0) / 100).toFixed(2);
+      if (st.bank && !st.draft) st.travelCooldown = String(st.bank.travel_redemption_cooldown_months ?? 12);
       try { const m = await API.get('/library/media'); st.media = (m.items || []); } catch (e) { st.media = []; }
       try { const m = await API.get('/library/messages'); st.messages = (m.items || []); } catch (e) { st.messages = []; }
       try { st.catalogue = await API.get('/rewards/destinations'); } catch (e) { st.catalogue = null; }
@@ -1330,6 +1331,18 @@ const RewardBank = () => {
     st.busy = ''; renderApp();
   };
 
+  const saveTravelCooldown = async () => {
+    const months = Math.round(Number(st.travelCooldown) || 0);
+    if (months < 0) { st.err = 'Months cannot be negative — use 0 for no limit.'; renderApp(); return; }
+    st.busy = 'cooldown'; st.err = ''; st.msg = ''; renderApp();
+    try {
+      const out = await API.put('/rewards/settings', { travel_redemption_cooldown_months: months });
+      st.msg = (out && out.travel_cooldown_sentence) || 'Saved.';
+      await load();
+    } catch (e) { st.err = e.message; }
+    st.busy = ''; renderApp();
+  };
+
   const decide = async (d, approve) => {
     st.busy = 'dec-' + d.id; st.err = ''; st.msg = ''; renderApp();
     try {
@@ -1408,6 +1421,21 @@ const RewardBank = () => {
         <div class="text-xs text-gray-500">${st.bank && st.bank.pending_approvals ? st.bank.pending_approvals + ' reward(s) waiting for you below.' : 'Nothing is waiting for approval.'}</div>
       </div>
       <div class="text-xs text-gray-500 mt-2">Hotel Savings Cards: only <strong>one card per email address every 12 months</strong>. A second card to the same address is refused and reads “already received” — no stock is counted and nothing is sent. The other printed card terms (7-day activation, 18 months to travel, 30-day advance booking, 100-mile radius, one per household) are the provider’s own rules and are not checked here.</div>
+    </div>
+
+    <div class="card mb-4">
+      <div class="text-sm font-semibold mb-1">Travel incentives — how often</div>
+      <div class="text-xs text-gray-500 mb-3">
+        ${st.bank ? st.bank.travel_cooldown_sentence : 'Loading…'}
+      </div>
+      <div class="flex items-end gap-3 flex-wrap">
+        <div>
+          <label class="text-xs font-medium block mb-1 text-gray-500">One travel incentive per customer email every (months, 0 = no limit)</label>
+          <input class="input" style="width:140px" type="number" min="0" step="1"
+                 value=${st.travelCooldown} onInput=${e => { st.travelCooldown = e.target.value; }} />
+        </div>
+        <button class="btn btn-sm btn-blue" disabled=${st.busy === 'cooldown'} onClick=${saveTravelCooldown}>${st.busy === 'cooldown' ? 'Saving…' : 'Save'}</button>
+      </div>
     </div>
 
     ${st.draft && html`<div class="card mb-4" style="border-left:4px solid #2563eb">

@@ -356,6 +356,12 @@ pub async fn list_rewards(
             .bind(workspace_id)
             .fetch_one(&state.db)
             .await?;
+    let travel_cooldown: i32 = sqlx::query_scalar(
+        "SELECT travel_redemption_cooldown_months FROM workspaces WHERE id = $1",
+    )
+    .bind(workspace_id)
+    .fetch_one(&state.db)
+    .await?;
 
     let rows = sqlx::query(
         "SELECT r.id, r.account_id, r.name, r.kind, r.value_cents, r.points_price, r.delivery_kind, \
@@ -478,6 +484,8 @@ pub async fn list_rewards(
         "counts": { "hotel": hotel, "dining": dining, "travel": travel },
         "threshold_cents": threshold,
         "threshold_sentence": crate::rewards::threshold_sentence(threshold),
+        "travel_redemption_cooldown_months": travel_cooldown,
+        "travel_cooldown_sentence": crate::rewards::travel_cooldown_sentence(travel_cooldown),
         "pending_approvals": pending,
         "rewards": rewards,
         "campaigns": campaigns,
@@ -493,6 +501,16 @@ pub fn threshold_sentence(threshold_cents: i32) -> String {
             "Rewards over {} need your approval before they are sent.",
             money(threshold_cents)
         )
+    }
+}
+
+/// The plain sentence the console shows beside the travel-incentive cooldown (one copy,
+/// server-side). 0 means no limit.
+pub fn travel_cooldown_sentence(months: i32) -> String {
+    if months <= 0 {
+        "Travel incentives have no per-customer limit — the same customer may receive another at any time.".to_string()
+    } else {
+        format!("Travel incentives: one per customer email every {months} months (0 = no limit).")
     }
 }
 
@@ -1023,20 +1041,29 @@ pub async fn get_settings(
 ) -> ApiResult<Json<Value>> {
     let tid = tenant(&claims)?;
     let (workspace_id, _) = active_workspace(&state, &claims, tid).await?;
-    let threshold: i32 =
-        sqlx::query_scalar("SELECT reward_approval_threshold_cents FROM workspaces WHERE id = $1")
-            .bind(workspace_id)
-            .fetch_one(&state.db)
-            .await?;
+    let (threshold, travel_cooldown): (i32, i32) = sqlx::query_as(
+        "SELECT reward_approval_threshold_cents, travel_redemption_cooldown_months \
+         FROM workspaces WHERE id = $1",
+    )
+    .bind(workspace_id)
+    .fetch_one(&state.db)
+    .await?;
     Ok(Json(json!({
         "threshold_cents": threshold,
         "threshold_sentence": threshold_sentence(threshold),
+        "travel_redemption_cooldown_months": travel_cooldown,
+        "travel_cooldown_sentence": travel_cooldown_sentence(travel_cooldown),
     })))
 }
 
 #[derive(Deserialize)]
 pub struct SettingsInput {
-    pub threshold_cents: i32,
+    #[serde(default)]
+    pub threshold_cents: Option<i32>,
+    /// Travel incentives: one per customer email every N months (0 = no limit). Optional so the
+    /// two save buttons on the screen (threshold vs cooldown) each PUT only their own field.
+    #[serde(default)]
+    pub travel_redemption_cooldown_months: Option<i32>,
 }
 
 pub async fn put_settings(
@@ -1046,22 +1073,48 @@ pub async fn put_settings(
 ) -> ApiResult<Json<Value>> {
     let tid = tenant(&claims)?;
     let (workspace_id, _) = active_workspace(&state, &claims, tid).await?;
-    if body.threshold_cents < 0 {
-        return Err(AppError::BadRequest(
-            "A threshold cannot be negative — use 0 to send every reward instantly.".into(),
-        ));
+    if let Some(threshold_cents) = body.threshold_cents {
+        if threshold_cents < 0 {
+            return Err(AppError::BadRequest(
+                "A threshold cannot be negative — use 0 to send every reward instantly.".into(),
+            ));
+        }
+        sqlx::query(
+            "UPDATE workspaces SET reward_approval_threshold_cents = $2, updated_at = now() \
+             WHERE id = $1",
+        )
+        .bind(workspace_id)
+        .bind(threshold_cents)
+        .execute(&state.db)
+        .await?;
     }
-    sqlx::query(
-        "UPDATE workspaces SET reward_approval_threshold_cents = $2, updated_at = now() \
-         WHERE id = $1",
+    if let Some(months) = body.travel_redemption_cooldown_months {
+        if months < 0 {
+            return Err(AppError::BadRequest(
+                "A travel-incentive cooldown cannot be negative — use 0 for no limit.".into(),
+            ));
+        }
+        sqlx::query(
+            "UPDATE workspaces SET travel_redemption_cooldown_months = $2, updated_at = now() \
+             WHERE id = $1",
+        )
+        .bind(workspace_id)
+        .bind(months)
+        .execute(&state.db)
+        .await?;
+    }
+    let (threshold, travel_cooldown): (i32, i32) = sqlx::query_as(
+        "SELECT reward_approval_threshold_cents, travel_redemption_cooldown_months \
+         FROM workspaces WHERE id = $1",
     )
     .bind(workspace_id)
-    .bind(body.threshold_cents)
-    .execute(&state.db)
+    .fetch_one(&state.db)
     .await?;
     Ok(Json(json!({
-        "threshold_cents": body.threshold_cents,
-        "threshold_sentence": threshold_sentence(body.threshold_cents),
+        "threshold_cents": threshold,
+        "threshold_sentence": threshold_sentence(threshold),
+        "travel_redemption_cooldown_months": travel_cooldown,
+        "travel_cooldown_sentence": travel_cooldown_sentence(travel_cooldown),
     })))
 }
 
