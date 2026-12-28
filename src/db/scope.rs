@@ -351,10 +351,17 @@ pub async fn request_scope(State(state): State<AppState>, req: Request, next: Ne
         return service_scope(next.run(req)).await;
     }
 
-    if let Some(token) = crate::security::route_policy::bearer_token(&req) {
+    // The presented credential: a Bearer token, or the account's own API key in `x-internal-key`
+    // (the account-scoped internal reads, kanban t_28ecf461). Both are resolved the same way —
+    // the `api_keys` lookup needs the service scope, and a real key then runs in ITS OWN tenant
+    // scope, never the service scope.
+    let presented = crate::security::route_policy::bearer_token(&req)
+        .map(str::to_owned)
+        .or_else(|| crate::security::route_policy::account_key_in_internal_header(&state, &req));
+    if let Some(token) = presented {
         // A session JWT is verified locally (HMAC) — no database, so no chicken-and-egg with the
         // scope we are about to set.
-        if let Ok(claims) = crate::security::jwt::verify_jwt(token, &state.config.jwt_secret) {
+        if let Ok(claims) = crate::security::jwt::verify_jwt(&token, &state.config.jwt_secret) {
             if claims
                 .role
                 .as_deref()
@@ -372,7 +379,7 @@ pub async fn request_scope(State(state): State<AppState>, req: Request, next: Ne
 
         // Not a JWT: possibly an issued API key, which must be resolved against `api_keys` — a
         // tenant table — so the lookup itself runs in the service scope.
-        match service_scope(crate::security::auth::validate_api_key(&state, token)).await {
+        match service_scope(crate::security::auth::validate_api_key(&state, &token)).await {
             Ok(Some(user)) => {
                 if account_is_platform_admin(&state, &user.account_id).await {
                     return service_scope(next.run(req)).await;

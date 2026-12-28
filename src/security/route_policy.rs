@@ -615,6 +615,31 @@ pub(crate) fn presents_internal_key(state: &crate::state::AppState, req: &Reques
         .any(|h| req.headers().get(*h).and_then(|v| v.to_str().ok()) == Some(configured))
 }
 
+/// The ACCOUNT's own API key presented in `x-internal-key`, when that value is not the app's
+/// shared internal key. Some account-scoped internal reads carry the connected account's issued
+/// key in that header (`/api/v1/internal/campaigns`, kanban t_28ecf461); `db::scope::request_scope`
+/// resolves it so the handler runs in that account's own tenant scope, the same way it resolves a
+/// Bearer key. `None` for an absent/blank header, or for the shared key — whose arm is
+/// [`presents_internal_key`] (service scope, and it names no account).
+pub(crate) fn account_key_in_internal_header(
+    state: &crate::state::AppState,
+    req: &Request,
+) -> Option<String> {
+    let raw = req
+        .headers()
+        .get("X-Internal-Key")
+        .and_then(|v| v.to_str().ok())?
+        .trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let shared = state.config.internal_sync_key.as_str();
+    if !shared.is_empty() && crate::security::auth::ct_eq(raw, shared) {
+        return None;
+    }
+    Some(raw.to_string())
+}
+
 /// The `Bearer` value of the `Authorization` header, if it is one.
 pub(crate) fn bearer_token(req: &Request) -> Option<&str> {
     req.headers()
