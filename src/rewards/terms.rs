@@ -422,6 +422,7 @@ pub async fn reward_surface(
         "image_url": null,
         "is_portfolio": is_portfolio,
         "fee_amount": fee_amount.clone().filter(|s| !s.trim().is_empty()),
+        "destinations": crate::rewards::reward_destinations(pool, reward_id).await,
         "terms": null,
         "faqs": [],
     });
@@ -781,6 +782,9 @@ pub struct ClaimInput {
     pub acknowledged: bool,
     #[serde(default)]
     pub pay_activation_fee: bool,
+    /// Travel incentives only: the destination the winner picked (one per voucher).
+    #[serde(default)]
+    pub destination_id: Option<String>,
 }
 
 /// POST /api/v1/rewards/claim/:code — accept the acknowledgement and (optionally) the activation-fee
@@ -811,6 +815,49 @@ pub async fn post_claim(
     }
 
     let id: Uuid = row.get("id");
+    // Travel incentive: the winner's destination is recorded here (one per voucher). If the row is
+    // parked awaiting a destination, recording it queues the row so the ONE worker sends it.
+    let mut destination_sent: Option<bool> = None;
+    if let Some(destination) = body
+        .destination_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let is_travel = crate::rewards::marketing_boost::classify(&reward_name)
+            == Some(crate::rewards::marketing_boost::CardType::Travel);
+        if is_travel {
+            let allowed: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM reward_travel_destinations \
+                 WHERE reward_id = $1 AND destination_id = $2",
+            )
+            .bind(reward_id)
+            .bind(destination)
+            .fetch_one(&state.db)
+            .await?;
+            if allowed == 0 {
+                return Err(AppError::BadRequest(
+                    "That destination is not offered on this reward.".into(),
+                ));
+            }
+            let queued: Option<Uuid> = sqlx::query_scalar(
+                "UPDATE reward_deliveries \
+                    SET destination_id = $2, \
+                        status = CASE WHEN status = 'awaiting_destination' THEN 'queued' ELSE status END, \
+                        updated_at = now() \
+                  WHERE id = $1 RETURNING id",
+            )
+            .bind(id)
+            .bind(destination)
+            .fetch_optional(&state.db)
+            .await?;
+            if queued.is_some() {
+                destination_sent = Some(true);
+                let _ = crate::rewards::delivery::claim_and_send(&state, id).await;
+            }
+        }
+    }
+
     sqlx::query(
         "UPDATE reward_deliveries SET \
              acknowledged_at = COALESCE(acknowledged_at, now()), \
@@ -831,6 +878,8 @@ pub async fn post_claim(
         "reward_name": reward_name,
         "acknowledged": true,
         "activation_fee_opted": body.pay_activation_fee,
+        "destination_id": body.destination_id,
+        "destination_sent": destination_sent,
         "terms": surface.get("terms").cloned().unwrap_or(Value::Null),
         "faqs": surface.get("faqs").cloned().unwrap_or_else(|| json!([])),
         "image_url": surface.get("image_url").cloned().unwrap_or(Value::Null),

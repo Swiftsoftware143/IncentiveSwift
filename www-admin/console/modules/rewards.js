@@ -1052,6 +1052,7 @@ const rbBrandForReward = (r) => {
   const n = String((r && r.name) || '').toLowerCase();
   if (n.indexOf('hotel') >= 0) return 'RedeemVacations';
   if (n.indexOf('dining') >= 0 || n.indexOf('restaurant') >= 0) return 'Dining Advantage';
+  if (n.indexOf('travel') >= 0 || n.indexOf('vacation') >= 0 || n.indexOf('trip') >= 0) return 'RedeemVacations (travel incentive)';
   return 'Dining Advantage / RedeemVacations';
 };
 const rbDeliveryText = (r) => {
@@ -1075,8 +1076,13 @@ const RewardBank = () => {
     busy: '', msg: '', err: '', draft: null, threshold: '',
     // Account-level library banks (kanban t_86868d36): pick a reward image or a saved message
     // instead of retyping / re-uploading it.
-    media: [], messages: [], pickMedia: '', pickMsg: '', preview: null
+    media: [], messages: [], pickMedia: '', pickMsg: '', preview: null,
+    // Travel incentives: the Marketing Boost destination catalogue for the picker (portfolio only).
+    catalogue: null
   });
+
+  // A travel reward is a marketing-boost reward whose name is a vacation/travel incentive.
+  const isTravel = (d) => !!(d && d.delivery_kind === 'marketing_boost' && /travel|vacation|trip/i.test(d.name || ''));
 
   const load = async () => {
     try {
@@ -1091,6 +1097,7 @@ const RewardBank = () => {
       if (st.bank && !st.draft) st.threshold = ((st.bank.threshold_cents || 0) / 100).toFixed(2);
       try { const m = await API.get('/library/media'); st.media = (m.items || []); } catch (e) { st.media = []; }
       try { const m = await API.get('/library/messages'); st.messages = (m.items || []); } catch (e) { st.messages = []; }
+      try { st.catalogue = await API.get('/rewards/destinations'); } catch (e) { st.catalogue = null; }
     } catch (e) { st.err = e.message; }
     renderApp();
   };
@@ -1099,7 +1106,8 @@ const RewardBank = () => {
   const blank = () => ({
     id: '', name: '', kind: 'certificate', value: '', delivery_kind: 'none',
     delivery_integration_id: '', delivery_subject: '', delivery_body: '',
-    inventory_cap: '', points_price: '', auto_deliver: true, image_url: '', fee_amount: ''
+    inventory_cap: '', points_price: '', auto_deliver: true, image_url: '', fee_amount: '',
+    destinations: []
   });
 
   const edit = (r) => {
@@ -1109,7 +1117,8 @@ const RewardBank = () => {
       delivery_subject: r.delivery_subject || '', delivery_body: r.delivery_body || '',
       inventory_cap: r.inventory_cap == null ? '' : String(r.inventory_cap),
       points_price: r.points_price == null ? '' : String(r.points_price),
-      auto_deliver: !!r.auto_deliver, image_url: r.image_url || '', fee_amount: r.fee_amount || ''
+      auto_deliver: !!r.auto_deliver, image_url: r.image_url || '', fee_amount: r.fee_amount || '',
+      destinations: (r.destinations || []).map(d => String(d.id))
     } : blank();
     st.msg = ''; st.err = ''; renderApp();
   };
@@ -1131,6 +1140,7 @@ const RewardBank = () => {
       inventory_cap: d.inventory_cap === '' ? null : Number(d.inventory_cap),
       points_price: d.points_price === '' ? null : Number(d.points_price)
     };
+    if (isTravel(d)) body.destinations = d.destinations || [];
     try {
       if (d.id) await API.patch('/rewards/' + d.id, body);
       else await API.post('/rewards', body);
@@ -1191,6 +1201,14 @@ const RewardBank = () => {
     renderApp();
   };
 
+  // Toggle one destination in a travel reward's curated set (the customer picks one of them).
+  const toggleDest = (id, on) => {
+    const set = new Set((st.draft && st.draft.destinations) || []);
+    if (on) set.add(String(id)); else set.delete(String(id));
+    st.draft.destinations = Array.from(set);
+    renderApp();
+  };
+
   const removeImage = async () => {
     if (!st.draft || !st.draft.id) return;
     st.busy = 'img'; st.err = ''; st.msg = ''; renderApp();
@@ -1214,10 +1232,22 @@ const RewardBank = () => {
           : 'Send the test email to which address?'), '') || '';
       if (!dry && !to.trim()) return;
     }
+    let destination_id = '';
+    if (isTravel(r)) {
+      const dests = (r.destinations || []);
+      if (!dests.length) { st.err = 'This travel incentive has no destination set — edit it and tick one first.'; renderApp(); return; }
+      const list = dests.map((d, i) => (i + 1) + ': ' + d.label).join('\n');
+      const pick = window.prompt('Which destination does this test travel incentive go to?\n' + list + '\n(type the number)', '1');
+      const n = parseInt(pick, 10);
+      const chosen = dests[n - 1] || dests.find(d => String(d.id) === String(pick));
+      if (!chosen) return;
+      destination_id = String(chosen.id);
+    }
     st.busy = (dry ? 'preview-' : 'test-') + r.id; st.err = ''; st.msg = ''; st.preview = null; renderApp();
     try {
       const body = {};
       if (to.trim()) body.to = to.trim();
+      if (destination_id) body.destination_id = destination_id;
       if (dry) body.dry_run = true;
       const out = await API.post('/rewards/' + r.id + '/test', body);
       if (dry && out && out.dry_run) {
@@ -1440,6 +1470,22 @@ const RewardBank = () => {
           <input class="input" placeholder="Exact fee text shown at redemption, e.g. Taxes and Fees" value=${st.draft.fee_amount} onInput=${e => { st.draft.fee_amount = e.target.value; }} />
         </div>
       </div>
+      ${isTravel(st.draft) && html`<div class="mt-3" style="border:1px solid #e2e8f0;border-radius:8px;padding:10px">
+        <div class="text-xs font-semibold mb-1 text-gray-600">Destinations this travel incentive offers — the customer picks ONE</div>
+        ${st.catalogue && st.catalogue.count
+          ? html`<div class="text-xs text-gray-500 mb-2">${st.catalogue.count} destinations from Marketing Boost${st.catalogue.note ? ' · ' + st.catalogue.note : ''}. Tick every place this reward may send a winner to.</div>
+            <div style="max-height:240px;overflow:auto;border-top:1px solid #f1f5f9;padding-top:6px">
+              ${Object.keys(st.catalogue.countries || {}).sort().map(country => html`<div class="mb-2">
+                <div class="text-xs font-semibold text-gray-700" style="padding:2px 0">${country}</div>
+                ${(st.catalogue.countries[country] || []).map(cd => html`<label class="flex items-center gap-2 text-sm" style="padding:2px 0">
+                  <input type="checkbox" checked=${(st.draft.destinations || []).indexOf(String(cd.id)) >= 0}
+                         onChange=${e => toggleDest(cd.id, e.target.checked)} />
+                  <span>${cd.label}${cd.status === 'Active' ? '' : ' · inactive'}</span>
+                </label>`)}
+              </div>`)}
+            </div>`
+          : html`<div class="text-xs text-gray-500">The destination list loads from Marketing Boost for portfolio accounts — it is unavailable right now, so you cannot change the set here.</div>`}
+      </div>`}
       <div class="flex items-center gap-2 flex-wrap mt-2">
         <span class="text-xs text-gray-500">Pick a saved message:</span>
         <select class="border rounded px-2 py-1 text-xs" value=${st.pickMsg} onChange=${e => { st.pickMsg = e.target.value; renderApp(); }}>
@@ -1504,7 +1550,7 @@ const RewardBank = () => {
           <td class="text-sm">${rbMoney(r.value_cents)}</td>
           <td class="text-sm">${r.fee_amount ? r.fee_amount : '—'}</td>
           <td class="text-sm">${r.points_price == null ? '—' : r.points_price}</td>
-          <td class="text-sm">${rbDeliveryText(r)}</td>
+          <td class="text-sm">${rbDeliveryText(r)}${r.destinations && r.destinations.length ? html`<div class="text-xs text-gray-500">${r.destinations.map(d => d.label).join(' · ')}</div>` : ''}</td>
           <td class="text-sm">${r.inventory_cap == null ? 'unlimited' : r.inventory_used + ' / ' + r.inventory_cap}</td>
           <td class="text-sm">${r.auto_deliver ? 'yes' : 'asks first'}</td>
           <td class="text-sm">${r.is_active ? 'on' : 'off'}</td>

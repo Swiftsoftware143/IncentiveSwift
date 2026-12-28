@@ -49,6 +49,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{FromRow, Row};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 pub fn router(state: AppState) -> Router<AppState> {
@@ -63,6 +64,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/tiers", get(list_tiers).post(attach_tier))
         .route("/terms", get(terms::list_terms))
         .route("/terms/:type", put(terms::put_terms))
+        .route("/destinations", get(list_destinations))
         .route(
             "/:id/image",
             post(terms::upload_reward_image).delete(terms::delete_reward_image),
@@ -169,6 +171,160 @@ async fn reward_row(
     .ok_or_else(|| AppError::NotFound("Reward not found".into()))
 }
 
+/// One destination from the catalogue, rendered for a picker / reward edit. US destinations already
+/// carry the state ("Las Vegas, NV"); international ones read "City, Country" so the city reads
+/// without geography homework.
+pub(crate) fn destination_json(r: &sqlx::postgres::PgRow) -> Value {
+    let id: String = r.get("destination_id");
+    let name: String = r.get("destination_name");
+    let country: String = r.get("country_name");
+    let label = if country.eq_ignore_ascii_case("United States") {
+        name.clone()
+    } else {
+        format!("{name}, {country}")
+    };
+    json!({
+        "id": id,
+        "city": name,
+        "country": country,
+        "label": label,
+        "status": r.get::<String, _>("status"),
+        "days": r.get::<Option<i32>, _>("days"),
+        "nights": r.get::<Option<String>, _>("nights"),
+        "nightly_fee": r.get::<Option<f64>, _>("nightly_fee"),
+        "total_fee": r.get::<Option<f64>, _>("total_fee"),
+    })
+}
+
+/// A reward's curated destination set (travel incentives). Empty for every other reward.
+pub(crate) async fn reward_destinations(pool: &sqlx::PgPool, reward_id: Uuid) -> Vec<Value> {
+    let rows = sqlx::query(
+        "SELECT td.destination_id, td.destination_name, td.country_name, td.status, td.days, \
+                td.nights, td.nightly_fee::float8 AS nightly_fee, td.total_fee::float8 AS total_fee \
+         FROM reward_travel_destinations rtd \
+         JOIN travel_destinations td ON td.destination_id = rtd.destination_id \
+         WHERE rtd.reward_id = $1 ORDER BY td.country_name, td.destination_name",
+    )
+    .bind(reward_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    rows.iter().map(destination_json).collect()
+}
+
+/// Replace a reward's curated destination set with the given ids (validated against the
+/// catalogue). An empty list clears the set. Only catalogue ids are stored — an invented id is
+/// refused, never persisted.
+async fn set_reward_destinations(
+    state: &AppState,
+    reward_id: Uuid,
+    destination_ids: &[String],
+) -> Result<(), AppError> {
+    let ids: Vec<String> = destination_ids
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !ids.is_empty() {
+        let found: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM travel_destinations WHERE destination_id = ANY($1)",
+        )
+        .bind(&ids)
+        .fetch_one(&state.db)
+        .await?;
+        if found != ids.len() as i64 {
+            return Err(AppError::BadRequest(
+                "One of those destinations is not in the catalogue — refresh the list and try again."
+                    .into(),
+            ));
+        }
+    }
+    let mut tx = state.db.begin().await?;
+    sqlx::query("DELETE FROM reward_travel_destinations WHERE reward_id = $1")
+        .bind(reward_id)
+        .execute(&mut *tx)
+        .await?;
+    for did in &ids {
+        sqlx::query(
+            "INSERT INTO reward_travel_destinations (reward_id, destination_id) \
+             VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        )
+        .bind(reward_id)
+        .bind(did)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// GET /api/v1/rewards/destinations — the Marketing Boost destination catalogue for the travel
+/// picker. Portfolio accounts only (the same 403 sentence the create/edit/send doors use). The
+/// catalogue is refreshed from the provider when it is empty or older than a day; a refresh that
+/// fails (no key / provider down) still serves what is stored, with a note.
+pub async fn list_destinations(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+) -> ApiResult<Json<Value>> {
+    let tid = tenant(&claims)?;
+    ensure_marketing_boost_portfolio(&state, tid, "marketing_boost").await?;
+
+    let row =
+        sqlx::query("SELECT COUNT(*) AS n, max(updated_at) AS newest FROM travel_destinations")
+            .fetch_one(&state.db)
+            .await?;
+    let count: i64 = row.get("n");
+    let newest: Option<chrono::DateTime<chrono::Utc>> = row.get("newest");
+    let stale = count == 0
+        || newest.map_or(true, |n| {
+            n < chrono::Utc::now() - chrono::Duration::hours(24)
+        });
+    let mut note: Option<String> = None;
+    let mut refreshed = false;
+    if stale {
+        match marketing_boost::refresh_destinations(&state, tid).await {
+            Ok(n) => {
+                refreshed = true;
+                note = Some(format!("refreshed {n} destinations from Marketing Boost"));
+            }
+            Err(e) => note = Some(format!("refresh skipped: {e}")),
+        }
+    }
+
+    let rows = sqlx::query(
+        "SELECT destination_id, destination_name, country_name, status, days, nights, \
+                nightly_fee::float8 AS nightly_fee, total_fee::float8 AS total_fee \
+         FROM travel_destinations ORDER BY country_name, destination_name",
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    let mut countries: serde_json::Map<String, Value> = serde_json::Map::new();
+    let mut flat = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let d = destination_json(row);
+        let country = d
+            .get("country")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        countries
+            .entry(country)
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .unwrap()
+            .push(d.clone());
+        flat.push(d);
+    }
+    Ok(Json(json!({
+        "refreshed": refreshed,
+        "note": note,
+        "count": flat.len(),
+        "destinations": flat,
+        "countries": countries,
+    })))
+}
+
 // ---------------------------------------------------------------------------
 // Bank
 // ---------------------------------------------------------------------------
@@ -202,7 +358,39 @@ pub async fn list_rewards(
     .bind(tid)
     .fetch_all(&state.db)
     .await?;
-    let rewards: Vec<Value> = rows.iter().map(reward_json).collect();
+    let mut rewards: Vec<Value> = rows.iter().map(reward_json).collect();
+
+    // Every travel reward's own curated destination set, attached in one query so the editor and
+    // the bank both read it. A card/voucher reward has none.
+    let dest_rows = sqlx::query(
+        "SELECT rtd.reward_id, td.destination_id, td.destination_name, td.country_name, \
+                td.status, td.days, td.nights, td.nightly_fee::float8 AS nightly_fee, \
+                td.total_fee::float8 AS total_fee \
+         FROM reward_travel_destinations rtd \
+         JOIN travel_destinations td ON td.destination_id = rtd.destination_id \
+         JOIN rewards r ON r.id = rtd.reward_id \
+         WHERE r.account_id = $1 ORDER BY td.country_name, td.destination_name",
+    )
+    .bind(tid)
+    .fetch_all(&state.db)
+    .await?;
+    let mut dest_map: HashMap<Uuid, Vec<Value>> = HashMap::new();
+    for row in &dest_rows {
+        let rid: Uuid = row.get("reward_id");
+        dest_map.entry(rid).or_default().push(destination_json(row));
+    }
+    for r in rewards.iter_mut() {
+        if let Some(id) = r
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|s| Uuid::parse_str(s).ok())
+        {
+            if let Some(dests) = dest_map.get(&id) {
+                r["destinations"] = json!(dests);
+            }
+        }
+    }
+
     let account_name: String =
         sqlx::query_scalar("SELECT COALESCE(name, email) FROM accounts WHERE id = $1")
             .bind(tid)
@@ -227,8 +415,17 @@ pub async fn list_rewards(
                 .unwrap_or(false)
         })
         .count();
+    let travel = rewards
+        .iter()
+        .filter(|r| {
+            r.get("name")
+                .and_then(|n| n.as_str())
+                .map(|n| terms::reward_type_of(n) == Some("vacation_incentive"))
+                .unwrap_or(false)
+        })
+        .count();
     let account_line = format!(
-        "{account_name} — {} rewards ({hotel} hotel, {dining} dining)",
+        "{account_name} — {} rewards ({hotel} hotel, {dining} dining, {travel} travel)",
         rewards.len()
     );
 
@@ -265,7 +462,7 @@ pub async fn list_rewards(
         "account": { "id": tid, "name": account_name },
         "account_line": account_line,
         "reward_count": rewards.len(),
-        "counts": { "hotel": hotel, "dining": dining },
+        "counts": { "hotel": hotel, "dining": dining, "travel": travel },
         "threshold_cents": threshold,
         "threshold_sentence": crate::rewards::threshold_sentence(threshold),
         "pending_approvals": pending,
@@ -310,6 +507,17 @@ pub const STANDARD_REWARDS: [(&str, i32); 8] = [
     ("Dining Voucher — $200", 20_000),
 ];
 
+/// The three travel incentives every portfolio account's bank starts with (David 2026-12-28):
+/// Las Vegas (domestic), Nashville (second domestic), and Cancún, Mexico (international). Each is
+/// one destination id from the Marketing Boost catalogue (one destination per voucher). The fee
+/// amount is LEFT EMPTY — the provider sets the taxes-and-fees per destination at activation and
+/// David will give the figures later; the field stays editable and shown in the console.
+pub const TRAVEL_REWARDS: [(&str, &str); 3] = [
+    ("Travel Incentive — Las Vegas, NV", "41"),
+    ("Travel Incentive — Nashville, TN", "5355"),
+    ("Travel Incentive — Cancún, Mexico", "10"),
+];
+
 /// Give an ACCOUNT its eight standard rewards if it has not got them. Safe to call on every read.
 /// The bank is account-scoped (David, 2026-12-12): only a portfolio account — one with the
 /// Marketing Boost connection — gets the standard set, once, shared by every workspace inside it.
@@ -339,6 +547,41 @@ pub async fn seed_standard(state: &AppState, tid: Uuid) -> Result<(), AppError> 
         .bind(cents)
         .execute(&state.db)
         .await?;
+    }
+    // The three travel incentives: same account-scoped bank, seeded once per portfolio account.
+    // Each carries ONE destination id (its own curated set) and an EMPTY fee_amount — no dollar
+    // figure is invented here; the provider sets taxes-and-fees per destination and David will
+    // give the figures later.
+    for (name, destination_id) in TRAVEL_REWARDS {
+        sqlx::query(
+            "INSERT INTO rewards (tenant_id, account_id, name, kind, value_cents, delivery_kind, \
+                                  auto_deliver, fee_amount) \
+             VALUES ($1, $1, $2, 'certificate', 0, 'marketing_boost', true, NULL) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(tid)
+        .bind(name)
+        .execute(&state.db)
+        .await?;
+        // Attach the reward's own destination set (the trigger fills tenant_id from the parent
+        // reward row, exactly like reward_images). A re-run only fills a missing link.
+        let reward_id: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM rewards WHERE account_id = $1 AND lower(name) = lower($2)",
+        )
+        .bind(tid)
+        .bind(name)
+        .fetch_optional(&state.db)
+        .await?;
+        if let Some(reward_id) = reward_id {
+            sqlx::query(
+                "INSERT INTO reward_travel_destinations (reward_id, destination_id) \
+                 VALUES ($1, $2) ON CONFLICT DO NOTHING",
+            )
+            .bind(reward_id)
+            .bind(destination_id)
+            .execute(&state.db)
+            .await?;
+        }
     }
     seed_standard_artwork(state, tid).await?;
     Ok(())
@@ -430,6 +673,10 @@ pub struct RewardInput {
     pub points_price: Option<Option<i64>>,
     pub auto_deliver: Option<bool>,
     pub is_active: Option<bool>,
+    /// Travel incentives: the curated destination ids this reward offers (the customer picks one).
+    /// `None` = leave the set alone (PATCH); `Some(list)` = replace it with exactly this list.
+    #[serde(default)]
+    pub destinations: Option<Vec<String>>,
 }
 
 fn blank_to_none(v: &Option<String>) -> Option<String> {
@@ -587,8 +834,13 @@ pub async fn create_reward(
     .fetch_one(&state.db)
     .await?;
 
+    if let Some(dests) = body.destinations.as_deref() {
+        set_reward_destinations(&state, id, dests).await?;
+    }
     let row = reward_row(&state, tid, id).await?;
-    Ok(Json(json!({ "reward": reward_json(&row) })))
+    let mut reward = reward_json(&row);
+    reward["destinations"] = json!(reward_destinations(&state.db, id).await);
+    Ok(Json(json!({ "reward": reward })))
 }
 
 /// PATCH /api/v1/rewards/:id — edit a reward. Absent fields are left alone.
@@ -693,8 +945,13 @@ pub async fn update_reward(
     .execute(&state.db)
     .await?;
 
+    if let Some(dests) = body.destinations.as_deref() {
+        set_reward_destinations(&state, id, dests).await?;
+    }
     let row = reward_row(&state, tid, id).await?;
-    Ok(Json(json!({ "reward": reward_json(&row) })))
+    let mut reward = reward_json(&row);
+    reward["destinations"] = json!(reward_destinations(&state.db, id).await);
+    Ok(Json(json!({ "reward": reward })))
 }
 
 /// DELETE /api/v1/rewards/:id — delete it if it has no history; otherwise deactivate it.
@@ -1039,6 +1296,9 @@ pub struct TestInput {
     /// Preview only — render the message and the payload, make no provider or mail call.
     #[serde(default)]
     pub dry_run: bool,
+    /// Travel incentives only: the destination id the send is for (one per voucher).
+    #[serde(default)]
+    pub destination_id: Option<String>,
 }
 
 /// POST /api/v1/rewards/:id/test — the SAME arm that a win takes, run once for real
@@ -1051,15 +1311,26 @@ pub async fn test_delivery(
 ) -> ApiResult<Json<Value>> {
     let tid = tenant(&claims)?;
     reward_row(&state, tid, id).await?;
-    let (to, dry_run) = body
+    let (to, dry_run, destination_id) = body
         .map(|Json(b)| {
             (
                 b.to.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
                 b.dry_run,
+                b.destination_id
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
             )
         })
-        .unwrap_or((None, false));
-    let result = delivery::send_test(&state, tid, id, to.as_deref(), dry_run).await?;
+        .unwrap_or((None, false, None));
+    let result = delivery::send_test(
+        &state,
+        tid,
+        id,
+        to.as_deref(),
+        dry_run,
+        destination_id.as_deref(),
+    )
+    .await?;
     Ok(Json(result))
 }
 

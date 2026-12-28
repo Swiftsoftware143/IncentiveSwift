@@ -167,6 +167,8 @@ LEVEL2 = {
     "campaign_referral_friends": ("referral_id", "campaign_referrals"),
     # Added 2026-12-15 (is68): a reward's image hangs off the reward row, which carries tenant_id.
     "reward_images": ("reward_id", "rewards"),
+    # Added 2026-12-28 (is93): a travel reward's curated destination set hangs off the reward row.
+    "reward_travel_destinations": ("reward_id", "rewards"),
 }
 
 # Tables that ALREADY carry tenant_id and therefore only need RLS + a policy.
@@ -200,6 +202,7 @@ GLOBAL = {
     "integration_catalogue": "the Integration Center's provider catalogue — the five connectable providers, platform-wide",
     "reward_terms": "shared per-reward-type terms + FAQ copy (one document per reward type, platform-wide sample; per-account overrides live in legal_defaults)",
     "reward_fee_defaults": "platform fee schedule for the eight standard rewards, read by seed_standard only; no owner column, no customer rows",
+    "travel_destinations": "Marketing Boost vacation destination catalogue, refreshed at runtime (is93); platform data, no tenant column",
     "features": "feature catalogue",
     "tier_features": "plan catalogue join",
     "plans": "public price list",

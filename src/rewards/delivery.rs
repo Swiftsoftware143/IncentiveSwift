@@ -63,6 +63,8 @@ struct Job {
     delivery_subject: Option<String>,
     delivery_body: Option<String>,
     claim_link_path: Option<String>,
+    /// The winner's chosen destination id (travel incentives only). NULL until the winner picks.
+    destination_id: Option<String>,
 }
 
 fn job_from_row(r: &sqlx::postgres::PgRow) -> Job {
@@ -85,6 +87,7 @@ fn job_from_row(r: &sqlx::postgres::PgRow) -> Job {
         delivery_subject: r.get("delivery_subject"),
         delivery_body: r.get("delivery_body"),
         claim_link_path: r.get("claim_link_path"),
+        destination_id: r.get("destination_id"),
     }
 }
 
@@ -197,6 +200,8 @@ pub async fn issue(
                 "reward_type": surface["reward_type"],
                 "custom_message": surface["custom_message"],
                 "image_url": surface["image_url"],
+                "fee_amount": surface["fee_amount"],
+                "destinations": surface["destinations"],
                 "terms": surface["terms"],
                 "faqs": surface["faqs"],
             }));
@@ -244,6 +249,8 @@ pub async fn issue(
             "reward_type": surface["reward_type"],
             "custom_message": surface["custom_message"],
             "image_url": surface["image_url"],
+            "fee_amount": surface["fee_amount"],
+            "destinations": surface["destinations"],
             "terms": surface["terms"],
             "faqs": surface["faqs"],
         }));
@@ -255,8 +262,14 @@ pub async fn issue(
             .fetch_one(&mut *tx)
             .await?;
     let requires_approval = !auto_deliver || (threshold > 0 && value_cents > threshold);
+    // A travel win parks until the winner picks a destination (one per voucher) — it must never be
+    // sent without one, so it never enters 'queued' and the worker never burns a retry on it.
+    let is_travel = super::marketing_boost::classify(&reward_name)
+        == Some(super::marketing_boost::CardType::Travel);
     let status = if requires_approval {
         "awaiting_approval"
+    } else if is_travel {
+        "awaiting_destination"
     } else {
         "queued"
     };
@@ -301,6 +314,8 @@ pub async fn issue(
             "reward_type": surface["reward_type"],
             "custom_message": surface["custom_message"],
             "image_url": surface["image_url"],
+            "fee_amount": surface["fee_amount"],
+            "destinations": surface["destinations"],
             "terms": surface["terms"],
             "faqs": surface["faqs"],
         }));
@@ -328,6 +343,8 @@ pub async fn issue(
         "reward_type": surface["reward_type"],
         "custom_message": surface["custom_message"],
         "image_url": surface["image_url"],
+        "fee_amount": surface["fee_amount"],
+        "destinations": surface["destinations"],
         "terms": surface["terms"],
         "faqs": surface["faqs"],
     }))
@@ -517,7 +534,8 @@ pub async fn claim_and_send(state: &AppState, id: Uuid) -> Result<(), AppError> 
         "SELECT d.id, d.tenant_id, d.workspace_id, d.reward_id, d.campaign_id, \
          d.contact_id, d.value_cents, d.code, d.recipient_email, d.attempts, \
          r.name AS reward_name, r.kind, r.delivery_kind, r.delivery_integration_id, \
-         r.delivery_template_id, r.delivery_subject, r.delivery_body, r.claim_link_path \
+         r.delivery_template_id, r.delivery_subject, r.delivery_body, r.claim_link_path, \
+         d.destination_id \
          FROM reward_deliveries d JOIN rewards r ON r.id = d.reward_id \
          WHERE d.id = $1",
     )
@@ -706,6 +724,28 @@ async fn send_job(state: &AppState, job: &Job) -> Result<SendOk, AppError> {
             // The portfolio gate already ran above; the connector then refuses cleanly if there
             // is no key yet, and records the provider outcome on the win row. On success the row
             // says "sent to Dining Advantage" / "sent to RedeemVacations" — never "delivered".
+            // A travel win parks until the winner picks a destination: it must never be sent
+            // without one, and the worker must not burn retries on it.
+            if super::marketing_boost::classify(&job.reward_name)
+                == Some(super::marketing_boost::CardType::Travel)
+                && job
+                    .destination_id
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .is_empty()
+            {
+                return Ok(SendOk {
+                    status: "awaiting_destination".into(),
+                    claim_url: None,
+                    rendered: json!({
+                        "delivery_kind": "marketing_boost",
+                        "card_type": "travel",
+                        "reward_name": job.reward_name,
+                        "provider_outcome": "waiting for the winner's destination",
+                    }),
+                });
+            }
             let outcome = super::marketing_boost::deliver(
                 state,
                 job.tenant_id,
@@ -714,6 +754,7 @@ async fn send_job(state: &AppState, job: &Job) -> Result<SendOk, AppError> {
                 job.contact_id,
                 job.recipient_email.as_deref(),
                 job.campaign_id,
+                job.destination_id.as_deref(),
             )
             .await?;
             Ok(SendOk {
@@ -1009,6 +1050,7 @@ pub async fn send_test(
     reward_id: Uuid,
     to: Option<&str>,
     dry_run: bool,
+    destination_id: Option<&str>,
 ) -> Result<Value, AppError> {
     let r = sqlx::query(
         "SELECT id, name, kind, value_cents, delivery_kind, \
@@ -1049,6 +1091,7 @@ pub async fn send_test(
         delivery_subject: r.get("delivery_subject"),
         delivery_body: r.get("delivery_body"),
         claim_link_path: r.get("claim_link_path"),
+        destination_id: destination_id.map(|s| s.to_string()),
     };
     if job.delivery_kind == "email" && job.recipient_email.is_none() && !dry_run {
         return Err(AppError::BadRequest(
@@ -1135,6 +1178,7 @@ async fn preview_job(state: &AppState, job: &Job) -> Result<Value, AppError> {
                 &job.reward_name,
                 job.value_cents,
                 job.recipient_email.as_deref(),
+                job.destination_id.as_deref(),
             )
             .await?;
         }

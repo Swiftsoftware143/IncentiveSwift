@@ -902,6 +902,27 @@ label.opt:hover{border-color:var(--brand)}
         if (rb.fee_amount) {
           html += '<div style="font-size:13px;color:#334155;margin-bottom:6px">Amount due at redemption: <strong>' + escapeHtml(rb.fee_amount) + '</strong></div>';
         }
+        // Travel incentive: the winner picks ONE destination from this reward's curated set
+        // (country -> city). One destination per voucher — a second is a second reward.
+        var rbDests = rb.destinations || [];
+        if (rbDests.length) {
+          var byCountry = {};
+          for (var di = 0; di < rbDests.length; di++) {
+            var dd = rbDests[di];
+            (byCountry[dd.country || 'Other'] = byCountry[dd.country || 'Other'] || []).push(dd);
+          }
+          html += '<div style="font-size:13px;font-weight:600;color:#0f172a;margin-bottom:4px">Where would you like to go?</div>';
+          html += '<select id="destSelect" style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:6px">';
+          html += '<option value="">Choose your destination…</option>';
+          Object.keys(byCountry).sort().forEach(function (country) {
+            html += '<optgroup label="' + escapeHtml(country) + '">';
+            byCountry[country].forEach(function (dd) {
+              html += '<option value="' + escapeHtml(dd.id) + '">' + escapeHtml(dd.label) + '</option>';
+            });
+            html += '</optgroup>';
+          });
+          html += '</select>';
+        }
         if (rterms.requires_acknowledgement && rterms.acknowledgement) {
           html += '<label style="display:flex;gap:8px;align-items:flex-start;font-size:12px;color:#334155;margin-bottom:6px"><input type="checkbox" id="ackBox" style="margin-top:2px"> <span>' + escapeHtml(rterms.acknowledgement) + '</span></label>';
         }
@@ -1001,12 +1022,16 @@ label.opt:hover{border-color:var(--brand)}
     var msg = document.getElementById('claimMsg');
     var ack = document.getElementById('ackBox');
     var fee = document.getElementById('feeBox');
+    var dest = document.getElementById('destSelect');
     var acknowledged = ack ? ack.checked : true;
     var pay = fee ? fee.checked : false;
+    var destination_id = dest && dest.value ? dest.value : null;
+    var body = { acknowledged: acknowledged, pay_activation_fee: pay };
+    if (destination_id) body.destination_id = destination_id;
     fetch(window.location.origin + '/api/v1/reward-claim/' + encodeURIComponent(pc.code), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ acknowledged: acknowledged, pay_activation_fee: pay })
+      body: JSON.stringify(body)
     }).then(function (r) {
       return r.json().then(function (d) { return { ok: r.ok, d: d }; }).catch(function () { return { ok: r.ok, d: {} }; });
     }).then(function (res) {
