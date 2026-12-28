@@ -388,8 +388,8 @@ pub async fn reward_surface(
     // The account this reward belongs to, and the flag that chooses how the terms are presented
     // (portfolio/admin link to the served legal page; every other account opens a modal). Both are
     // read from the row, never from a list of names — a new portfolio account picks it up for free.
-    let account_row: Option<(Uuid, bool, Option<String>)> = sqlx::query_as(
-        "SELECT a.id, a.is_portfolio, r.fee_amount \
+    let account_row: Option<(Uuid, bool, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT a.id, a.is_portfolio, r.fee_amount, r.destination_label \
            FROM rewards r JOIN accounts a ON a.id = r.account_id \
           WHERE r.id = $1",
     )
@@ -398,9 +398,9 @@ pub async fn reward_surface(
     .await
     .ok()
     .flatten();
-    let (account_id, is_portfolio, fee_amount) = match account_row {
-        Some((aid, p, f)) => (Some(aid), p, f),
-        None => (None, false, None),
+    let (account_id, is_portfolio, fee_amount, destination_label) = match account_row {
+        Some((aid, p, f, l)) => (Some(aid), p, f, l),
+        None => (None, false, None, None),
     };
     // A reward's custom message stores a TOKEN (`{{terms}}` / `{{legal}}`), never a pasted copy:
     // the server resolves it here, at render time, for THIS reward's type.
@@ -422,6 +422,7 @@ pub async fn reward_surface(
         "image_url": null,
         "is_portfolio": is_portfolio,
         "fee_amount": fee_amount.clone().filter(|s| !s.trim().is_empty()),
+        "destination_label": destination_label.clone().filter(|s| !s.trim().is_empty()),
         "destinations": crate::rewards::reward_destinations(pool, reward_id).await,
         "terms": null,
         "faqs": [],

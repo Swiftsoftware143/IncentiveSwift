@@ -1107,7 +1107,7 @@ const RewardBank = () => {
     id: '', name: '', kind: 'certificate', value: '', delivery_kind: 'none',
     delivery_integration_id: '', delivery_subject: '', delivery_body: '',
     inventory_cap: '', points_price: '', auto_deliver: true, image_url: '', fee_amount: '',
-    destinations: []
+    destination_label: '', destinations: []
   });
 
   const edit = (r) => {
@@ -1118,7 +1118,7 @@ const RewardBank = () => {
       inventory_cap: r.inventory_cap == null ? '' : String(r.inventory_cap),
       points_price: r.points_price == null ? '' : String(r.points_price),
       auto_deliver: !!r.auto_deliver, image_url: r.image_url || '', fee_amount: r.fee_amount || '',
-      destinations: (r.destinations || []).map(d => String(d.id))
+      destination_label: r.destination_label || '', destinations: (r.destinations || []).map(d => String(d.id))
     } : blank();
     st.msg = ''; st.err = ''; renderApp();
   };
@@ -1140,7 +1140,10 @@ const RewardBank = () => {
       inventory_cap: d.inventory_cap === '' ? null : Number(d.inventory_cap),
       points_price: d.points_price === '' ? null : Number(d.points_price)
     };
-    if (isTravel(d)) body.destinations = d.destinations || [];
+    if (isTravel(d)) {
+      body.destinations = d.destinations || [];
+      body.destination_label = d.destination_label || '';
+    }
     try {
       if (d.id) await API.patch('/rewards/' + d.id, body);
       else await API.post('/rewards', body);
@@ -1471,9 +1474,13 @@ const RewardBank = () => {
         </div>
       </div>
       ${isTravel(st.draft) && html`<div class="mt-3" style="border:1px solid #e2e8f0;border-radius:8px;padding:10px">
-        <div class="text-xs font-semibold mb-1 text-gray-600">Destinations this travel incentive offers — the customer picks ONE</div>
+        <div class="text-xs font-semibold mb-1 text-gray-600">Complimentary stay — destination (stays)</div>
+        <div>
+          <label class="text-xs font-medium block mb-1 text-gray-500">Destination label (optional)</label>
+          <input class="input" placeholder="e.g. Orlando resorts" value=${st.draft.destination_label || ''} onInput=${e => { st.draft.destination_label = e.target.value; }} />
+        </div>
         ${st.catalogue && st.catalogue.count
-          ? html`<div class="text-xs text-gray-500 mb-2">${st.catalogue.count} destinations from Marketing Boost${st.catalogue.note ? ' · ' + st.catalogue.note : ''}. Tick every place this reward may send a winner to.</div>
+          ? html`<div class="text-xs text-gray-500 mb-2 mt-2">${st.catalogue.count} destinations from Marketing Boost${st.catalogue.note ? ' · ' + st.catalogue.note : ''}. Tick every place this reward may send a winner to — the customer picks one.</div>
             <div style="max-height:240px;overflow:auto;border-top:1px solid #f1f5f9;padding-top:6px">
               ${Object.keys(st.catalogue.countries || {}).sort().map(country => html`<div class="mb-2">
                 <div class="text-xs font-semibold text-gray-700" style="padding:2px 0">${country}</div>
@@ -1484,7 +1491,7 @@ const RewardBank = () => {
                 </label>`)}
               </div>`)}
             </div>`
-          : html`<div class="text-xs text-gray-500">The destination list loads from Marketing Boost for portfolio accounts — it is unavailable right now, so you cannot change the set here.</div>`}
+          : html`<div class="text-xs text-gray-500 mt-2">The destination list loads from Marketing Boost for portfolio accounts — it is unavailable right now, so you cannot change the set here.</div>`}
       </div>`}
       <div class="flex items-center gap-2 flex-wrap mt-2">
         <span class="text-xs text-gray-500">Pick a saved message:</span>

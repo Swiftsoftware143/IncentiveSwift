@@ -63,6 +63,11 @@ COMMENT ON TABLE public.reward_travel_destinations IS
 ALTER TABLE public.reward_deliveries
     ADD COLUMN IF NOT EXISTS destination_id text;
 
+-- 3b. An optional operator label for a travel reward's destination (Engine parity, David
+-- 2026-12-28): free text shown beside the destination, e.g. "Orlando resorts".
+ALTER TABLE public.rewards
+    ADD COLUMN IF NOT EXISTS destination_label text;
+
 -- 4. A travel win parks in 'awaiting_destination' until the winner picks a destination at claim
 --    time. Additive: the existing eight statuses keep working.
 ALTER TABLE public.reward_deliveries

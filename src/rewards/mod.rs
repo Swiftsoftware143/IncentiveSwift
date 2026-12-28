@@ -133,6 +133,7 @@ fn reward_json(r: &sqlx::postgres::PgRow) -> Value {
         "delivery_subject": r.get::<Option<String>, _>("delivery_subject"),
         "delivery_body": r.get::<Option<String>, _>("delivery_body"),
         "fee_amount": r.get::<Option<String>, _>("fee_amount"),
+        "destination_label": r.get::<Option<String>, _>("destination_label"),
         "claim_link_path": r.get::<Option<String>, _>("claim_link_path"),
         "inventory_cap": r.get::<Option<i32>, _>("inventory_cap"),
         "inventory_used": r.get::<i32, _>("inventory_used"),
@@ -156,7 +157,7 @@ async fn reward_row(
     sqlx::query(
         "SELECT r.id, r.account_id, r.name, r.kind, r.value_cents, r.points_price, r.delivery_kind, \
          r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
-         r.delivery_subject, r.delivery_body, r.fee_amount, r.claim_link_path, r.inventory_cap, r.inventory_used, \
+         r.delivery_subject, r.delivery_body, r.fee_amount, r.destination_label, r.claim_link_path, r.inventory_cap, r.inventory_used, \
          r.auto_deliver, r.is_active, r.created_at, \
          (ri.reward_id IS NOT NULL) AS has_image \
          FROM rewards r \
@@ -178,11 +179,9 @@ pub(crate) fn destination_json(r: &sqlx::postgres::PgRow) -> Value {
     let id: String = r.get("destination_id");
     let name: String = r.get("destination_name");
     let country: String = r.get("country_name");
-    let label = if country.eq_ignore_ascii_case("United States") {
-        name.clone()
-    } else {
-        format!("{name}, {country}")
-    };
+    // The Engine reward-bank wording David already approved: "Las Vegas, NV — United States",
+    // "Cancun — Mexico" — city first, country after an em dash (one label, always both).
+    let label = format!("{name} — {country}");
     json!({
         "id": id,
         "city": name,
@@ -220,11 +219,25 @@ async fn set_reward_destinations(
     reward_id: Uuid,
     destination_ids: &[String],
 ) -> Result<(), AppError> {
+    // A stay needs a destination (Engine parity, David 2026-12-28): a travel incentive that ends
+    // up with no destination is refused here, not left to fail at send time.
+    let (name, delivery_kind): (String, String) =
+        sqlx::query_as("SELECT name, delivery_kind FROM rewards WHERE id = $1")
+            .bind(reward_id)
+            .fetch_one(&state.db)
+            .await?;
+    let is_travel = marketing_boost::classify(&name) == Some(marketing_boost::CardType::Travel)
+        && delivery_kind == "marketing_boost";
     let ids: Vec<String> = destination_ids
         .iter()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
+    if is_travel && ids.is_empty() {
+        return Err(AppError::BadRequest(
+            "A travel incentive needs at least one destination — pick one from the list.".into(),
+        ));
+    }
     if !ids.is_empty() {
         let found: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM travel_destinations WHERE destination_id = ANY($1)",
@@ -347,7 +360,7 @@ pub async fn list_rewards(
     let rows = sqlx::query(
         "SELECT r.id, r.account_id, r.name, r.kind, r.value_cents, r.points_price, r.delivery_kind, \
          r.delivery_integration_id, it.name AS integration_name, r.delivery_template_id, \
-         r.delivery_subject, r.delivery_body, r.fee_amount, r.claim_link_path, r.inventory_cap, r.inventory_used, \
+         r.delivery_subject, r.delivery_body, r.fee_amount, r.destination_label, r.claim_link_path, r.inventory_cap, r.inventory_used, \
          r.auto_deliver, r.is_active, r.created_at, \
          (ri.reward_id IS NOT NULL) AS has_image \
          FROM rewards r \
@@ -677,6 +690,10 @@ pub struct RewardInput {
     /// `None` = leave the set alone (PATCH); `Some(list)` = replace it with exactly this list.
     #[serde(default)]
     pub destinations: Option<Vec<String>>,
+    /// Travel incentives: an optional free-text label shown beside the destination (e.g. "Orlando
+    /// resorts"). Empty clears it.
+    #[serde(default)]
+    pub destination_label: Option<String>,
 }
 
 fn blank_to_none(v: &Option<String>) -> Option<String> {
@@ -814,8 +831,8 @@ pub async fn create_reward(
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO rewards (tenant_id, account_id, name, kind, value_cents, delivery_kind, \
              delivery_integration_id, delivery_template_id, delivery_subject, delivery_body, \
-             claim_link_path, inventory_cap, auto_deliver, points_price, fee_amount) \
-         VALUES ($1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id",
+             claim_link_path, inventory_cap, auto_deliver, points_price, fee_amount, destination_label) \
+         VALUES ($1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id",
     )
     .bind(tid)
     .bind(&name)
@@ -831,6 +848,7 @@ pub async fn create_reward(
     .bind(body.auto_deliver.unwrap_or(true))
     .bind(points_price)
     .bind(blank_to_none(&body.fee_amount))
+    .bind(blank_to_none(&body.destination_label))
     .fetch_one(&state.db)
     .await?;
 
@@ -890,13 +908,20 @@ pub async fn update_reward(
         None => current.get::<Option<String>, _>("fee_amount"),
     };
 
+    // Destination label (travel incentives, optional): absent leaves the stored value alone; an
+    // explicit value (even empty) wins, so the editor can clear it.
+    let destination_label = match &body.destination_label {
+        Some(s) => blank_to_none(&Some(s.clone())),
+        None => current.get::<Option<String>, _>("destination_label"),
+    };
+
     sqlx::query(
         "UPDATE rewards SET name = $2, kind = $3, value_cents = $4, delivery_kind = $5, \
              delivery_integration_id = $6, delivery_template_id = $7, delivery_subject = $8, \
              delivery_body = $9, claim_link_path = $10, inventory_cap = $11, \
              auto_deliver = $12, is_active = $13, points_price = $14, fee_amount = $15, \
-             updated_at = now() \
-         WHERE id = $1 AND tenant_id = $16",
+             destination_label = $16, updated_at = now() \
+         WHERE id = $1 AND tenant_id = $17",
     )
     .bind(id)
     .bind(blank_to_none(&body.name).unwrap_or_else(|| current.get::<String, _>("name")))
@@ -941,6 +966,7 @@ pub async fn update_reward(
     )
     .bind(points_price)
     .bind(fee_amount)
+    .bind(destination_label)
     .bind(tid)
     .execute(&state.db)
     .await?;
