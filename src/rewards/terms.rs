@@ -772,6 +772,8 @@ pub async fn get_claim(
         "image_url": surface.get("image_url").cloned().unwrap_or(Value::Null),
         "is_portfolio": surface.get("is_portfolio").cloned().unwrap_or(json!(false)),
         "fee_amount": surface.get("fee_amount").cloned().unwrap_or(Value::Null),
+        "destination_label": surface.get("destination_label").cloned().unwrap_or(Value::Null),
+        "destinations": surface.get("destinations").cloned().unwrap_or_else(|| json!([])),
         "terms": surface.get("terms").cloned().unwrap_or(Value::Null),
         "faqs": surface.get("faqs").cloned().unwrap_or_else(|| json!([])),
     })))
