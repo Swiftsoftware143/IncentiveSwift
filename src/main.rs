@@ -792,6 +792,14 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
             "/api/v1/internal/portfolio-sync",
             post(handlers::portfolio_sync_handler::portfolio_sync_internal),
         )
+        // Account-scoped internal campaign list for a sibling app (kanban t_28ecf461). The
+        // credential is the connected account's OWN IncentiveSwift API key — `x-internal-key` or
+        // `Authorization: Bearer`, resolved to one account by the handler — never the shared
+        // internal key, which names no account.
+        .route(
+            "/api/v1/internal/campaigns",
+            get(handlers::internal_campaigns::list_internal_campaigns),
+        )
         // Loyalty V2 — Purchase Verification & Vouchers (public)
         // POST /api/v1/loyalty/generate-pin and POST /api/v1/loyalty/issue-voucher were RETIRED
         // here (kanban t_b209d263). Neither took an `AuthenticatedUser` and neither carried an

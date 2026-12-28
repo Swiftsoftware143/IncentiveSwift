@@ -23,6 +23,8 @@ pub mod branding_handler;
 pub mod contacts;
 pub mod email_templates_handler;
 pub mod integration_target_handler;
+/// Account-scoped internal campaign list for a sibling app (kanban t_28ecf461).
+pub mod internal_campaigns;
 pub mod plans_handler;
 pub mod portfolio_handler;
 pub mod portfolio_sync_handler;

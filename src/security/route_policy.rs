@@ -387,6 +387,13 @@ pub const PUBLIC_METHOD_ROUTES: &[(&str, &[Method])] = &[
     // One article WITH its body — the read behind the same served page. The write arms live on
     // other templates (`/api/v1/knowledge-base/:id`), which are deliberately absent from this list.
     ("/api/v1/knowledge-base/article/:slug", &[Method::GET]),
+    // The account-scoped internal campaign list for a sibling app (kanban t_28ecf461). Public for
+    // the GET only, and the door IS its own credential boundary: the handler resolves the
+    // connected account's own IncentiveSwift API key (`is_key_…`, presented as `x-internal-key` or
+    // as a Bearer) and refuses everything else itself — the shared `INTERNAL_SYNC_KEY` names no
+    // account and is refused there by name. The path stays out of `PUBLIC_ROUTES` so any write
+    // method is refused by `default_deny` before it can reach a handler.
+    ("/api/v1/internal/campaigns", &[Method::GET]),
 ];
 
 /// Is `path` (a concrete request path) one of the committed public templates?
@@ -1185,6 +1192,25 @@ mod tests {
                 "{entry:?} lists a WRITE method — a method-scoped entry may only carry a read"
             );
         }
+    }
+
+    /// The internal campaign list for a sibling app (kanban t_28ecf461) is its own credential
+    /// boundary: the middleware lets the READ through so the handler can resolve the account API
+    /// key from `x-internal-key`/Bearer itself, and every write method still meets `default_deny`.
+    #[test]
+    fn internal_campaigns_is_public_for_get_only_and_owned_by_its_handler() {
+        assert!(is_public_request(
+            &Method::GET,
+            "/api/v1/internal/campaigns"
+        ));
+        assert!(!is_public_request(
+            &Method::POST,
+            "/api/v1/internal/campaigns"
+        ));
+        assert!(
+            !is_public_route("/api/v1/internal/campaigns"),
+            "the path must not be method-blind public — its own handler judges the credential"
+        );
     }
 
     /// The knowledge base is ONE path carrying the participant read and the authoring write
