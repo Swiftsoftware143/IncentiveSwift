@@ -101,6 +101,13 @@ where
     tokio::spawn(service_scope(fut))
 }
 
+/// Test probe: is the CURRENT task in the service scope? `#[cfg(test)]` only — used to assert that
+/// a spawned flush task re-enters the scope (`email_queue` regression test, 2026-12-29).
+#[cfg(test)]
+pub(crate) fn in_service_scope() -> bool {
+    matches!(SCOPE.try_with(|s| *s), Ok(None))
+}
+
 /// Set the session variables for one connection. Called by the pool's `after_connect` (a connection
 /// sqlx has just created) AND `before_acquire` (a connection reused from the idle queue).
 pub async fn apply_scope(conn: &mut PgConnection) -> Result<(), sqlx::Error> {

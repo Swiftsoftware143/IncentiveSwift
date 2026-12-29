@@ -674,10 +674,17 @@ pub async fn process_due_emails(state: &AppState) -> usize {
             break;
         };
         let state = state.clone();
-        tasks.spawn(async move {
+        // THE SERVICE SCOPE MUST BE RE-ENTERED HERE. `JoinSet::spawn` is a `tokio::spawn`, and a
+        // tokio task-local does NOT propagate into a spawned task: without this wrapper the flush
+        // task runs in NO scope, so the pool's `apply_scope` hook fails the connection closed and
+        // every `UPDATE pending_emails …` inside `flush_account_batch` / `record_failure` matched
+        // 0 rows — the ticker re-dialled the SAME due rows every 30 s and never retired them
+        // (measured 2026-12-29: one pending row re-sent on consecutive ticks; 296 sends in an hour
+        // to one address in the Mailgun probation incident).
+        tasks.spawn(crate::db::scope::service_scope(async move {
             let _slot = slot;
             flush_account_batch(&state, batch).await
-        });
+        }));
     }
 
     let mut tick = BatchOutcome::default();
@@ -1021,6 +1028,34 @@ mod tick_fairness_tests {
                 && DUE_WINDOW_SQL.contains("send_at <= NOW()"),
             "the window reads only due `pending` rows (the retry policy is what re-arms them): \
              {DUE_WINDOW_SQL}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod service_scope_tests {
+    /// THE defect this guard closes (measured 2026-12-29): `JoinSet::spawn` is a `tokio::spawn`,
+    /// and a tokio task-local does NOT propagate into the spawned task. The flush future ran in NO
+    /// scope, the pool's `apply_scope` hook failed the connection closed, and every
+    /// `UPDATE pending_emails …` matched 0 rows — the ticker re-dialled the same due rows every
+    /// 30 s for ever (296 sends in one hour to one address in the Mailgun probation incident).
+    /// Wrapping the flush in `service_scope` is what makes its writes land.
+    #[tokio::test]
+    async fn a_spawned_flush_task_must_re_enter_the_service_scope() {
+        let mut bare: tokio::task::JoinSet<bool> = tokio::task::JoinSet::new();
+        bare.spawn(async { crate::db::scope::in_service_scope() });
+        assert!(
+            !bare.join_next().await.unwrap().unwrap(),
+            "tokio does not carry a task-local into a spawned task — the bare spawn is unscoped"
+        );
+
+        let mut wrapped: tokio::task::JoinSet<bool> = tokio::task::JoinSet::new();
+        wrapped.spawn(crate::db::scope::service_scope(async {
+            crate::db::scope::in_service_scope()
+        }));
+        assert!(
+            wrapped.join_next().await.unwrap().unwrap(),
+            "the flush task must enter the service scope (email_queue::process_due_emails)"
         );
     }
 }
