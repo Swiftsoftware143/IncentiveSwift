@@ -352,7 +352,7 @@ fn legal_page(slug: &str, title: &str, body: &str, tail: &str) -> String {
     );
     out.push_str("<style id=\"nova-chat-placement\">.ws-theme-toggle{right:16px!important;bottom:216px!important;z-index:900!important}@media (max-width:768px){.ws-theme-toggle{right:12px!important;bottom:250px!important}}#inline-guide-widget{bottom:172px!important}#ig-panel{bottom:228px!important}.container p,.container li,.container a{overflow-wrap:anywhere}</style>\n");
     out.push_str(
-        "<script src=\"https://agents.mcontrol.fyi/w/embed.js\" data-key=\"RrylOW4YOByW1lEtQJ2QUrwp\" async></script>\n",
+        "<script src=\"https://chat.swiftsoftware.net/w/embed.js\" data-key=\"RrylOW4YOByW1lEtQJ2QUrwp\" async></script>\n",
     );
     out.push_str("<script src=\"/nova-chat.js\" defer></script>\n");
     out.push_str("</head><body><div class=\"container\">\n<h1>");
@@ -921,7 +921,7 @@ mod tests {
         assert!(page.starts_with("<!DOCTYPE html><html lang=\"en\">\n<head>"));
         // Nova on the Swift Agent Hub rides on every legal page: this renderer is the only writer,
         // so the embed must come from the template, not a hand-edit of the served bytes.
-        assert!(page.contains(r#"<script src="https://agents.mcontrol.fyi/w/embed.js" data-key="RrylOW4YOByW1lEtQJ2QUrwp" async></script>"#));
+        assert!(page.contains(r#"<script src="https://chat.swiftsoftware.net/w/embed.js" data-key="RrylOW4YOByW1lEtQJ2QUrwp" async></script>"#));
         assert!(!page.contains("newoaks"));
         assert!(page.contains(r#"<script src="/nova-chat.js" defer></script>"#));
         // Legal prose carries long plain-text URLs: without overflow-wrap the phone layout viewport
