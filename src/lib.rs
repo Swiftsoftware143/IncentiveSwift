@@ -111,6 +111,9 @@ pub mod kiosk;
 pub mod library;
 mod lifecycle_emails;
 mod login_throttle;
+/// The shared Mailgun account cap guard (fleet rule 2026-12-29): the rolling-hour ceiling and the
+/// provider-STOP pause that keep one app from spending the account-wide 100/hour budget.
+pub mod mail_cap;
 /// The MCP door (10 read-only tools over the customer's own data, scoped to the account that owns
 /// the key). Declared here as well as in `main.rs` so the lib and bin carry the same module tree.
 pub mod mcp;

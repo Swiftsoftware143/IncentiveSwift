@@ -435,6 +435,39 @@ async fn record_failure(
     attempts: i32,
     err: &str,
 ) {
+    // FLEET MAILGUN ACCOUNT CAP (2026-12-29): a cap refusal is NOT the row's fault. A provider
+    // probation / hourly-cap answer records the STOP (mail_cap::pause) and the row is PARKED with
+    // its `attempts` counter untouched — an account-wide cap must never dead-letter queued mail,
+    // and the ticker must not keep dialling into it. Our own gate's refusal ("sender-paused:" /
+    // "hourly-send-cap:") parks the row the same way.
+    if crate::mail_cap::is_cap_deferral(err) {
+        if crate::mail_cap::is_provider_cap_refusal(err) {
+            crate::mail_cap::pause(&state.db, crate::mail_cap::cooldown_seconds(err), err).await;
+        }
+        let next_attempt_at = match crate::mail_cap::paused_until(&state.db).await {
+            Some(until) => until,
+            None => {
+                chrono::Utc::now()
+                    + chrono::Duration::seconds(crate::mail_cap::DEFAULT_COOLDOWN_SECS)
+            }
+        };
+        tracing::warn!(
+            email_id = %id,
+            account_id = %account_id,
+            template_type = %template_type,
+            retry_at = %next_attempt_at.to_rfc3339(),
+            "queued email deferred — provider account cap (attempts unchanged): {err}"
+        );
+        let _ =
+            sqlx::query("UPDATE pending_emails SET last_error = $2, send_at = $3 WHERE id = $1")
+                .bind(id)
+                .bind(err)
+                .bind(next_attempt_at)
+                .execute(&state.db)
+                .await;
+        return;
+    }
+
     let failures = attempts + 1;
     match disposition_after_failure(failures) {
         Disposition::Retry(backoff) => {
@@ -526,6 +559,13 @@ pub async fn flush_account_batch(state: &AppState, batch: AccountBatch) -> Batch
 }
 
 /// Queue an email to be sent at `send_at`.
+///
+/// DEDUPE (fleet Mailgun account cap rule, 2026-12-29): a row already `pending` for the same
+/// account + recipient + template IS that email — scheduling it again returns the existing row
+/// instead of queueing a second copy. Measured 2026-12-29: 296 identical `challenge_share` rows
+/// for one address sat in this table and the ticker drained them in one hour into the shared
+/// Mailgun account cap (147 bounces). A backlog this table can hold is bounded by the templates
+/// it carries, not by how often a caller asks.
 pub async fn schedule_email(
     pool: &PgPool,
     account_id: Uuid,
@@ -534,6 +574,21 @@ pub async fn schedule_email(
     vars: &Value,
     send_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<Uuid, String> {
+    let existing: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM pending_emails \
+          WHERE account_id = $1 AND to_email = $2 AND template_type = $3 AND status = 'pending' \
+          ORDER BY created_at ASC LIMIT 1",
+    )
+    .bind(account_id)
+    .bind(to_email)
+    .bind(template_type)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    if let Some(id) = existing {
+        return Ok(id);
+    }
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO pending_emails (id, account_id, to_email, template_type, vars, send_at, status)
@@ -578,6 +633,14 @@ LIMIT 100";
 /// this same query when its backoff elapses. `attempts` rides along so the failure arm can decide
 /// retry-vs-dead-letter without a second read.
 pub async fn process_due_emails(state: &AppState) -> usize {
+    // FLEET MAILGUN ACCOUNT CAP (2026-12-29): a recorded provider STOP (probation / hourly cap
+    // refusal) or this app's rolling-hour ceiling pauses the whole tick. The rows stay `pending`
+    // and due, nothing is dialled, and the cap is never retried into every 30 s.
+    if let Err(reason) = crate::mail_cap::send_gate(&state.db).await {
+        tracing::debug!("email ticker skipped — {reason}");
+        return 0;
+    }
+
     // WINDOW (kanban t_a14d2866): the window is shared out by ACCOUNT — see DUE_WINDOW_SQL.
     let due: Vec<DueRow> = sqlx::query_as(DUE_WINDOW_SQL)
         .fetch_all(&state.db)

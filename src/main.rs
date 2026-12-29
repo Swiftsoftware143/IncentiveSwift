@@ -18,6 +18,7 @@ mod email_provider;
 mod email_queue;
 mod lifecycle_emails;
 mod login_throttle;
+mod mail_cap;
 
 pub mod access;
 /// The fleet-standard auth boundary the canonical `integration_schema` module reads (`AuthUser`

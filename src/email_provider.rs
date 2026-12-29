@@ -374,6 +374,15 @@ pub async fn deliver(
         });
     }
 
+    // ── SHARED MAILGUN ACCOUNT CAP (fleet rule 2026-12-29) ─────────────────────────────────────
+    // This is the leaf that SPENDS a provider send, so it is where the account-wide budget is
+    // honoured: a recorded provider STOP (probation / hourly cap refusal) or this app's own
+    // rolling-hour ceiling refuses HERE, before any request — a direct send (entry email, test
+    // send) can no longer burst past the shared 100/hour cap either. The Err text is a named
+    // deferral (`sender-paused:` / `hourly-send-cap:`) that the queue parks without burning the
+    // row's attempts (see `mail_cap` and `email_queue::record_failure`).
+    crate::mail_cap::send_gate(pool).await?;
+
     if !cfg.api_url.is_empty() {
         crate::security::webhook_security::gate_provider_endpoint(
             pool,

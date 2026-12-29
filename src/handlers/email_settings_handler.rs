@@ -116,6 +116,13 @@ pub async fn get_email_settings(
         // At-rest posture of the SAVED row, PRINTED rather than asserted (kanban t_d1fcda7e).
         "credential_present": credential_present,
         "sealed": sealed,
+        // FLEET MAILGUN ACCOUNT CAP guard (2026-12-29): the rolling-hour ceiling this app honours
+        // (admin_settings.email.hourly_cap, default mail_cap::DEFAULT_HOURLY_CAP) and any active
+        // provider STOP — printed so an operator can see WHY platform sends stopped.
+        "hourly_cap": crate::mail_cap::hourly_cap(&state.db).await,
+        "send_paused_until": crate::mail_cap::paused_until(&state.db)
+            .await
+            .map(|t| t.to_rfc3339()),
     })))
 }
 
@@ -159,6 +166,20 @@ pub async fn update_email_settings(
             ));
         } else {
             obj.insert("operator_alert_email".into(), json!(trimmed));
+        }
+    }
+
+    // FLEET MAILGUN ACCOUNT CAP guard (2026-12-29): the optional rolling-hour ceiling this app
+    // spends against the shared Mailgun account cap. Refused at the write when it is not a
+    // positive whole number, so a typo cannot silently leave the default in force.
+    if let Some(raw) = obj.get("hourly_cap") {
+        let ok = raw.as_i64().is_some_and(|n| n > 0 && n <= 1000);
+        if !ok {
+            return Err(AppError::BadRequest(
+                "hourly_cap: must be a positive whole number of platform sends per rolling hour, \
+                 so nothing was saved."
+                    .to_string(),
+            ));
         }
     }
 
