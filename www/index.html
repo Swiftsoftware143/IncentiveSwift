@@ -239,15 +239,18 @@ body{font-family:'Inter',system-ui,sans-serif;-webkit-font-smoothing:antialiased
 
 <style id="is-cmp-style">
 .is-cmp-scroll{overflow-x:auto;border:1px solid #2a2f45;border-radius:16px;background:#151925}
-.is-cmp{width:100%;border-collapse:collapse;font-size:.93rem;min-width:1120px}
+.is-cmp{width:100%;border-collapse:collapse;font-size:.9rem;line-height:1.5;min-width:1560px}
+.is-cmp-swipe{display:none;font-size:.8rem;color:#a5b4fc;text-align:center;margin:10px 0 0}
 .is-cmp th,.is-cmp td{padding:14px 16px;text-align:left;border-bottom:1px solid #2a2f45;vertical-align:top;color:#e5e7eb}
-.is-cmp thead th{font-size:.8rem;font-weight:700;color:#9ca3af;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;background:#1a1d27}
+.is-cmp th:first-child,.is-cmp td:first-child{min-width:150px}
+.is-cmp thead th{font-size:.78rem;font-weight:700;color:#9ca3af;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;background:#1a1d27}
 .is-cmp thead th.ours{color:#c4b5fd}
 .is-cmp tbody tr:last-child td{border-bottom:0}
 .is-cmp td.ours{background:rgba(167,139,250,.12);font-weight:600;color:#f5f3ff}
 .is-cmp td strong{color:#ffffff}
+.is-cmp .tier{display:block;margin-top:6px;font-size:.82rem;color:#a5b4fc}
 .is-cmp-note{font-size:.85rem;color:#9ca3af;max-width:960px;margin:16px auto 0;text-align:center;line-height:1.6}
-@media (max-width:700px){.is-cmp th,.is-cmp td{padding:12px}}
+@media (max-width:700px){.is-cmp th,.is-cmp td{padding:12px}.is-cmp-swipe{display:block}}
 </style>
 <!-- SECTION: competitive comparison — our free plan vs each competitor's lowest paid plan (approved 2026-12-30) -->
 <section id="compare" class="py-20 px-6 bg-[#1a1d27]">
@@ -277,8 +280,8 @@ body{font-family:'Inter',system-ui,sans-serif;-webkit-font-smoothing:antialiased
             <td>Professional $12/mo</td>
             <td>Essential $15/mo</td>
             <td>Entry paid $29/mo</td>
-            <td>Square Plus $49/mo per location</td>
-            <td>Loyalty Launch $60/mo per site</td>
+            <td>Square Plus $49/mo<br>per location</td>
+            <td>Loyalty Launch $60/mo<br>per site</td>
             <td>Grow $77/mo flat</td>
             <td>Entry paid $199/mo</td>
             <td>Loyalty $299/mo</td>
@@ -287,17 +290,18 @@ body{font-family:'Inter',system-ui,sans-serif;-webkit-font-smoothing:antialiased
             <td><strong>What the entry plan includes</strong></td>
             <td class="ours">20 leads · 10 tags · quiz, raffle and spin-to-win campaigns · lead capture</td>
             <td>Points, rewards</td>
-            <td>500 orders/mo · 1 integration · dedicated loyalty page; VIP tiers only from Growth ($199/mo)</td>
+            <td>500 orders/mo · 1 integration · dedicated loyalty page<span class="tier">VIP tiers only from Growth ($199/mo)</span></td>
             <td>Points, rewards, tiers</td>
             <td>Loyalty rewards programme inside Square Plus</td>
-            <td>Points, referrals, branded portal, wallets, basic automations; VIP tiers only from Accelerate ($120/mo)</td>
-            <td>Points or stamp loyalty, basic SMS/email/push, memberships; tiered loyalty only on Smart ($167/mo)</td>
+            <td>Points, referrals, branded portal, wallets, basic automations<span class="tier">VIP tiers only from Accelerate ($120/mo)</span></td>
+            <td>Points or stamp loyalty, basic SMS/email/push, memberships<span class="tier">Tiered loyalty only on Smart ($167/mo)</span></td>
             <td>Full loyalty suite</td>
             <td>Loyalty as a separate product; no cheaper tier</td>
           </tr>
         </tbody>
       </table>
     </div>
+    <p class="is-cmp-swipe">Swipe the table sideways to see every competitor →</p>
     <p class="is-cmp-note">Compare IncentiveSwift's free plan with each competitor's lowest paid plan (entry price shown). Competitor prices checked 30 Dec 2026 on their own pricing pages; monthly billing shown unless noted. IncentiveSwift free-plan facts from the live plan record, 30 Dec 2026.</p>
   </div>
 </section>
