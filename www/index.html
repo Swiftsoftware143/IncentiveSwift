@@ -124,6 +124,7 @@ body{font-family:'Inter',system-ui,sans-serif;-webkit-font-smoothing:antialiased
     <div class="hidden md:flex items-center gap-6">
       <a href="#features" class="text-gray-300 hover:text-white text-sm">Features</a>
       <a href="#case-studies" class="text-gray-300 hover:text-white text-sm">Case Studies</a>
+      <a href="#compare" class="text-gray-300 hover:text-white text-sm">Compare</a>
       <a href="https://app.incentiveswift.com/login" class="text-gray-300 hover:text-white text-sm">Sign In</a>
       <button onclick="openRegister()" class="cta-gradient text-white px-5 py-2 rounded-lg text-sm font-medium hover:opacity-90 transition-opacity" style="cursor:pointer;border:none;font-family:inherit;">Start free</button>
     </div>
@@ -233,6 +234,71 @@ body{font-family:'Inter',system-ui,sans-serif;-webkit-font-smoothing:antialiased
         <span class="text-sm font-semibold" style="color:#a78bfa">Read the case study →</span>
       </a>
     </div>
+  </div>
+</section>
+
+<style id="is-cmp-style">
+.is-cmp-scroll{overflow-x:auto;border:1px solid #2a2f45;border-radius:16px;background:#151925}
+.is-cmp{width:100%;border-collapse:collapse;font-size:.93rem;min-width:1120px}
+.is-cmp th,.is-cmp td{padding:14px 16px;text-align:left;border-bottom:1px solid #2a2f45;vertical-align:top;color:#e5e7eb}
+.is-cmp thead th{font-size:.8rem;font-weight:700;color:#9ca3af;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;background:#1a1d27}
+.is-cmp thead th.ours{color:#c4b5fd}
+.is-cmp tbody tr:last-child td{border-bottom:0}
+.is-cmp td.ours{background:rgba(167,139,250,.12);font-weight:600;color:#f5f3ff}
+.is-cmp td strong{color:#ffffff}
+.is-cmp-note{font-size:.85rem;color:#9ca3af;max-width:960px;margin:16px auto 0;text-align:center;line-height:1.6}
+@media (max-width:700px){.is-cmp th,.is-cmp td{padding:12px}}
+</style>
+<!-- SECTION: competitive comparison — our free plan vs each competitor's lowest paid plan (approved 2026-12-30) -->
+<section id="compare" class="py-20 px-6 bg-[#1a1d27]">
+  <div class="max-w-6xl mx-auto">
+    <h2 class="text-3xl md:text-4xl font-bold text-white mb-4 text-center">How Incentive<span class="gradient-text">Swift</span> compares</h2>
+    <p class="text-gray-400 mb-10 text-center">Our free plan next to the lowest paid plan from each leading loyalty platform — entry price shown.</p>
+    <div class="is-cmp-scroll">
+      <table class="is-cmp">
+        <thead>
+          <tr>
+            <th scope="col">Feature</th>
+            <th scope="col" class="ours">IncentiveSwift</th>
+            <th scope="col">Love Loyalty</th>
+            <th scope="col">Smile.io</th>
+            <th scope="col">Joy Loyalty</th>
+            <th scope="col">Square Loyalty</th>
+            <th scope="col">Marsello</th>
+            <th scope="col">Loyalzoo</th>
+            <th scope="col">Yotpo Loyalty</th>
+            <th scope="col">Stamped Loyalty</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Entry Price</strong></td>
+            <td class="ours">Free</td>
+            <td>Professional $12/mo</td>
+            <td>Essential $15/mo</td>
+            <td>Entry paid $29/mo</td>
+            <td>Square Plus $49/mo per location</td>
+            <td>Loyalty Launch $60/mo per site</td>
+            <td>Grow $77/mo flat</td>
+            <td>Entry paid $199/mo</td>
+            <td>Loyalty $299/mo</td>
+          </tr>
+          <tr>
+            <td><strong>What the entry plan includes</strong></td>
+            <td class="ours">20 leads · 10 tags · quiz, raffle and spin-to-win campaigns · lead capture</td>
+            <td>Points, rewards</td>
+            <td>500 orders/mo · 1 integration · dedicated loyalty page; VIP tiers only from Growth ($199/mo)</td>
+            <td>Points, rewards, tiers</td>
+            <td>Loyalty rewards programme inside Square Plus</td>
+            <td>Points, referrals, branded portal, wallets, basic automations; VIP tiers only from Accelerate ($120/mo)</td>
+            <td>Points or stamp loyalty, basic SMS/email/push, memberships; tiered loyalty only on Smart ($167/mo)</td>
+            <td>Full loyalty suite</td>
+            <td>Loyalty as a separate product; no cheaper tier</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="is-cmp-note">Compare IncentiveSwift's free plan with each competitor's lowest paid plan (entry price shown). Competitor prices checked 30 Dec 2026 on their own pricing pages; monthly billing shown unless noted. IncentiveSwift free-plan facts from the live plan record, 30 Dec 2026.</p>
   </div>
 </section>
 
