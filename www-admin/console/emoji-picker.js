@@ -77,18 +77,30 @@ function matches(row, terms) {
   return terms.every((t) => name.includes(t) || keywords.includes(t));
 }
 
+function score(row, terms) {
+  const name = row[1].toLowerCase();
+  const first = terms[0];
+  // An exact name, then a keyword that is a whole word ("smile" -> grinning face, which is
+  // tagged smile), then a name that starts with the term, then a name that merely contains it.
+  // Ties keep the data file's order, so the most common emoji wins.
+  if (name === terms.join(' ')) return 0;
+  if (row[2].split(' ').includes(first)) return 1;
+  if (name.startsWith(first)) return 2;
+  if (name.includes(first)) return 3;
+  return 4;
+}
+
 function search(query) {
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
   if (!terms.length) return [];
   const scored = [];
-  for (const row of EMOJI) {
+  for (let i = 0; i < EMOJI.length; i++) {
+    const row = EMOJI[i];
     if (!matches(row, terms)) continue;
-    const name = row[1].toLowerCase();
-    const score = name === terms[0] ? 0 : name.startsWith(terms[0]) ? 1 : name.includes(terms[0]) ? 2 : 3;
-    scored.push([score, row]);
+    scored.push([score(row, terms), i, row]);
   }
-  scored.sort((a, b) => a[0] - b[0]);
-  return scored.map((s) => s[1]);
+  scored.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return scored.map((s) => s[2]);
 }
 
 // ── SMS segment counting (GSM-7 vs UCS-2) ─────────────────────────────────────────────────────
