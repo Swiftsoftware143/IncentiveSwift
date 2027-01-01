@@ -16,6 +16,8 @@
  * this file and its line in ../app.js removes exactly these screens and their API calls.
  */
 import { API, html, renderApp, viewState, register } from '../core.js';
+const EmojiBtn = (id) => html`<button type="button" class="btn btn-sm btn-outline" data-emoji-btn=${id} aria-haspopup="dialog" aria-label="Insert emoji" title="Insert emoji" style="padding:2px 8px;line-height:1.4">😀 Emoji</button>`;
+
 
 const fmtBytes = (n) => {
   const b = Number(n) || 0;
@@ -256,6 +258,12 @@ const MessagesView = () => {
     try { await API.del('/library/messages/' + it.id); st.msg = { kind: 'ok', text: 'Message removed.' }; await load(); }
     catch (e) { st.msg = { kind: 'err', text: e.message }; renderApp(); }
   };
+  // SMS wording is counted in the encoding it will actually be sent in: an emoji or an accented
+  // letter leaves the 7-bit alphabet (70 characters per text instead of 160), so the count moves
+  // the moment one is typed and the warning is seen BEFORE the message goes out.
+  const smsInfo = st.edit && st.edit.kind === 'sms' && window.ISEmoji && window.ISEmoji.segmentInfo
+    ? window.ISEmoji.segmentInfo(st.edit.body || '')
+    : null;
   return html`<div>
     <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
       <div><h2 class="text-xl font-bold">Message library</h2>
@@ -276,9 +284,15 @@ const MessagesView = () => {
       </div>
       <label class="text-xs text-gray-500 block mt-3">Subject (email kinds)<input class="input w-full" value=${st.edit.subject}
         onInput=${ev => { st.edit.subject = ev.target.value; renderApp(); }} /></label>
-      <label class="text-xs text-gray-500 block mt-3">Message
-        <textarea rows="5" class="w-full border rounded p-2 text-sm" value=${st.edit.body}
-          onInput=${ev => { st.edit.body = ev.target.value; renderApp(); }}></textarea></label>
+      <div class="text-xs text-gray-500 block mt-3">Message
+        <textarea id="lib-body" rows="5" class="w-full border rounded p-2 text-sm" value=${st.edit.body}
+          onInput=${ev => { st.edit.body = ev.target.value; renderApp(); }}></textarea>
+        <div class="mt-1 flex items-center gap-2 flex-wrap">${EmojiBtn('lib-body')}
+          ${smsInfo ? html`<span data-sms-counter class="text-xs ${smsInfo.segments > 1 ? 'text-amber-700 font-medium' : 'text-gray-500'}">
+            ${smsInfo.segments === 0 ? '0 characters \u2014 1 text' : `${smsInfo.encoding} \u00b7 ${smsInfo.length} characters \u00b7 ${smsInfo.segments} text${smsInfo.segments === 1 ? '' : 's'} (${smsInfo.remaining} left in this text)`}
+            ${smsInfo.segments > 1 ? html`<span class="block" data-sms-warning>An emoji or accented letter leaves the 7-bit alphabet, so each text carries 70 characters instead of 160.</span>` : null}
+          </span>` : null}
+        </div></div>
       <div class="flex gap-2 mt-3">
         <button class="btn btn-primary" disabled=${st.busy} onClick=${save}>${st.busy ? 'Saving…' : 'Save message'}</button>
         <button class="btn" onClick=${() => { st.edit = null; renderApp(); }}>Cancel</button>

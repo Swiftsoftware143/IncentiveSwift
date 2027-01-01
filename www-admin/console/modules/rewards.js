@@ -5,6 +5,8 @@
  * their state and the API calls they make — and nothing else.
  */
 import { API, html, renderApp, viewState, register } from '../core.js';
+const EmojiBtn = (id) => html`<button type="button" class="btn btn-sm btn-outline" data-emoji-btn=${id} aria-haspopup="dialog" aria-label="Insert emoji" title="Insert emoji" style="padding:2px 8px;line-height:1.4">😀 Emoji</button>`;
+
 import { Campaigns } from './campaigns.js';
 import { awardReward } from './award.js';
 
@@ -931,7 +933,8 @@ const ViralActions = () => {
         <label class="text-xs text-gray-500">Subject</label>
         <input class="border rounded px-2 py-1.5 text-sm w-full mb-2" value=${st.eSubject} onInput=${e => st.eSubject = e.target.value} />
         <label class="text-xs text-gray-500">Body — {{first_name}}, {{campaign_name}}, {{share_link}}, {{total_entries}}, {{prize_name}}, {{consolation_code}}</label>
-        <textarea class="border rounded px-2 py-1.5 text-sm w-full h-40 font-mono" value=${st.eBody} onInput=${e => st.eBody = e.target.value}></textarea>
+        <textarea id="reward-email-body" class="border rounded px-2 py-1.5 text-sm w-full h-40 font-mono" value=${st.eBody} onInput=${e => st.eBody = e.target.value}></textarea>
+        <div class="mt-1">${EmojiBtn('reward-email-body')}</div>
         <div class="mt-2"><button class="btn btn-sm" onClick=${saveEmail}>Save template</button>
         <button class="text-xs underline ml-3" onClick=${() => { st.editId = null; renderApp(); }}>Cancel</button></div>
       </div>` : null}
@@ -1494,7 +1497,8 @@ const RewardBank = () => {
         </div>
         <div>
           <label class="text-xs font-medium block mb-1 text-gray-500">Message (optional)</label>
-          <textarea class="input" rows="3" value=${st.draft.delivery_body} onInput=${e => { st.draft.delivery_body = e.target.value; }}></textarea>
+          <textarea id="reward-delivery-body" class="input" rows="3" value=${st.draft.delivery_body} onInput=${e => { st.draft.delivery_body = e.target.value; }}></textarea>
+          <div class="mt-1">${EmojiBtn('reward-delivery-body')}</div>
         </div>
         <div>
           <label class="text-xs font-medium block mb-1 text-gray-500">Fee / taxes amount (this reward's own number, shown at redemption — leave blank for none)</label>

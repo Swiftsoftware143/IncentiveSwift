@@ -5,6 +5,8 @@
  * their state and the API calls they make — and nothing else.
  */
 import { API, _get, _patch, feedbackToast, html, renderApp, viewState, register } from '../core.js';
+const EmojiBtn = (id) => html`<button type="button" class="btn btn-sm btn-outline" data-emoji-btn=${id} aria-haspopup="dialog" aria-label="Insert emoji" title="Insert emoji" style="padding:2px 8px;line-height:1.4">😀 Emoji</button>`;
+
 import { isProbeOwner } from './impersonation.js';
 
 const SupportTickets = () => {
@@ -163,6 +165,7 @@ const SupportTickets = () => {
         <div class="space-y-2 mb-4">${(st.detail.messages||[]).map(m => html`<div class="rounded-lg p-3 text-sm ${m.is_internal?'bg-blue-50':'bg-gray-50'}"><span class="text-gray-400 text-xs mr-2">${new Date(m.created_at).toLocaleTimeString()}</span>${m.body}${m.is_internal?html` <span class="text-blue-500 text-xs">(internal — the customer never sees this)</span>`:html` <span class="text-green-600 text-xs">(sent to the customer)</span>`}</div>`)}</div>
         <div class="flex gap-2 mb-4 flex-wrap">
           <input id="ticket-msg" class="border rounded px-3 py-2 text-sm flex-1" placeholder="Write a reply to the customer..." value=${st.newMsg} onInput=${e => { st.newMsg=e.target.value; renderApp(); }} />
+          ${EmojiBtn('ticket-msg')}
           <button class="px-3 py-2 text-sm rounded bg-blue-600 text-white" data-ticket-reply="customer" onClick=${() => sendMsg(false)}>Reply to customer</button>
           <button class="px-3 py-2 text-sm rounded bg-gray-200" data-ticket-reply="internal" onClick=${() => sendMsg(true)}>Internal note</button>
         </div>

@@ -597,6 +597,8 @@ const Campaigns = () => {
       <span>${t.name || t.id} <span class="text-gray-400">${(t.provider || 'webhook') + ' · ' + (t.webhook_url || '')}</span></span>
     </label>`)}</div>`;
   };
+
+const EmojiBtn = (id) => html`<button type="button" class="btn btn-sm btn-outline" data-emoji-btn=${id} aria-haspopup="dialog" aria-label="Insert emoji" title="Insert emoji" style="padding:2px 8px;line-height:1.4">😀 Emoji</button>`;
   const deliveryLegBlock = (leg, title) => {
     const d = st.deliveryLegs[leg];
     return html`<div class="rounded-lg p-3 mb-3" style="border:1px solid #e2e8f0">
@@ -617,7 +619,8 @@ const Campaigns = () => {
           <label class="flex items-center gap-2 text-xs" style="height:36px"><input type="checkbox" id=${'delivery-' + leg + '-autoresponder'} checked=${d.autoresponder} onChange=${e => { d.autoresponder = e.target.checked; renderApp(); }} /> fire the autoresponder integration</label></div>
       </div>
       <div class="mt-2"><label class="text-xs font-medium block mb-1 text-gray-500">Email body</label>
-        <textarea class="input" id=${'delivery-' + leg + '-email_body'} rows="3" placeholder="Thanks for playing!" value=${d.email_body} onInput=${e => { d.email_body = e.target.value; }}></textarea></div>
+        <textarea class="input" id=${'delivery-' + leg + '-email_body'} rows="3" placeholder="Thanks for playing!" value=${d.email_body} onInput=${e => { d.email_body = e.target.value; }}></textarea>
+        <div class="mt-1 flex items-center gap-1">${EmojiBtn('delivery-' + leg + '-email_body')}</div></div>
       <div class="mt-2"><label class="text-xs font-medium block mb-1 text-gray-500">Webhook targets</label>${deliveryTargetList(leg)}</div>
     </div>`;
   };

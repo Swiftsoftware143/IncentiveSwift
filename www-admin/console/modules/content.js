@@ -5,6 +5,8 @@
  * their state and the API calls they make — and nothing else.
  */
 import { API, html, renderApp, viewState, register } from '../core.js';
+const EmojiBtn = (id) => html`<button type="button" class="btn btn-sm btn-outline" data-emoji-btn=${id} aria-haspopup="dialog" aria-label="Insert emoji" title="Insert emoji" style="padding:2px 8px;line-height:1.4">😀 Emoji</button>`;
+
 
 const EmailTemplates = () => {
   const st = viewState('emailtemplates', { list: [], showModal: false, editItem: null, mode: 'html', types: [], defaults: [] });
@@ -164,9 +166,10 @@ const EmailTemplateModal = ({ st, show, hide, save, MERGE_FIELDS, TYPES }) => {
       <div class="mb-3">
         <div class="flex items-center justify-between mb-1">
           <label class="text-xs font-medium">Body</label>
-          <div class="flex gap-2">
+          <div class="flex gap-2 items-center">
             <button class="text-xs px-2 py-0.5 rounded ${mode.m === 'html' ? 'bg-blue-600 text-white' : 'bg-gray-200'}" onClick=${() => { mode.m = 'html'; renderApp(); }}>HTML</button>
             <button class="text-xs px-2 py-0.5 rounded ${mode.m === 'text' ? 'bg-blue-600 text-white' : 'bg-gray-200'}" onClick=${() => { mode.m = 'text'; renderApp(); }}>Text</button>
+            ${EmojiBtn('email_body_editor')}
           </div>
         </div>
         <textarea id="email_body_editor" class="border rounded px-3 py-2 w-full text-sm font-mono" rows="8" value=${mode.m === 'html' ? form.html_body : form.body} onInput=${e => { if(mode.m==='html') form.html_body=e.target.value; else form.body=e.target.value; renderApp(); }}></textarea>
