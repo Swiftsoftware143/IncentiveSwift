@@ -646,7 +646,14 @@ const ConsentScreen = () => {
     const ids = v.identifiers || [];
     const canAdmin = isAdmin;
 
-    const actBtn = (id, label, tip) => html`<button type="button" class="btn btn-sm ${st.act === id ? '' : 'btn-outline'}" title=${tip || ''} onClick=${() => { st.act = st.act === id ? null : id; st.msg = null; renderApp(); }}>${label}</button>`;
+    /* Every consent control carries its own sentence IN VIEW: a small grey line directly under the
+       button, not a hover tooltip only, so the sentence is read without clicking (David's rule:
+       the guide lives where the person does the thing). */
+    const inlineHint = (key, text) => html`<div class="consent-inline" data-consent-inline=${key} style="font-size:.72rem;color:#64748b;line-height:1.35;margin-top:2px">${text}</div>`;
+    const actBtn = (id, label, tip) => html`<div data-consent-control=${id} style="display:flex;flex-direction:column;align-items:flex-start;max-width:230px">
+      <button type="button" class="btn btn-sm ${st.act === id ? '' : 'btn-outline'}" title=${tip || ''} onClick=${() => { st.act = st.act === id ? null : id; st.msg = null; renderApp(); }}>${label}</button>
+      ${inlineHint(id, tip)}
+    </div>`;
 
     const idSelect = (f, key) => html`<select class="border rounded px-2 py-1.5 text-sm" value=${f[key] || ''} onChange=${(ev) => { f[key] = ev.target.value; renderApp(); }}>
       <option value="">Choose an address…</option>
@@ -700,7 +707,7 @@ const ConsentScreen = () => {
       const f = draft('test', { identifier_id: '', channel: 'email', purpose: 'marketing', correlation: '' });
       const r = st.testResult;
       return formCard('Test a contact', html`<div>
-        <p style="font-size:.82rem;color:#475569;margin:0 0 6px"><b>This does not send anything.</b> It asks the consent service for a decision and is logged against this person.</p>
+        <p style="font-size:.82rem;color:#475569;margin:0 0 6px">Checks whether a message would be allowed right now. It does not send anything, and the check is logged.</p>
         <div class="flex gap-2" style="flex-wrap:wrap">${idSelect(f, 'identifier_id')} ${chanSelect(f, 'channel')} ${purposeSelect(f, 'purpose')}</div>
         <input class="border rounded px-2 py-1.5 text-sm w-full" style="margin-top:6px" placeholder="Correlation key (optional — ties retries of one send together)" aria-label="Correlation key" value=${f.correlation} onInput=${(ev) => { f.correlation = ev.target.value; }} />
         <button type="button" class="btn btn-primary btn-sm" disabled=${st.busy} onClick=${() => doTestContact(f)} title="Checks whether a message would be allowed right now. It does not send anything, and the check is logged.">Test this contact</button>
@@ -827,21 +834,25 @@ const ConsentScreen = () => {
 
     const adminForm = () => {
       const f = draft('admin', { note: '', hold_id: '', request_id: '', kind: 'export' });
+      const adminBtn = (key, label, onClick, sentence) => html`<div data-consent-control=${key} style="display:flex;flex-direction:column;align-items:flex-start;max-width:230px">
+        <button type="button" class="btn btn-secondary btn-sm" disabled=${st.busy} onClick=${onClick}>${label}</button>
+        ${inlineHint(key, sentence)}
+      </div>`;
       return formCard('Export, legal hold, erase (administrator)', html`<div>
         <p style="font-size:.82rem;color:#475569;margin:0 0 6px">An erasure needs a SECOND administrator to approve it. What is kept: the record that the request was made, the suppression that stops contact, and any legal hold — the person's address details are gone.</p>
         <textarea class="border rounded px-2 py-1.5 text-sm w-full" rows="2" placeholder="Note (required for every one of these)" aria-label="Note for the administrator action" value=${f.note} onInput=${(ev) => { f.note = ev.target.value; }}></textarea>
         <div class="flex gap-2" style="margin-top:6px;flex-wrap:wrap">
-          <button type="button" class="btn btn-secondary btn-sm" disabled=${st.busy} onClick=${() => doAdmin('export', f)}>Export this person</button>
-          <button type="button" class="btn btn-secondary btn-sm" disabled=${st.busy} onClick=${() => doAdmin('hold', f)}>Place a legal hold</button>
-          <button type="button" class="btn btn-secondary btn-sm" disabled=${st.busy} onClick=${() => doAdmin('erase', f)}>Request erasure</button>
+          ${adminBtn('export', 'Export this person', () => doAdmin('export', f), 'Download everything stored about this person. This is logged as a sensitive action.')}
+          ${adminBtn('hold', 'Place a legal hold', () => doAdmin('hold', f), "Keeps this person's record even if they ask for erasure. Use only when a law or a court needs it.")}
+          ${adminBtn('erase', 'Request erasure', () => doAdmin('erase', f), "Asks for this person's details to be removed or anonymised. A second administrator must approve it.")}
         </div>
         <div class="flex gap-2" style="margin-top:8px;flex-wrap:wrap">
           <input class="border rounded px-2 py-1.5 text-sm" placeholder="Hold id to release" aria-label="Legal hold id" value=${f.hold_id} onInput=${(ev) => { f.hold_id = ev.target.value; }} />
-          <button type="button" class="btn btn-secondary btn-sm" disabled=${st.busy} onClick=${() => doAdmin('release', f)}>Release that hold</button>
+          ${adminBtn('release', 'Release that hold', () => doAdmin('release', f), "Ends a legal hold. The record can then be erased if the person asks.")}
         </div>
         <div class="flex gap-2" style="margin-top:8px;flex-wrap:wrap">
           <input class="border rounded px-2 py-1.5 text-sm" placeholder="Erasure request id to approve" aria-label="Erasure request id" value=${f.request_id} onInput=${(ev) => { f.request_id = ev.target.value; }} />
-          <button type="button" class="btn btn-secondary btn-sm" disabled=${st.busy} onClick=${() => doAdmin('approve', f)}>Approve that erasure (second administrator)</button>
+          ${adminBtn('approve', 'Approve that erasure (second administrator)', () => doAdmin('approve', f), 'Only a different administrator can approve an erasure. You cannot approve one you asked for.')}
         </div>
       </div>`);
     };
@@ -855,12 +866,13 @@ const ConsentScreen = () => {
           </div>
           <div style="text-align:right">
             <span class="badge" data-lifecycle-label=${v.lifecycle || ''} style=${lifecycleChipStyle(v.lifecycle)}>${v.lifecycle_label || ''}</span>
-            ${p.warm ? html`<div style="font-size:.78rem;color:#475569;margin-top:4px" data-warm-eligibility=${p.warm.eligible ? 'yes' : 'no'} title="Answers whether CoreSwift may keep this contact as a lead. A record that never gave permission cannot be kept.">CoreSwift may hold this contact: <b>${p.warm.eligible ? 'yes' : 'no'}</b> — ${p.warm.reason}</div>` : null}
+            ${p.warm ? html`<div style="font-size:.78rem;color:#475569;margin-top:4px" data-warm-eligibility=${p.warm.eligible ? 'yes' : 'no'}>CoreSwift may hold this contact: <b>${p.warm.eligible ? 'yes' : 'no'}</b> — ${p.warm.reason}${inlineHint('warm', 'Answers whether CoreSwift may keep this contact as a lead. A record that never gave permission cannot be kept.')}</div>` : null}
           </div>
         </div>
         ${inConflict ? html`<div data-conflict-banner="1" style="margin-top:8px;padding:8px 12px;border-radius:8px;background:#fffbeb;border:1px solid #fcd34d;color:#92400e;font-size:.84rem"><b>An address on this record is in conflict.</b> Two people claim the same address. Settle the match in the merge-review queue before trusting permission for it.</div>` : null}
         <div style="margin-top:8px;font-size:.8rem;color:#475569">${ids.length} address(es): ${ids.map((i) => html`<span style="display:inline-block;margin:2px 6px 2px 0;padding:2px 6px;border-radius:6px;background:#f1f5f9">${i.kind} ${i.value}${i.in_conflict ? ' ⚠' : ''}${i.verification && i.verification !== 'unverified' ? ' ✓' : ''}
           <button type="button" title="Takes one email or phone number off this person. Other people's records are not touched." style="margin-left:4px;color:#b91c1c;background:none;border:none;cursor:pointer" onClick=${() => doUnlink(i.id)}>×</button></span>`)}</div>
+        ${ids.length ? inlineHint('unlink', "Takes one email or phone number off this person. Other people's records are not touched.") : null}
       </div>
 
       ${msgBox(st.msg)}
@@ -869,7 +881,7 @@ const ConsentScreen = () => {
         <div style="font-weight:600;margin-bottom:6px">Active suppressions ${active.length ? html`<span class="badge" style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5">${active.length}</span>` : html`<span class="badge" style="background:#f1f5f9;color:#475569">none</span>`}</div>
         ${active.length === 0 ? html`<div style="font-size:.82rem;color:#64748b">No active suppression on this person.</div>` : active.map((s) => html`<div style="border-top:1px solid #fee2e2;padding:6px 0;font-size:.84rem">
           <b>${s.reason}</b> · ${s.channel || 'all channels'} · ${s.purpose || 'all purposes'} · since ${when(s.effective_from)}${s.effective_until ? ' until ' + when(s.effective_until) : ''}
-          ${canAdmin ? html`<button type="button" class="btn btn-sm btn-outline" style="margin-left:8px" title="Only lift a stop when the person asks you to start contact again. Say why and keep the evidence." onClick=${() => { st.act = 'lift:' + s.event_id; renderApp(); }}>Lift…</button>` : null}
+          ${canAdmin ? html`<span data-consent-control="lift" style="display:inline-flex;flex-direction:column;align-items:flex-start;vertical-align:top;margin-left:8px"><button type="button" class="btn btn-sm btn-outline" onClick=${() => { st.act = 'lift:' + s.event_id; renderApp(); }}>Lift…</button>${inlineHint('lift', 'Only lift a stop when the person asks you to start contact again. Say why and keep the evidence.')}</span>` : null}
           ${st.act === 'lift:' + s.event_id ? liftForm(s) : null}
         </div>`)}
       </div>
@@ -924,7 +936,7 @@ const ConsentScreen = () => {
 
       <div class="card p-4" style="margin-top:12px" data-timeline="1">
         <div class="flex items-center justify-between" style="gap:8px;flex-wrap:wrap;margin-bottom:6px">
-          <div style="font-weight:600">Timeline <span style="font-weight:400;font-size:.78rem;color:#64748b">— newest first. Open any entry to see the exact words the person agreed to, who recorded it and when it started.</span></div>
+          <div style="font-weight:600">Timeline <span style="font-weight:400;font-size:.78rem;color:#64748b">— Newest first. Open any entry to see the exact words the person agreed to, who recorded it and when it started.</span></div>
           <div class="flex gap-1" style="flex-wrap:wrap">
             ${[['all', 'All'], ['capture', 'Capture'], ['permission', 'Permission'], ['engagement', 'Engagement'], ['decision', 'Decision'], ['identity_change', 'Identity change']].map(([k, lab]) => html`<button type="button" class="btn btn-sm ${p.filter === k ? '' : 'btn-outline'}" onClick=${() => { p.filter = k; renderApp(); }}>${lab}</button>`)}
           </div>
@@ -969,6 +981,7 @@ const ConsentScreen = () => {
           <button type="button" class="btn btn-sm ${d.pick === 'right' ? '' : 'btn-outline'}" onClick=${() => { d.pick = d.pick === 'right' ? null : 'right'; renderApp(); }}>Keep RIGHT, merge left into it</button>
           <button type="button" class="btn btn-sm btn-outline" onClick=${() => doDismiss(item)} disabled=${d.busy}>Dismiss — two separate people</button>
         </div>
+        ${inlineHint('dismiss', 'Says these two records are different people, so they stay separate.')}
         <textarea class="border rounded px-2 py-1.5 text-sm w-full" style="margin-top:6px" rows="2" placeholder="Note (required for merge or dismiss)" aria-label="Note for this match review" value=${d.note} onInput=${(ev) => { d.note = ev.target.value; }}></textarea>
         <label style="display:block;font-size:.83rem;margin-top:6px"><input type="checkbox" checked=${d.confirmed} onChange=${(ev) => { d.confirmed = ev.target.checked; renderApp(); }} /> I confirm these are the same person. I understand do-not-contact will cover both and consent will not widen.</label>
         ${msgBox(d.msg)}
@@ -1000,6 +1013,7 @@ const ConsentScreen = () => {
         <button type="button" class="btn btn-secondary btn-sm" disabled=${!commitAllowed || st.importBusy} onClick=${runCommit}>Commit this file</button>
         ${st.importFileName ? html`<span style="font-size:.78rem;color:#64748b">File: ${st.importFileName}</span>` : null}
       </div>
+      ${inlineHint('import', 'Bring in old opt-outs from a list. Run the dry run first: it shows what would change without changing anything.')}
       ${st.importErr ? msgBox({ ok: false, text: st.importErr }) : null}
       ${st.dry ? html`<div data-import-dry="1" style="margin-top:10px">
         <div style="font-weight:600;font-size:.88rem">Dry run ${st.dry.batch_id} — nothing was written</div>
@@ -1103,6 +1117,10 @@ const ConsentScreen = () => {
       <button type="button" class="btn btn-secondary btn-sm" onClick=${doResolve} title="Looks up whether this person is already known and links the new detail to them.">Is this already known?</button>
       ${st.results !== null ? html`<button type="button" class="btn btn-outline btn-sm" onClick=${() => { st.results = null; st.searchErr = null; renderApp(); }}>Clear</button>` : null}
     </div>
+    <div class="flex gap-3" style="flex-wrap:wrap;margin-top:2px">
+      ${inlineHint('search', 'Find a person before you contact them. Type any part of their email, phone, name or business.')}
+      ${inlineHint('resolve', 'Looks up whether this person is already known and links the new detail to them.')}
+    </div>
     <div style="font-size:.76rem;color:#64748b;margin-top:4px">Name and business match from the start of the text and need two characters. Searches go in the POST body so addresses never sit in a URL.</div>
     ${st.searchErr ? msgBox({ ok: false, text: st.searchErr }) : null}
     ${st.resolveErr ? msgBox({ ok: false, text: st.resolveErr }) : null}
@@ -1136,7 +1154,7 @@ const ConsentScreen = () => {
       <div class="flex gap-2" style="margin-top:6px;flex-wrap:wrap;align-items:center">
         <button type="button" class="btn btn-primary btn-sm" onClick=${doRequestReview}>Ask for a review</button>
         <button type="button" class="btn btn-outline btn-sm" onClick=${loadReviews}>Refresh the queue</button>
-        <span style="font-size:.78rem;color:#64748b">Every possible duplicate waiting for a person to look at sits below.</span>
+        <span style="font-size:.78rem;color:#64748b">Every possible duplicate waiting for a person to look at. These sit below.</span>
       </div>
       ${msgBox(st.reviewNewMsg)}
     </div>${reviewView()}` : null}

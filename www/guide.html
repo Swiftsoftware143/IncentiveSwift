@@ -1018,6 +1018,66 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
         <li><strong>HELP</strong> — reply HELP and we answer with who is texting you, how often messages arrive, that message and data rates may apply, and how to stop.</li>
         <li><strong>Nothing to set up</strong> — the stop takes effect the moment your reply arrives. You can still visit any campaign page and enter by hand; only the texts stop.</li>
       </ul>
+      <!-- ── CONSENT & PERMISSIONS (kanban t_90b1d413) — plain-language sections for the
+           "Consent & permissions" screen. No administrator detail, no API paths. -->
+      <h2 id="consent-screen">🛡️ Consent &amp; permissions — what the screen shows</h2>
+      <p>Every workspace now has a <strong>Consent &amp; permissions</strong> screen (in the <strong>Audience &amp; Comms</strong> menu). It shows what the people on your list said about being contacted, and what you may send them — one place, one answer.</p>
+      <ul>
+        <li><strong>Find a person.</strong> Type any part of their email, phone, name or business and press <strong>Search</strong>. Pick the person to open them.</li>
+        <li><strong>The label at the top.</strong> <em>Cold record. No permission is implied.</em> means we hold their details but they never said yes to anything. <em>Warm</em> means they did something real, like replying, booking or buying — still not permission to send anything.</li>
+        <li><strong>Active suppressions</strong> sit above the grid. A suppression is a stop: the person asked us not to contact them (or an address bounced, or someone marked a message as spam).</li>
+        <li><strong>The permission grid.</strong> Each <em>row</em> is one address or phone number. Each <em>column</em> is one reason you might contact them — marketing, newsletter, contest and loyalty, service, and so on. Every cell says <strong>Yes — allowed</strong> or <strong>No — not allowed</strong> in words as well as colour. Press a cell to read why and what to do next.</li>
+        <li><strong>The timeline.</strong> The history of that person, newest first. Open any entry to see the exact words they agreed to, who recorded it and when it started. A stop, a correction and a permission all appear here — nothing is ever deleted from it.</li>
+        <li><strong>The buttons.</strong> Stop all contact, block one channel, add proof of permission, test a contact, add or remove an address, record an engagement, merge and split. Administrators also see export, legal hold and erasure. Every button has its own sentence printed right under it, so you can read what it does before you press it.</li>
+      </ul>
+
+      <h2 id="consent-reading">🔎 Reading an allowed or denied answer</h2>
+      <ul>
+        <li><strong>A &ldquo;No&rdquo; is an answer, not an error.</strong> Each cell and each test gives a reason and a next step. For example: <strong>consent_missing</strong> — &ldquo;Get the person's permission for this channel and purpose.&rdquo; Or <strong>suppressed</strong> — they asked us to stop, so there is nothing to do: leave them alone.</li>
+        <li><strong>Why it can say No even though they agreed once.</strong> The agreement may cover a different channel or reason (email marketing does not cover texts), it may be older than your workspace allows, a stop or a bounce may block the address, or the address may be in <em>conflict</em> — two people claim it.</li>
+        <li><strong>Test a contact.</strong> It answers <em>now</em>: allowed or not allowed, with the reason and the next step. It sends nothing, but it is logged against the person.</li>
+        <li><strong>An old answer cannot be reused.</strong> Each answer is a snapshot with its own time and its own id. If the person opts out or a permission runs out afterwards, yesterday's &ldquo;Yes&rdquo; does not still stand — run the test again before you send. Keep the answer's id if you need to show what you relied on.</li>
+        <li><strong>Never guess permission</strong> from a purchase, a visit or a form they filled for something else. If the grid says no permission on file, ask them.</li>
+      </ul>
+
+      <h2 id="consent-recording">✋ Recording an opt-out or a correction</h2>
+      <ul>
+        <li><strong>Stop all contact</strong> — the person says stop: stop everything, for every channel and every reason, including addresses added later.</li>
+        <li><strong>Block one channel</strong> — stop just that channel (for example texts), on that one address.</li>
+        <li><strong>A text STOP makes two stops</strong> — one on the phone number and one on the person. To undo a mistake, both need lifting, and lifting is an administrator's job.</li>
+        <li><strong>Add proof of permission</strong> records that the person said yes. It asks for the exact words they agreed to, the version of the wording, the date, where the proof is kept, and a note. If you do not have the words, you do not have proof — do not record one.</li>
+        <li><strong>Saved but still stopped.</strong> A permission can be saved and still blocked by an opt-out — the answer says <em>still suppressed</em>. The permission is safe; an administrator has to deal with the stop.</li>
+        <li><strong>Corrections are never deletions.</strong> A wrong stop or a wrong permission is corrected with a new record that says what it replaces. The old one stays in the timeline.</li>
+      </ul>
+
+      <h2 id="consent-linking">📇 Linking an address or phone to a person</h2>
+      <ul>
+        <li><strong>Add an address</strong> adds another email or phone number to <em>this</em> person. It is their record, not a new one — all their permissions and history stay together.</li>
+        <li><strong>The ×</strong> next to an address takes that one address off this person. Nobody else's record is touched, and a stop that came with the address travels with it.</li>
+        <li><strong>Not sure they are already on file?</strong> Press <strong>Is this already known?</strong> — it looks the detail up and links it to the person already on file instead of starting a second record.</li>
+        <li><strong>If the screen warns of a conflict</strong>, two people claim the same address. Do not use that address until it is settled in the merge review — a permission for a conflicted address is refused.</li>
+      </ul>
+
+      <h2 id="consent-matching">👥 Reviewing identity matches</h2>
+      <ul>
+        <li><strong>Merge review</strong> is the queue of possible duplicates: two records that look like the same person.</li>
+        <li>Each review shows the two people side by side with the clues that raised it. <strong>Nothing is preselected</strong>, on purpose.</li>
+        <li><strong>Same person:</strong> choose which side to keep, tick the box that says you understand do-not-contact will cover both and consent will not widen, write a note, and merge.</li>
+        <li><strong>Not the same person:</strong> press <strong>Dismiss — two separate people</strong> and write a note. They stay separate.</li>
+        <li><strong>Merging never gives permission.</strong> A permission held on one side does not make the other side's address allowed. A stop on either side covers both.</li>
+        <li><strong>Undoing a wrong merge:</strong> use <strong>Split</strong> to move the chosen addresses to a new person. A split keeps any do-not-contact on both sides.</li>
+      </ul>
+
+      <h2 id="consent-next">⏭️ What happens next</h2>
+      <ul>
+        <li><strong>What a stop does.</strong> <em>Stop all contact</em> stops every channel and reason for that person, including addresses added later. <em>Block one channel</em> stops that channel on that address.</li>
+        <li><strong>What shadow means.</strong> While a channel is in <em>shadow</em>, the check runs and is logged, but nothing is blocked yet — except a stop: an opt-out, bounce or complaint always stops, in every stage. So if the screen says &ldquo;not allowed&rdquo; and a message still went out, that is shadow doing its job; tell your administrator.</li>
+        <li><strong>Just before sending, the sender checks again.</strong> If something changed since you tested — a new stop, an expired permission — the message stops.</li>
+        <li><strong>Nothing is sent by a test.</strong> Testing a contact never sends anything; it only records the answer.</li>
+        <li><strong>Lifting a stop</strong> is an administrator's job, and only when the person asks to be contacted again or the stop was a mistake. Lifting a stop does not create permission — it only removes the block.</li>
+        <li><strong>One set of answers everywhere.</strong> The same shared consent service answers for every SwiftSoftware app, so a stop someone gave in one place holds in all of them.</li>
+      </ul>
+
       <h2 id="text-credits">💬 Texting &amp; text credits</h2>
       <p>Texting is how your campaigns reach people by text message. Every workspace chooses how those texts are paid for, and how much is left decides whether the next one can go out.</p>
       <ul>

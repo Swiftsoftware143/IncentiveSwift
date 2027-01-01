@@ -111,6 +111,7 @@ html[data-theme="dark"]{--g50:#0f1117;--g100:#151925;--g200:#2d3148;--g300:#3a3f
     <a href="#plan-requests">Plan Requests</a>
     <a href="#reward-bank">Reward Bank</a>
     <a href="#reward-terms">Reward Terms &amp; FAQ</a>
+    <a href="#consent-permissions">Consent</a>
   </div>
 </nav>
 <div class="container">
@@ -1181,6 +1182,230 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
   </div>
 </section>
 
+<!-- ── CONSENT &amp; PERMISSIONS (kanban t_90b1d413) ─────────────────────────────────────────────
+     Seven sections for the shared consent service behind the console's "Consent & permissions"
+     screen. Operator-facing copy only: no API paths, no migration numbers. Every capability named
+     here is one the served screen carries; the proofs are t_ad1234d5 (screen), t_be0695a8 (MCP)
+     and t_f57ee3dc (synthetic-record proof set). -->
+<section id="consent-permissions">
+  <h2 class="sec-title"><span class="sec-num">21</span> 🛡️ Consent and permissions</h2>
+  <div class="card">
+    <h3>Where the answers come from</h3>
+    <p>Open <strong>Consent &amp; permissions</strong> in the <strong>Audience &amp; Comms</strong> menu of the console. The screen asks one shared consent service — the same service every SwiftSoftware app uses — and shows its answer. The screen never works permission out for itself: a cell says <strong>Yes — allowed</strong> or <strong>No — not allowed</strong>, and opening it shows the sentence the service gave, in its own words.</p>
+    <p>Every message is checked twice: once when it is queued, and again just before it leaves. A check never sends anything. Only a <strong>Yes</strong> whose time has not run out lets a message go.</p>
+  </div>
+  <div class="card">
+    <h3>The five policy switches</h3>
+    <p>Each workspace has five switches. <strong>All five start off, or empty.</strong> Turning one on lets more people be contacted, so it is never an account setting.</p>
+    <table>
+      <thead><tr><th>Switch</th><th>Off (the default)</th><th>On</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Cold-email prospecting</strong></td><td>Prospecting email cannot be allowed for anyone.</td><td>The cold-email tools may email an address that has no permission on file, with every stop still applied. Cold texting is never allowed, whatever this switch says.</td></tr>
+        <tr><td><strong>Missed-call text-back</strong></td><td>An inbound call never supports a text message.</td><td>A missed call can support one service text within 24 hours.</td></tr>
+        <tr><td><strong>Offline evidence for phone</strong></td><td>Paper forms and well-documented old records count for email only — never for texts or calls.</td><td>The same evidence is accepted for texts and calls.</td></tr>
+        <tr><td><strong>Maximum consent age</strong></td><td>No number set: consent does not expire unless the form itself says so.</td><td>A number of days: consent older than that is treated as expired and the person must agree again.</td></tr>
+        <tr><td><strong>Business engagements</strong></td><td>Empty: only a reply, a booking, a purchase, an opt-in or a form with permission makes someone warm.</td><td>The business's own engagement types named here count as making someone warm. Being warm is never permission to contact.</td></tr>
+      </tbody>
+    </table>
+    <div class="callout warn"><strong>Who changes them.</strong> A platform administrator only — never an account setting, never from this console. The change needs a written approval reference, and the database refuses to turn a switch on without one. The switches are shown read-only in the consent service's own operator console; the IncentiveSwift console reads permission from the service and cannot change its policy.</div>
+  </div>
+  <div class="card">
+    <h3>Rollout stages: shadow, read-only and enforce</h3>
+    <p>Each channel (text, email, voice, and so on) has its own stage in each workspace.</p>
+    <table>
+      <thead><tr><th>Stage</th><th>What happens</th></tr></thead>
+      <tbody>
+        <tr><td><strong>shadow</strong></td><td>Every check is made and its answer is logged. A message still goes unless the answer says it must stop — an opt-out, a refusal, a cold text. A <em>missing</em> permission record does not stop a send in shadow.</td></tr>
+        <tr><td><strong>read-only</strong></td><td>The same as shadow, and an operator sees the answer on screen before sending by hand.</td></tr>
+        <tr><td><strong>enforce</strong></td><td>A message goes only when the answer says allowed.</td></tr>
+        <tr><td><strong>no stage set</strong></td><td>Treated as <strong>enforce</strong>. Shadow must be set before a sender is switched on.</td></tr>
+      </tbody>
+    </table>
+    <div class="callout info"><strong>Stops are never softened.</strong> An opt-out, a bounce, a complaint or a refusal applies in every stage, shadow included. A stage only decides what a <em>missing</em> permission does.</div>
+    <p><strong>Who changes a stage:</strong> the platform administrator only, per workspace and per channel, with a written approval record. Order: text first (a wrong text costs the most), then marketing and newsletter email, then transactional email, voice and the rest. Each channel is approved before it moves to enforce.</p>
+  </div>
+</section>
+
+<section id="consent-roles">
+  <h2 class="sec-title"><span class="sec-num">22</span> 🔑 Roles, credentials and scopes</h2>
+  <div class="card">
+    <h3>The roles and what each one may do</h3>
+    <table>
+      <thead><tr><th>Action</th><th>Minimum role</th></tr></thead>
+      <tbody>
+        <tr><td>See a person, the permission grid, the timeline, a stored answer; search</td><td><strong>Viewer</strong> (read-only)</td></tr>
+        <tr><td>Find or link an address to a person; record proof of permission; record a stop; record an engagement</td><td><strong>Operator</strong></td></tr>
+        <tr><td>Test one contact, or a list of up to 500</td><td><strong>Operator</strong></td></tr>
+        <tr><td>Ask for a match review; merge; split</td><td><strong>Operator</strong> (the consent service's AI-tool door requires Administrator for merge and split — the stricter rule applies there)</td></tr>
+        <tr><td>Import a list (dry run, then commit)</td><td><strong>Operator</strong></td></tr>
+        <tr><td>Ask for an erasure</td><td><strong>Operator</strong></td></tr>
+        <tr><td>Lift a suppression</td><td><strong>Administrator only</strong></td></tr>
+        <tr><td>Export a person</td><td><strong>Administrator only</strong></td></tr>
+        <tr><td>Place or release a legal hold</td><td><strong>Administrator only</strong></td></tr>
+        <tr><td>Approve an erasure</td><td><strong>Administrator, and a different person from the one who asked</strong></td></tr>
+        <tr><td>Change a policy switch or a rollout stage; create or revoke a credential</td><td><strong>Platform administrator only</strong> — not available in this console, the API or the AI tools</td></tr>
+      </tbody>
+    </table>
+    <p>Another system (a sender) uses an <strong>integration</strong> credential. It can look a person up, link an address, record permission and stops, record an engagement, run checks, ask for a match review and import. It cannot read the timeline, look up an old answer, settle a match review, merge or split, lift a stop, export, hold or approve an erasure.</p>
+  </div>
+  <div class="card">
+    <h3>In the IncentiveSwift console</h3>
+    <p>An <strong>account administrator</strong> (the account's own admin, super admin or company admin role) is treated as a consent administrator. Any other signed-in team member is an operator. So a team member who is not an account administrator sees a stop and cannot lift it, and cannot export, hold or approve an erasure: the button is refused with a plain sentence and nothing is written. The product's AI tools follow the same split — the administrator tools need an account administrator's key.</p>
+  </div>
+  <div class="card">
+    <h3>Credentials, and how one is revoked</h3>
+    <ul>
+      <li><strong>One credential per workspace.</strong> It names the workspace and nothing else: the workspace is taken from the credential, never from the request, so one workspace can never read another's records. It is minted once by the platform administrator; the key is shown once and stored sealed. The console only says whether the workspace is connected — it never shows the key.</li>
+      <li><strong>The second credential is for erasure approval.</strong> A second, different person holds it, so one person cannot both ask for and approve an erasure alone.</li>
+      <li><strong>Revoking.</strong> The platform administrator revokes the credential in the consent service's own tool. From that moment the workspace is refused as <em>not connected</em> and the old key is accepted nowhere. Mint a new credential to reconnect. Revoking ends the workspace's access only — records, history and suppressions stay.</li>
+      <li>A credential is not a person. Never put one in a message, a note or any free-text field.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="consent-suppressions">
+  <h2 class="sec-title"><span class="sec-num">23</span> 🚫 Suppressions: correction and lift</h2>
+  <div class="card">
+    <h3>What a suppression is</h3>
+    <p>A suppression is a record that says <strong>do not contact</strong>: an opt-out (a STOP), a hard bounce, a complaint, or a do-not-contact request. Active suppressions sit above the permission grid. A suppression can cover one address or the whole person.</p>
+  </div>
+  <div class="card">
+    <h3>Correcting a wrong suppression</h3>
+    <ul>
+      <li><strong>Nothing is deleted.</strong> A wrong stop is corrected with a <em>lift</em> that names the stop it undoes. Both the stop and the lift stay in the timeline for good: the original stop, who recorded it and when; the lift, who made it, why, the evidence reference and the note.</li>
+      <li><strong>When a lift is allowed:</strong> only when the stop was recorded in error (wrong person, wrong number, a mistake at capture) or the person asked to be contacted again. Never to tidy a list, and never because a campaign needs the address.</li>
+      <li><strong>Who lifts:</strong> an administrator only. A team member sees the stop and cannot lift it.</li>
+      <li><strong>How:</strong> open the person → <em>Active suppressions</em> → <strong>Lift…</strong> → choose the reason kind, give the evidence reference and a note.</li>
+      <li><strong>Lift both stops of a text opt-out.</strong> A text STOP records two stops — one for the number and one for the person. Lift both, or the one left behind keeps blocking.</li>
+      <li><strong>After a lift there is no permission by itself.</strong> Lifting a stop removes the block; the address is contactable only where a permission (<em>Yes</em>) exists for that channel and purpose.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>What follows a person</h3>
+    <p>A do-not-contact spreads to both sides of a merge and stays on both sides of a split. An unlinked address takes its suppression with it. A stop recorded against a number nobody on file had yet still counts when that person arrives later.</p>
+  </div>
+</section>
+
+<section id="consent-identity">
+  <h2 class="sec-title"><span class="sec-num">24</span> 👥 Identity: merge, split and match reviews</h2>
+  <div class="card">
+    <h3>One person, many addresses</h3>
+    <p>One person is an <em>identity</em>: a name and any number of addresses and phone numbers. Permission and stops belong to the person and to each address. Searching never creates anyone; <strong>Is this already known?</strong> links a new detail to a person already on file, or starts a cold record for it. Neither grants anything.</p>
+  </div>
+  <div class="card">
+    <h3>When to merge</h3>
+    <p>Merge when two records are the same human being — an old record and a new one, a mistyped address, two spellings of a name. Read both records first; nothing is preselected. The person merging must tick the confirmation and write a note.</p>
+    <ul>
+      <li>All their permissions and history are kept together.</li>
+      <li>A do-not-contact on either side covers both people.</li>
+      <li><strong>Consent does not widen:</strong> a permission held on one side never makes the other side's address allowed.</li>
+      <li>The merge is kept in the record: which record was kept and which was absorbed.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>When to split</h3>
+    <p>Split when a merge turned out to be two different people, or when one record holds addresses of two different people. Split moves the chosen addresses to a new person, or undoes a chosen merge. Tick box and note are required. <strong>A split keeps any do-not-contact on both sides</strong> — a split never restores contact.</p>
+  </div>
+  <div class="card">
+    <h3>Match reviews</h3>
+    <ul>
+      <li><strong>Ask for a review</strong> when two records might be the same person (a note is required). The review queue lists every possible duplicate waiting for a person to look at.</li>
+      <li>Each review shows both sides side by side with the signals that raised it and the score. Nothing is preselected.</li>
+      <li><strong>Same person:</strong> choose which side to keep, tick the confirmation, write a note, merge.</li>
+      <li><strong>Not the same person:</strong> dismiss — they stay separate and are not offered again for the same reason.</li>
+      <li><strong>A conflict</strong> is two people claiming one address. The address shows a conflict warning and permission for it is refused until a match review is settled.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="consent-import">
+  <h2 class="sec-title"><span class="sec-num">25</span> 📥 Importing old opt-outs</h2>
+  <div class="card">
+    <h3>Order, and the dry run first</h3>
+    <p>Bring the old opt-outs in <em>first</em> — the list of people who said stop — before any permission records. <strong>Run the dry run</strong> reads the file, lists every row and what would change, and <strong>writes nothing</strong>. <strong>Commit this file</strong> stays disabled until a dry run of that exact file exists; change the file and the dry run must be run again.</p>
+  </div>
+  <div class="card">
+    <h3>What each row code means</h3>
+    <table>
+      <thead><tr><th>Code</th><th>What it means</th></tr></thead>
+      <tbody>
+        <tr><td><strong>opt_out_recorded</strong></td><td>The opt-out in the file was saved.</td></tr>
+        <tr><td><strong>do_not_contact</strong></td><td>Skipped — this person asked for no contact already.</td></tr>
+        <tr><td><strong>partly_suppressed</strong></td><td>Staged; some contact is already blocked.</td></tr>
+        <tr><td><strong>possible_match_queued</strong></td><td>This may be someone already on file. It went to the merge-review queue.</td></tr>
+        <tr><td><strong>permission_recorded</strong> / <strong>permission_already_recorded</strong></td><td>Documented permission is on file.</td></tr>
+        <tr><td><strong>permission_blocked_by_suppression</strong></td><td>Permission was saved, but an opt-out still blocks it.</td></tr>
+        <tr><td><strong>permission_not_recorded</strong></td><td>Staged as a cold record — the claim had no proof. The next code says what was missing.</td></tr>
+        <tr><td><strong>rejected, with a reason</strong></td><td>Invalid address or number; no address or number; row incomplete; collected in the future; opt-out matches no address in the file; source record reused with different content.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h3>When to commit</h3>
+    <ul>
+      <li>You have read the dry run: every rejected row understood, the <em>possible_match_queued</em> rows worked in the queue, and a sample of the permission rows checked against the original proof.</li>
+      <li>Running the same file again adds nothing — the same file answers with its first result.</li>
+      <li>The report shows what happened to each row — added, skipped or refused — and can be opened again later.</li>
+    </ul>
+    <div class="callout warn"><strong>An import never invents consent.</strong> A claim with no proof is staged as cold and says what was missing; it never fills a missing date with today. Paper or documented evidence for a text or call needs the offline-evidence switch on — without it that evidence counts for email only. An opt-out needs no proof.</div>
+  </div>
+</section>
+
+<section id="consent-hold-erasure">
+  <h2 class="sec-title"><span class="sec-num">26</span> 🗄️ Export, legal hold and erasure</h2>
+  <div class="card">
+    <h3>Export one person</h3>
+    <p>An administrator can download everything stored about one person — their details, addresses, events and evidence. Every export is logged as a sensitive action. Give a note for what it is for.</p>
+  </div>
+  <div class="card">
+    <h3>Legal hold</h3>
+    <p>A legal hold <strong>keeps the person's record even if they ask for erasure</strong>. While the hold is open the record cannot be merged, split or erased. Place it with a note; it gets an id, shown when it is placed — keep that id. Releasing needs the id and a note, and the record can then be erased if the person asks.</p>
+  </div>
+  <div class="card">
+    <h3>Erasure: two different people</h3>
+    <ul>
+      <li>A team member or an administrator asks for the erasure, with a note. It then waits.</li>
+      <li><strong>A second, different administrator must approve it.</strong> The person who asked cannot approve their own request — the approval needs the workspace's second credential, which a second person holds.</li>
+      <li>An erasure is refused while a legal hold is open. Release the hold first.</li>
+      <li><strong>What erasure removes:</strong> the person's name, addresses and evidence.</li>
+      <li><strong>What erasure keeps:</strong> the record that the request was made and who approved it; a do-not-contact entry that stores only a scrambled code, so a later import cannot bring the person back; the suppression that stops contact; and any legal hold. Backups have their own separate process.</li>
+    </ul>
+    <div class="callout warn"><strong>Notes are permanent.</strong> Free-text notes, source ids and reference numbers are never erased. Put ids and reference numbers in a note — never an email address, a phone number or message text.</div>
+  </div>
+</section>
+
+<section id="consent-monitoring">
+  <h2 class="sec-title"><span class="sec-num">27</span> 📡 Monitoring and alerts</h2>
+  <div class="card">
+    <h3>What is watched</h3>
+    <p>A read-only check runs every five minutes. Each of these returns a row only when something is wrong, and every row is an alert.</p>
+    <table>
+      <thead><tr><th>Check</th><th>What an alert means</th></tr></thead>
+      <tbody>
+        <tr><td>A stop with no live suppression</td><td>An opt-out event exists but the current-state row is missing — an opt-out may be ignored.</td></tr>
+        <tr><td>A stop marked lifted with no lift event</td><td>The records say lifted but no lift exists.</td></tr>
+        <tr><td>A <em>Yes</em> that no grant supports</td><td>The grid would show permission nobody gave, for that address, channel and purpose.</td></tr>
+        <tr><td>A message allowed after an opt-out from the same address was on file</td><td>Someone may have been contacted after asking to stop. Check the stop and the person first.</td></tr>
+        <tr><td>A sender still retrying after being told to stop</td><td>More than 10 attempts under the same reference — a sender is ignoring the answer.</td></tr>
+        <tr><td>A text webhook answering the wrong way (401 or a server error)</td><td>A lost inbound webhook may be a lost STOP. Check the text provider's side.</td></tr>
+        <tr><td>Checks failing</td><td>More than 1% of checks answering a server error over six minutes.</td></tr>
+      </tbody>
+    </table>
+    <p><strong>Not measured yet:</strong> whether a sender ever sends more messages than it had allowed answers for — no sender reports its sends back today.</p>
+    <p><strong>Daily glance:</strong> denials by reason and by sender, the age of the consent used at send time, the size of the match-review queue, and how long a check takes.</p>
+  </div>
+  <div class="card">
+    <h3>What an alert means, and what to do</h3>
+    <ul>
+      <li>One alert per bad row. Its first line names the check, the workspace and the record ids.</li>
+      <li>Do not clear it without finding the person: check whether an opt-out was missed. The person must not be contacted again until it is fixed.</li>
+      <li>A check that cannot run (a query error, or no access to the log) alerts as <strong>UNKNOWN</strong>. It never reads as clean.</li>
+      <li>The same finding repeats after six hours.</li>
+      <li><strong>If the consent service is down:</strong> a check cannot answer, and a failed check answers "not allowed". Nothing sends while the service cannot answer. Fix the service; never send around it.</li>
+    </ul>
+  </div>
+</section>
+
 <!-- ── SCREEN REFERENCE (kanban t_d45a9d46) ─────────────────────────────────────────────────────
      One anchored section per console screen. The anchor is the screen id the console's hash router
      uses, so the inline guide panel's "Read the full guide →" lands on the screen the operator is
@@ -1207,7 +1432,7 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
     <a href="#feedback">Feedback</a> · <a href="#support-tickets">Support Tickets</a> ·
     <a href="#workspaces">Workspaces</a> · <a href="#domains">Domains</a> · <a href="#surfaces">Surfaces</a> ·
     <a href="#libraries">Library &amp; Content</a> · <a href="#rules">Rules &amp; eligibility</a> · <a href="#gallery">Judged contests</a> ·
-    <a href="#quiz-versions">Quiz versions</a> · <a href="#quiz-builder">Quiz builder</a> · <a href="#points-and-rewards">Points &amp; rewards</a> · <a href="#integrations">Integration Center</a>
+    <a href="#quiz-versions">Quiz versions</a> · <a href="#quiz-builder">Quiz builder</a> · <a href="#points-and-rewards">Points &amp; rewards</a> · <a href="#integrations">Integration Center</a> · <a href="#consent">Consent &amp; permissions</a>
   </p>
 </div>
 
@@ -2009,6 +2234,15 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
       <li>A workspace that texts with IncentiveSwift credits sends from a number the operator assigns to it on the fleet Telnyx account. The Texting screen shows <strong>My number</strong> &mdash; supplied by SwiftSoftware. Inbound replies go to the account that owns the receiving number.</li>
       <li>The operator assigns, reassigns and releases numbers on the console&rsquo;s <strong>Phone numbers</strong> screen. Numbers are passed at cost &mdash; there is no markup and no per-number price.</li>
     </ul>
+  </div>
+</section>
+
+<section id="consent">
+  <h2 class="sec-title"><span class="sec-num">S49</span> 🛡️ Consent &amp; permissions</h2>
+  <div class="card">
+    <p>The screen behind the consent service. Find a person and open them to see the lifecycle label (cold or warm), the permission grid — one row per address or phone number, one column per reason you might contact them, each cell saying <strong>Yes — allowed</strong> or <strong>No — not allowed</strong> in words — the active suppressions above the grid, and the full timeline, newest first. Every control carries its own sentence underneath it, so the help is read without clicking.</p>
+    <p>From here: stop all contact · block one channel · add proof of permission (exact wording, version, date, evidence reference) · test a contact (sends nothing, is logged) · add an address and remove one · record an engagement · merge two records or split one · the merge-review queue (same person or two separate people) · import a list with a dry run first · and, for an administrator, export, legal hold and erasure.</p>
+    <p><strong>Sections 21–27</strong> of this guide explain the switches, the roles, suppressions, identity, imports, erasure and monitoring. The user guide explains the same screen without the administrator detail.</p>
   </div>
 </section>
 
