@@ -870,7 +870,7 @@ const Campaigns = () => {
   const needsQuizQuestions = (c) => c.type === 'quiz' && c.question_count === 0;
 
   return html`<div>
-    <div class="flex items-center justify-between mb-4"><h2 class="text-xl font-bold">Campaigns</h2><div class="flex gap-2 items-center"><input class="input" style="width:240px" placeholder="Search..." value=${st.search || ''} onInput=${e => { st.search = e.target.value; renderApp(); }} /><button class="btn btn-sm btn-blue" id="campaignAddButton" onClick=${() => { show(null); }}>+ New Campaign</button></div></div>
+    <div class="flex items-center justify-between mb-4"><h2 class="text-xl font-bold">Campaigns</h2><div class="flex gap-2 items-center"><input class="input" style="width:240px" placeholder="Search..." value=${st.search || ''} onInput=${e => { st.search = e.target.value; renderApp(); }} /><a class="btn btn-sm btn-outline" id="campaignIqsLink" href="https://app.incentiveswift.com/iqs.html" target="_blank" rel="noopener" style="text-decoration:none" title="IQS — Intelligent Qualifying Surveys: the qualifying-survey module (separate from campaign types; a survey can optionally gate a campaign)">🎯 IQS — Qualifying Surveys</a><button class="btn btn-sm btn-blue" id="campaignAddButton" onClick=${() => { show(null); }}>+ New Campaign</button></div></div>
     ${st.cloneMsg && html`<div class="text-xs mb-3" style="color:#15803d" id="cloneSaved">✓ ${st.cloneMsg}</div>`}
     ${st.cloneErr && html`<div class="text-xs mb-3 text-red-500" id="cloneErr">${st.cloneErr}</div>`}${st.statusMsg && html`<div class="text-xs mb-3" style="color:#15803d" id="campaignStatusMsg">\u2713 ${st.statusMsg}</div>`}${st.statusErr && html`<div class="text-xs mb-3 text-red-500" id="campaignStatusErr">${st.statusErr}</div>`}
     <div class="card p-0 overflow-hidden">
@@ -963,6 +963,9 @@ const Campaigns = () => {
           const radiusPx = parseInt(theme.border_radius, 10) || 12;
           const colorField = (key, label) => html`<div><label class="text-xs font-medium block mb-1 text-gray-500">${label}</label><input type="color" value=${theme[key] || ''} onInput=${e => setTheme(key, e.target.value)} class="input" style="height:36px;padding:3px;width:100%;cursor:pointer" /></div>`;
           return html`<div class="space-y-3">
+            ${!isEdit && html`<div class="text-xs p-2 rounded" id="iqsCampaignLink" style="background:#f5f3ff;border:1px solid #ddd6fe;color:#5b21b6">
+              🎯 <b>Qualifying survey (IQS)?</b> A qualifying survey is not a campaign Mechanic Type — it is the separate <b>IQS — Intelligent Qualifying Surveys</b> module (passing score, branching, Hot/Warm/Cold). Create the survey there, then optionally attach it to a campaign as that campaign’s gate: <a href="https://app.incentiveswift.com/iqs.html" target="_blank" rel="noopener" style="text-decoration:underline;font-weight:600">Open IQS — Qualifying Surveys</a>.
+            </div>`}
             <div><label class="text-sm font-medium block mb-1" for="campaignName">Name</label><input class="input" id="campaignName" name="name" placeholder="e.g. Summer Giveaway" aria-describedby="campaignFormError" value=${cf.name} onInput=${e => { cf.name = e.target.value; cf.formErr = ''; }} />${cf.formErr ? html`<div class="text-red-500 text-xs mt-1" id="campaignFormError" role="alert">${cf.formErr}</div>` : null}</div>
             <div class="grid grid-cols-2 gap-3">
               <div><label class="text-sm font-medium block mb-1">Mechanic Type</label>
@@ -1331,6 +1334,14 @@ register({
     "id": "campaigns",
     "label": "Campaigns",
     "icon": "\ud83d\udce2"
+  },
+  {
+    "order": 7.5,
+    "id": "iqs",
+    "label": "IQS — Qualifying Surveys",
+    "icon": "\ud83c\udfaf",
+    "href": "https://app.incentiveswift.com/iqs.html",
+    "title": "IQS — Intelligent Qualifying Surveys: the qualifying-survey module (separate from campaign types; a survey can optionally gate a campaign)"
   }
 ],
   views: { 'campaigns': Campaigns },

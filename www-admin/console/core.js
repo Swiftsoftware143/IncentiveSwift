@@ -269,7 +269,7 @@ const ADMIN_GROUPS = [
     { id: 'dashboard' }, { id: 'analytics' }, { id: 'provisioning' }, { id: 'impersonation' }, { id: 'ops' },
   ]},
   { id: 'campaigns-engagement', label: 'Campaigns & Engagement', items: [
-    { id: 'campaigns' }, { id: 'quizbuilder' }, { id: 'quizvers' }, { id: 'rules' }, { id: 'gallery' }, { id: 'kiosk' },
+    { id: 'campaigns' }, { id: 'iqs' }, { id: 'quizbuilder' }, { id: 'quizvers' }, { id: 'rules' }, { id: 'gallery' }, { id: 'kiosk' },
   ]},
   { id: 'loyalty-rewards', label: 'Loyalty & Rewards', items: [
     { sub: 'Rewards' }, { id: 'viral' }, { id: 'promo-codes' }, { id: 'loyalty-secret-codes' }, { id: 'reward-bank' }, { id: 'reward-award' }, { id: 'reward-terms' }, { id: 'prizes' }, { id: 'wins' }, { id: 'entries' }, { id: 'offers' },
@@ -382,7 +382,12 @@ const App = () => {
     ? html`<span class="badge badge-yellow" data-buy-requests=${S.buyRequestsWaiting} style="margin-left:auto" title=${plural(S.buyRequestsWaiting, 'customer is', 'customers are') + ' waiting for a plan to be activated'}>${S.buyRequestsWaiting}</span>`
     : null;
 
-  const navButton = (n) => html`<button type="button" class="nav-item ${effectiveView === n.id ? 'active' : ''}" onClick=${() => go(n.id)} aria-label=${n.label} data-nav-item=${n.id}>
+  const navButton = (n) => n.href
+    ? html`<a class="nav-item ${effectiveView === n.id ? 'active' : ''}" href=${n.href} aria-label=${n.label} title=${n.title || n.label} data-nav-item=${n.id} style="text-decoration:none">
+        <span>${n.icon}</span><span class="nav-text">${n.label}</span>
+        ${plansBadge(n)}
+      </a>`
+    : html`<button type="button" class="nav-item ${effectiveView === n.id ? 'active' : ''}" onClick=${() => go(n.id)} aria-label=${n.label} data-nav-item=${n.id}>
     <span>${n.icon}</span><span class="nav-text">${n.label}</span>
     ${plansBadge(n)}
   </button>`;
