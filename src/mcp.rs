@@ -84,9 +84,9 @@ impl CredentialResolver for ApiKeyResolver {
         };
 
         let rows: Vec<(String, Uuid, bool, Option<DateTime<Utc>>, String)> = sqlx::query_as(
-            "SELECT k.key_hash, k.tenant_id, k.is_active, k.expires_at, COALESCE(u.role, '') \
+            "SELECT k.key_hash, k.tenant_id, k.is_active, k.expires_at, COALESCE(a.role, '') \
                FROM api_keys k \
-               LEFT JOIN users u ON u.id = k.user_id \
+               LEFT JOIN accounts a ON a.id = k.tenant_id \
               WHERE k.prefix = $1",
         )
         .bind(prefix)
@@ -101,7 +101,7 @@ impl CredentialResolver for ApiKeyResolver {
         let now = Utc::now();
         let mut has_live = false;
         let mut has_dead = false;
-        for (key_hash, account_id, is_active, expires_at, user_role) in rows {
+        for (key_hash, account_id, is_active, expires_at, account_role) in rows {
             let expired = expires_at.is_some_and(|e| e <= now);
             if !is_active || expired {
                 has_dead = true;
@@ -112,14 +112,17 @@ impl CredentialResolver for ApiKeyResolver {
                 if !self.account_live(account_id).await? {
                     return Err(AuthError::Revoked);
                 }
-                // The key's owning user's account role decides whether the caller holds the
-                // account-administrator role, so the admin-only consent tools share the gate the
-                // console already uses (`consent_admin_role` in `src/handlers/consent_handler.rs`:
+                // The account's own role (`accounts.role`, the column login mints into the token
+                // and the guard re-reads) decides whether the caller holds the account-
+                // administrator role, so the admin-only consent tools share the gate the console
+                // already uses (`consent_admin_role` in `src/handlers/consent_handler.rs`:
                 // account roles `admin`, `super_admin`, `company_admin` are administrators).
-                // Every existing tool still filters on the single account id below; only the
-                // consent admin tools require `Role::Admin`.
+                // `api_keys.tenant_id` is a FK to `accounts(id)`; `api_keys.user_id` is NOT a
+                // users.id in this app (measured: 0 of the live keys join users, every one joins
+                // accounts). Every existing tool still filters on the single account id below;
+                // only the consent admin tools require `Role::Admin`.
                 let role = if matches!(
-                    user_role.as_str(),
+                    account_role.as_str(),
                     "admin" | "super_admin" | "company_admin"
                 ) {
                     Role::Admin
