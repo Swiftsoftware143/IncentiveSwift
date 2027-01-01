@@ -515,42 +515,15 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
             handlers::consent_handler::router(state.clone()),
         )
         .nest("/api/v1/feedback", crate::feedback::router(state.clone()))
-        .nest(
-            "/api/v1/private-email",
-            crate::private_email::router(state.clone()),
-        )
-        // Mailgun / SMTP inbound delivery. ANONYMOUS BY NECESSITY: the provider posts here with no
-        // session; the credential is the per-domain signing key the handler verifies over the raw
-        // body. The 25 MB limit is scoped to this ONE path because an attached message is posted
-        // as multipart with the file's bytes, and axum's 2 MB default would refuse it before the
-        // handler ran. Listed in `security::route_policy::PUBLIC_ROUTES`.
-        .route(
-            "/api/v1/webhooks/mailgun/inbound",
-            post(crate::private_email::webhook_handler::inbound_webhook)
-                .layer(axum::extract::DefaultBodyLimit::max(25 * 1024 * 1024)),
-        )
-        // The provider's DELIVERY events (2026-11-22): a hard bounce, a spam complaint and a list
-        // unsubscribe, posted with no session like every provider webhook. The credential is a
-        // secret this app generates and carries IN THE PATH (`mailgun_events_token`), compared in
-        // constant time before anything is written; a wrong token is a 403 and records nothing.
-        // Listed in `security::route_policy::PUBLIC_ROUTES` and censused there.
+        // ── INBOUND MAIL IS RETIRED (David, 2027-01-01) ─────────────────────────────────────
+        // IncentiveSwift is OUTGOING only: campaign emails, notifications and replies the
+        // workspace sends. Nobody has a mailbox here, so nothing receives mail: the inbox API,
+        // the Mailgun inbound receiver and the SendGrid Inbound Parse receiver are not mounted.
+        // The mail provider's DELIVERY-events receiver (a bounce or a spam complaint) stays:
+        // it suppresses the address, which is what protects the shared sending reputation.
         .route(
             "/api/v1/webhooks/mailgun/events/:token",
             post(compliance_events::events_webhook),
-        )
-        // SendGrid Inbound Parse — the OTHER receiver a domain can pick (measured 2026-11-14: the
-        // handler and its named router existed, the console handed every SendGrid-hosted customer a
-        // `…/api/v1/webhooks/sendgrid/inbound/<token>` URL, and nothing ever mounted the router, so
-        // that URL answered a router 404 and those inboxes could receive nothing). Mounted with the
-        // same 25 MB envelope and its own body-read deadline; the token in the path is the whole
-        // credential (SendGrid signs nothing), so the path is in
-        // `security::route_policy::PUBLIC_ROUTES`. The router is a NAMED fn rather than an inline
-        // `Router::new()` so the route censuses can see the real prefix (kanban t_f75da95f).
-        .nest(
-            "/api/v1/webhooks/sendgrid",
-            crate::private_email::webhook_handler::sendgrid_router(
-                body_deadline::BodyReadDeadline::from_secs(config.body_read_deadline_secs),
-            ),
         )
         // Public routes
         .route("/api/v1/health", get(handlers::health::health_check))

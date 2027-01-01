@@ -311,22 +311,15 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     "/api/v1/payment-webhooks/stripe",
     "/api/v1/payment-webhooks/nmi",
     "/api/v1/payment-webhooks/epi",
-    // The mail provider's delivery receiver (kanban t_101cd6ca). Mailgun posts a delivery here
-    // with no session; the credential is the per-domain signing key the handler verifies against
-    // the raw body (`timestamp`+`token`+`signature`). A domain with no key configured accepts
-    // nothing, so an unconfigured address is refused rather than trusted.
-    "/api/v1/webhooks/mailgun/inbound",
+    // INBOUND MAIL IS RETIRED (David, 2027-01-01): IncentiveSwift receives nothing. The Mailgun
+    // inbound receiver and the SendGrid Inbound Parse receiver are no longer mounted, so they are
+    // not listed here either. The mailgun DELIVERY-events receiver below stays — a bounce or a
+    // complaint suppresses the address and protects the shared sending reputation.
     // The provider's DELIVERY events (2026-11-22): a hard bounce, a spam complaint and a list
     // unsubscribe, posted with no session like every provider webhook. The credential is a secret
     // this app generates and carries IN THE PATH (`mailgun_events_token`), compared in constant
     // time before anything is written; a wrong token is a 403 and records nothing.
     "/api/v1/webhooks/mailgun/events/:token",
-    // The OTHER receiver a domain can choose (kanban 2026-11-14): SendGrid Inbound Parse. It signs
-    // nothing — there is no HMAC and no header — so the credential is the unguessable per-domain
-    // `inbound_token` IN THE PATH, and the handler resolves the domain BY IT before writing
-    // anything. A token that names no domain writes nothing. Without this entry the mounted route
-    // would be refused 401 by default-deny before the token was ever looked at.
-    "/api/v1/webhooks/sendgrid/inbound/:token",
     // The Telnyx inbound SMS webhook (kanban t_6c4eed85). ANONYMOUS BY NECESSITY: Telnyx holds no
     // session of ours. The credential is the Ed25519 signature over `telnyx-timestamp|body`
     // (`telnyx-signature-ed25519` + `telnyx-timestamp`), verified against the account public key

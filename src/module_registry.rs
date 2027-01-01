@@ -206,11 +206,10 @@ pub async fn resolve(pool: &PgPool, tenant_id: Uuid, key: &str) -> Result<Resolv
     };
 
     match key {
-        "private_email" => Ok(Resolved {
-            enabled: true,
-            source: "plan",
-            limit_value: None,
-        }),
+        // INBOUND MAIL IS RETIRED in IncentiveSwift (David, 2027-01-01): the app sends only and
+        // nobody has a mailbox here, so this module resolves to "not offered" whatever the plan
+        // says. A retired inbox must never read as enabled.
+        "private_email" => Ok(Resolved::refused("retired")),
         other => {
             let stated = tier_limit(pool, tier, other).await?;
             Ok(Resolved {
