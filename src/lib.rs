@@ -70,6 +70,7 @@ pub mod campaign_redirects;
 pub mod campaign_rules;
 pub mod captcha;
 pub mod consent_capture;
+pub mod consent_check;
 pub mod module_registry;
 /// The branded page a PAUSED campaign's public link answers instead of a dead end
 /// (kanban t_3afd8d6a).

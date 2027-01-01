@@ -730,7 +730,7 @@ async fn send_telnyx_sms(
     to: &str,
     message: &str,
 ) -> Result<(), String> {
-    crate::sms_wallet::send_text(state, account_id, to, message, false)
+    crate::sms_wallet::send_text(state, account_id, to, message, false, "service")
         .await
         .map(|_| ())
 }
@@ -744,7 +744,12 @@ async fn send_telnyx_sms_inner(
     message: &str,
     compliance_reply: bool,
 ) -> Result<(), String> {
-    crate::sms_wallet::send_text(state, account_id, to, message, compliance_reply)
+    let purpose = if compliance_reply {
+        "transactional"
+    } else {
+        "service"
+    };
+    crate::sms_wallet::send_text(state, account_id, to, message, compliance_reply, purpose)
         .await
         .map(|_| ())
 }

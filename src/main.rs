@@ -77,6 +77,7 @@ pub mod compliance;
 mod compliance_events;
 mod config;
 pub mod consent_capture;
+pub mod consent_check;
 /// Tell the OPERATOR when a customer's first password never reached them (2026-11-16, parity with
 /// MissedCall Respondr commit 273e092). Without it a locked-out customer was only a badge on a
 /// screen nobody opens.

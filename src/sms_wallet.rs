@@ -1149,6 +1149,7 @@ pub async fn send_text(
     to: &str,
     message: &str,
     compliance_reply: bool,
+    purpose: &str,
 ) -> Result<SendReceipt, String> {
     let pool = &state.db;
 
@@ -1179,6 +1180,33 @@ pub async fn send_text(
             });
         }
     }
+
+    if let Some(acc) = account_id {
+        if let Some(reason) = crate::consent_check::gate(
+            pool,
+            &crate::consent_check::CheckRequest {
+                account_id: acc,
+                channel: "sms",
+                purpose,
+                identifier_kind: "phone",
+                identifier: to,
+                correlation_key: &format!("incentiveswift:sms:send:{acc}:{purpose}"),
+                point: crate::consent_check::Point::Send,
+                template_type: None,
+                never_block: compliance_reply,
+            },
+        )
+        .await
+        {
+            return Ok(SendReceipt {
+                sent: false,
+                charged: 0,
+                mode: PayMode::Platform,
+                withheld: Some(reason),
+            });
+        }
+    }
+    // no account credential exists for the installation's own carrier reply (account_id = None)
 
     // 3. Who sends, and who pays.
     let sender = resolve_sender(pool, account_id).await?;

@@ -526,6 +526,32 @@ pub async fn flush_account_batch(state: &AppState, batch: AccountBatch) -> Batch
     for (index, (id, _account_id, to, template_type, vars, attempts)) in
         batch.rows.into_iter().enumerate()
     {
+        if let Some(reason) = crate::consent_check::gate(
+            &state.db,
+            &crate::consent_check::CheckRequest {
+                account_id: batch.account_id,
+                channel: "email",
+                purpose: crate::consent_check::purpose_for_template(&template_type),
+                identifier_kind: "email",
+                identifier: &to,
+                correlation_key: &format!("incentiveswift:email_queue:send:{id}"),
+                point: crate::consent_check::Point::Send,
+                template_type: Some(&template_type),
+                never_block: false,
+            },
+        )
+        .await
+        {
+            let _ = sqlx::query(
+                "UPDATE pending_emails SET status = 'retired', last_error = $2 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(&reason)
+            .execute(&state.db)
+            .await;
+            tracing::info!(email_id = %id, reason = %reason, "email retired: consent check withheld this send");
+            continue;
+        }
         let result =
             sender::send_template_by_type(&state.db, batch.account_id, &to, &template_type, &vars)
                 .await;
@@ -590,6 +616,24 @@ pub async fn schedule_email(
         return Ok(id);
     }
     let id = Uuid::new_v4();
+    if let Some(reason) = crate::consent_check::gate(
+        pool,
+        &crate::consent_check::CheckRequest {
+            account_id,
+            channel: "email",
+            purpose: crate::consent_check::purpose_for_template(template_type),
+            identifier_kind: "email",
+            identifier: to_email,
+            correlation_key: &format!("incentiveswift:email_queue:queue:{id}"),
+            point: crate::consent_check::Point::Queue,
+            template_type: Some(template_type),
+            never_block: false,
+        },
+    )
+    .await
+    {
+        return Err(reason);
+    }
     sqlx::query(
         "INSERT INTO pending_emails (id, account_id, to_email, template_type, vars, send_at, status)
          VALUES ($1, $2, $3, $4, $5, $6, 'pending')",

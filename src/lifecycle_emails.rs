@@ -392,9 +392,31 @@ pub async fn trigger_entry_lifecycle(
     let followup_tpl = followup_template(campaign_type, vars);
 
     // Stage 1 — immediate
-    let r = sender::send_template_by_type(&state.db, account_id, to_email, entry_tpl, vars).await;
-    if let Err(e) = r {
-        tracing::warn!("Entry email ({} ) skipped: {e}", entry_tpl);
+    let consent = crate::consent_check::gate(
+        &state.db,
+        &crate::consent_check::CheckRequest {
+            account_id,
+            channel: "email",
+            purpose: crate::consent_check::purpose_for_template(entry_tpl),
+            identifier_kind: "email",
+            identifier: to_email,
+            correlation_key: &format!("incentiveswift:lifecycle:send:{account_id}:{entry_tpl}"),
+            point: crate::consent_check::Point::Send,
+            template_type: Some(entry_tpl),
+            never_block: false,
+        },
+    )
+    .await;
+    if let Some(reason) = consent {
+        tracing::info!(
+            "Entry email ({entry_tpl}) skipped: consent check withheld this send: {reason}"
+        );
+    } else {
+        let r =
+            sender::send_template_by_type(&state.db, account_id, to_email, entry_tpl, vars).await;
+        if let Err(e) = r {
+            tracing::warn!("Entry email ({} ) skipped: {e}", entry_tpl);
+        }
     }
 
     // Stage 3 — schedule 24h later (dedupe by campaign handled by caller's call site)

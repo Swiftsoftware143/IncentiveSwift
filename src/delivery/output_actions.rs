@@ -215,14 +215,35 @@ pub async fn execute_output_actions(
                 )
                 .await;
 
-                let _ = crate::delivery::sender::send_email(
+                let consent = crate::consent_check::gate(
                     &state.db,
-                    *account_id,
-                    to,
-                    &rendered_subject,
-                    &rendered_body,
+                    &crate::consent_check::CheckRequest {
+                        account_id: *account_id,
+                        channel: "email",
+                        purpose: "contest_loyalty",
+                        identifier_kind: "email",
+                        identifier: to,
+                        correlation_key: &format!(
+                            "incentiveswift:output_action:email:send:{contact_id}"
+                        ),
+                        point: crate::consent_check::Point::Send,
+                        template_type: Some("output_action_email"),
+                        never_block: false,
+                    },
                 )
                 .await;
+                if let Some(reason) = consent {
+                    tracing::info!(to = %to, reason = %reason, "output action email withheld by consent check");
+                } else {
+                    let _ = crate::delivery::sender::send_email(
+                        &state.db,
+                        *account_id,
+                        to,
+                        &rendered_subject,
+                        &rendered_body,
+                    )
+                    .await;
+                }
             }
             "sms" => {
                 let message = action_config
@@ -432,7 +453,16 @@ async fn fire_webhook_with_method(client: &Client, url: &str, method: &str, payl
 /// workspace's own Telnyx key when it chose one, otherwise one IncentiveSwift credit per text,
 /// refused with a plain sentence when the wallet is empty (kanban t_3695b751).
 async fn send_sms_via_telnyx(state: &AppState, account_id: &Uuid, to: &str, message: &str) {
-    match crate::sms_wallet::send_text(state, Some(*account_id), to, message, false).await {
+    match crate::sms_wallet::send_text(
+        state,
+        Some(*account_id),
+        to,
+        message,
+        false,
+        "contest_loyalty",
+    )
+    .await
+    {
         Ok(receipt) => {
             if let Some(reason) = receipt.withheld {
                 tracing::info!(to = %to, reason = %reason, "campaign SMS withheld before any provider call");

@@ -425,29 +425,48 @@ pub async fn create_entry(
                 "prize_name": campaign.config.get("prize_name").and_then(|v| v.as_str()).unwrap_or(""),
                 "entry_id": entry_id.to_string(),
             });
-            // Try per-type template first, then generic "winner"
-            let mut res = crate::delivery::sender::send_template_by_type(
+            let consent = crate::consent_check::gate(
                 &state.db,
-                campaign.account_id,
-                to_email,
-                &template_type,
-                &vars,
+                &crate::consent_check::CheckRequest {
+                    account_id: campaign.account_id,
+                    channel: "email",
+                    purpose: crate::consent_check::purpose_for_template(&template_type),
+                    identifier_kind: "email",
+                    identifier: to_email,
+                    correlation_key: &format!("incentiveswift:entry:{entry_id}:prize:send"),
+                    point: crate::consent_check::Point::Send,
+                    template_type: Some(&template_type),
+                    never_block: false,
+                },
             )
             .await;
-            if res.is_err() {
-                res = crate::delivery::sender::send_template_by_type(
+            if let Some(reason) = consent {
+                tracing::info!("Prize email skipped: consent check withheld this send: {reason}");
+            } else {
+                // Try per-type template first, then generic "winner"
+                let mut res = crate::delivery::sender::send_template_by_type(
                     &state.db,
                     campaign.account_id,
                     to_email,
-                    "winner",
+                    &template_type,
                     &vars,
                 )
                 .await;
+                if res.is_err() {
+                    res = crate::delivery::sender::send_template_by_type(
+                        &state.db,
+                        campaign.account_id,
+                        to_email,
+                        "winner",
+                        &vars,
+                    )
+                    .await;
+                }
+                if let Err(e) = res {
+                    tracing::warn!("Prize email send failed: {e}");
+                }
+                // Best-effort: don't fail the entry if email fails
             }
-            if let Err(e) = res {
-                tracing::warn!("Prize email send failed: {e}");
-            }
-            // Best-effort: don't fail the entry if email fails
         }
     }
 
