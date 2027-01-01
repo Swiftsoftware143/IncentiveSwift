@@ -1,0 +1,613 @@
+{
+  "schema": 1,
+  "note": "Source of truth for the hand-written sections of IncentiveSwift's published API reference. scripts/build-api-docs.py merges this over the routes parsed from src/ by /opt/swift/scripts/api-docs-build.py and writes www-app/api-docs.json + www-app/api-docs.html. Edit THIS file, then run the builder — never edit www-app/api-docs.json by hand.",
+  "info_description_suffix": " Consent and permissions calls live under /api/v1/consent — see the \"Consent and permissions\" section below. A failed consent check always carries allowed:false and must_block:true.",
+  "consent_tag": "Consent & permissions",
+  "consent_prefix": "/api/v1/consent",
+  "consent_operations": {
+    "GET /api/v1/consent/status": {
+      "summary": "Consent connection status",
+      "description": "Local to IncentiveSwift (not forwarded). Reports whether this installation has a consent service address, whether this account is connected to it, and which consent role your account role maps to (admin or operator).",
+      "role": "any signed-in member",
+      "upstream": null,
+      "rate_class": "local"
+    },
+    "GET /api/v1/consent/wordings": {
+      "summary": "Read the three consent wordings",
+      "description": "Local to IncentiveSwift. The three wording rows the contest entry form shows (contest_loyalty, marketing, newsletter) and whether each is usable. editable is true only for account administrators.",
+      "role": "any signed-in member",
+      "upstream": null,
+      "rate_class": "local"
+    },
+    "PUT /api/v1/consent/wordings/{purpose}": {
+      "summary": "Save one consent wording",
+      "description": "Local to IncentiveSwift. Replaces the wording shown on the entry form for one purpose (contest_loyalty, marketing, newsletter). Body: {\"version\":\"2027-01-01.1\",\"text\":\"<exact words>\"}. Both fields are required (version up to 100 characters, text up to 8,000).",
+      "role": "admin only",
+      "upstream": null,
+      "rate_class": "local"
+    },
+    "POST /api/v1/consent/identities/resolve": {
+      "summary": "Resolve an identity",
+      "description": "Forwards to the consent service (/v1/identities/resolve). Finds the person behind an email or phone, or stages a new record. Never implies permission: a new record is a cold record.",
+      "role": "operator, admin",
+      "upstream": "POST /v1/identities/resolve",
+      "rate_class": "writes"
+    },
+    "POST /api/v1/consent/identities/search": {
+      "summary": "Search identities",
+      "description": "Forwards to /v1/identities/search. POST (not GET) so addresses never land in URLs or access logs. Returns masked addresses.",
+      "role": "operator, admin",
+      "upstream": "POST /v1/identities/search",
+      "rate_class": "lookups"
+    },
+    "POST /api/v1/consent/identities/merge": {
+      "summary": "Merge two identities",
+      "description": "Forwards to /v1/identities/merge. Combines two records into one person; permissions and history stay together.",
+      "role": "operator, admin",
+      "upstream": "POST /v1/identities/merge",
+      "rate_class": "writes"
+    },
+    "POST /api/v1/consent/identities/{id}/split": {
+      "summary": "Split an identity",
+      "description": "Forwards to /v1/identities/{id}/split. Undoes a merge when one record turned out to be two people.",
+      "role": "operator, admin",
+      "upstream": "POST /v1/identities/{id}/split",
+      "rate_class": "writes"
+    },
+    "POST /api/v1/consent/identities/{id}/identifiers": {
+      "summary": "Link an identifier",
+      "description": "Forwards to /v1/identities/{id}/identifiers. Adds another email or phone to an existing person.",
+      "role": "operator, admin",
+      "upstream": "POST /v1/identities/{id}/identifiers",
+      "rate_class": "writes"
+    },
+    "POST /api/v1/consent/identities/{id}/identifiers/{identifier_id}/unlink": {
+      "summary": "Unlink an identifier",
+      "description": "Forwards to /v1/identities/{id}/identifiers/{identifier_id}/unlink. Body: {\"note\":\"...\"}.",
+      "role": "operator, admin",
+      "upstream": "POST /v1/identities/{id}/identifiers/{identifier_id}/unlink",
+      "rate_class": "writes"
+    },
+    "GET /api/v1/consent/identities/{id}/permissions": {
+      "summary": "Permission summary (the grid)",
+      "description": "Forwards to /v1/identities/{id}/permissions. One line per identifier x channel x purpose with allowed, code, explanation and review_at, plus active suppressions and lifecycle_label.",
+      "role": "operator, admin",
+      "upstream": "GET /v1/identities/{id}/permissions",
+      "rate_class": "lookups"
+    },
+    "GET /api/v1/consent/identities/{id}/events": {
+      "summary": "Identity timeline",
+      "description": "Forwards to /v1/identities/{id}/events. Newest first. Query: before, before_id, limit (any other query parameter is dropped before it reaches the consent service).",
+      "role": "operator, admin",
+      "upstream": "GET /v1/identities/{id}/events",
+      "rate_class": "lookups"
+    },
+    "GET /api/v1/consent/identities/{id}/warm-eligibility": {
+      "summary": "Warm eligibility",
+      "description": "Forwards to /v1/identities/{id}/warm-eligibility. Answers whether CoreSwift may hold this contact as a lead: {eligible, reason}.",
+      "role": "operator, admin",
+      "upstream": "GET /v1/identities/{id}/warm-eligibility",
+      "rate_class": "checks"
+    },
+    "POST /api/v1/consent/identities/{id}/export": {
+      "summary": "Export an identity record",
+      "description": "Forwards to /v1/identities/{id}/export. Body: {\"note\":\"...\"}. Logged as a sensitive action.",
+      "role": "admin only",
+      "upstream": "POST /v1/identities/{id}/export",
+      "rate_class": "bulk"
+    },
+    "POST /api/v1/consent/identities/{id}/legal-holds": {
+      "summary": "Place a legal hold",
+      "description": "Forwards to /v1/identities/{id}/legal-holds. Body: {\"note\":\"...\"}. Keeps the record even if erasure is requested.",
+      "role": "admin only",
+      "upstream": "POST /v1/identities/{id}/legal-holds",
+      "rate_class": "writes"
+    },
+    "POST /api/v1/consent/legal-holds/{id}/release": {
+      "summary": "Release a legal hold",
+      "description": "Forwards to /v1/legal-holds/{id}/release. Body: {\"note\":\"...\"}.",
+      "role": "admin only",
+      "upstream": "POST /v1/legal-holds/{id}/release",
+      "rate_class": "writes"
+    },
+    "POST /api/v1/consent/identities/{id}/erasure-requests": {
+      "summary": "Request an erasure",
+      "description": "Forwards to /v1/identities/{id}/erasure-requests. A second administrator must approve it.",
+      "role": "operator, admin",
+      "upstream": "POST /v1/identities/{id}/erasure-requests",
+      "rate_class": "writes"
+    },
+    "POST /api/v1/consent/erasure-requests/{id}/approve": {
+      "summary": "Approve an erasure (second person)",
+      "description": "Forwards to /v1/erasure-requests/{id}/approve. The approver must be a DIFFERENT administrator from the requester; the same person gets 409 precondition_failed.",
+      "role": "admin only (a second administrator)",
+      "upstream": "POST /v1/erasure-requests/{id}/approve",
+      "rate_class": "writes"
+    },
+    "POST /api/v1/consent/consent-events": {
+      "summary": "Record proof of permission",
+      "description": "Forwards to /v1/consent-events. Carries the exact wording the person agreed to and an idempotency_key. Returns {event_id, replayed, still_suppressed}.",
+      "role": "operator, admin",
+      "upstream": "POST /v1/consent-events",
+      "rate_class": "writes"
+    },
+    "POST /api/v1/consent/suppression-events": {
+      "summary": "Record a suppression — or lift one",
+      "description": "Forwards to /v1/suppression-events. event.action \"suppressed\" is an operator action; event.action \"unsuppressed\" (a LIFT) is admin-only and refused with 403 admin_required for every other member. Never rate limited at the consent service.",
+      "role": "operator (suppressed) / admin only (unsuppressed)",
+      "upstream": "POST /v1/suppression-events",
+      "rate_class": "never limited (opt-out)"
+    },
+    "POST /api/v1/consent/engagement-events": {
+      "summary": "Record engagement",
+      "description": "Forwards to /v1/engagement-events. Something the person did (a reply, a booking). It is not permission to contact them. Returns {engagement_id, identity_id, replayed, qualifies, lifecycle}.",
+      "role": "operator, admin",
+      "upstream": "POST /v1/engagement-events",
+      "rate_class": "writes"
+    },
+    "POST /api/v1/consent/contact-checks": {
+      "summary": "Check whether a contact may be messaged",
+      "description": "Forwards to /v1/contact-checks. Decides from current records; sends nothing. Returns decision_id, allowed, code, reason, next_action, must_block, valid_until. Every check is logged and decided again — correlation_key never replays an old answer.",
+      "role": "operator, admin",
+      "upstream": "POST /v1/contact-checks",
+      "rate_class": "checks"
+    },
+    "POST /api/v1/consent/contact-checks/batch": {
+      "summary": "Check an audience (up to 500)",
+      "description": "Forwards to /v1/contact-checks/batch. Body is an array of check requests (up to 500); the answer is an array of decisions in the same order. Costs one check unit per 10 rows (minimum 1).",
+      "role": "operator, admin",
+      "upstream": "POST /v1/contact-checks/batch",
+      "rate_class": "checks (1 unit per 10 rows)"
+    },
+    "GET /api/v1/consent/contact-checks/{id}": {
+      "summary": "Look up a past decision",
+      "description": "Forwards to /v1/contact-checks/{decision_id}. Shows the answer and reasons exactly as they were at that moment. An old decision cannot be used to send later.",
+      "role": "operator, admin",
+      "upstream": "GET /v1/contact-checks/{id}",
+      "rate_class": "lookups"
+    },
+    "GET /api/v1/consent/match-reviews": {
+      "summary": "List possible duplicates",
+      "description": "Forwards to /v1/match-reviews. Every possible duplicate waiting for a person to look at.",
+      "role": "operator, admin",
+      "upstream": "GET /v1/match-reviews",
+      "rate_class": "lookups"
+    },
+    "POST /api/v1/consent/match-reviews": {
+      "summary": "Ask for a merge review",
+      "description": "Forwards to /v1/match-reviews. Asks a person to look at two records that might be the same person. Returns {review_id}.",
+      "role": "operator, admin",
+      "upstream": "POST /v1/match-reviews",
+      "rate_class": "writes"
+    },
+    "POST /api/v1/consent/match-reviews/{id}/dismiss": {
+      "summary": "Dismiss a merge review",
+      "description": "Forwards to /v1/match-reviews/{id}/dismiss. Says these two records are different people. Body: {\"note\":\"...\"}.",
+      "role": "operator, admin",
+      "upstream": "POST /v1/match-reviews/{id}/dismiss",
+      "rate_class": "writes"
+    },
+    "POST /api/v1/consent/imports": {
+      "summary": "Import old opt-outs (dry run, then commit)",
+      "description": "Forwards to /v1/imports. dry_run:true shows what would change without changing anything; commit with dry_run:false and the dry_run_batch_id. An import can stage people and can carry documented permission; it can never invent permission. Body needs source_system, idempotency_key and up to 2,000 rows.",
+      "role": "operator, admin",
+      "upstream": "POST /v1/imports",
+      "rate_class": "bulk"
+    },
+    "GET /api/v1/consent/imports/{id}": {
+      "summary": "Import report",
+      "description": "Forwards to /v1/imports/{id}. What happened to each row: staged, duplicate, suppressed, needs_review.",
+      "role": "operator, admin",
+      "upstream": "GET /v1/imports/{id}",
+      "rate_class": "lookups"
+    }
+  },
+  "sections": [
+    {
+      "id": "consent",
+      "title": "Consent and permissions",
+      "blocks": [
+        {
+          "kind": "p",
+          "text": "These are the consent calls this workspace can make. Every route sits under /api/v1/consent and answers to your IncentiveSwift API key (Bearer) or a signed-in console session. The tenant is always the account your credential belongs to — never a value in the body."
+        },
+        {
+          "kind": "p",
+          "text": "Three routes are local to IncentiveSwift: GET /api/v1/consent/status, GET /api/v1/consent/wordings and PUT /api/v1/consent/wordings/{purpose}. Every other route forwards to the shared consent service (ConsentLayer) at {CONSENT_API_URL}/v1/... using this account's own consent credential, and passes the service's answer back: allowed, code, reason, lifecycle_label and explanation are the service's words. The service's own reference is linked under \"Consent service API\"."
+        },
+        {
+          "kind": "p",
+          "text": "Roles. An account administrator (account role admin, super_admin or company_admin) holds consent admin. Any other signed-in member holds consent operator: read and record, but the five admin calls are refused here with 403 admin_required before the service is asked: export, legal hold, release a legal hold, approve an erasure, and lifting a suppression (suppression-events with event.action \"unsuppressed\")."
+        },
+        {
+          "kind": "table",
+          "columns": ["Method", "Path", "Who can call", "What it does"],
+          "rows_from_operations": true
+        },
+        {
+          "kind": "p",
+          "text": "Synthetic examples. Every id, address and name below is made up (0198c0de-... ids, +120****0150 masked numbers, example.com addresses). No real person is shown."
+        },
+        {
+          "kind": "code",
+          "label": "Check a contact before sending — allowed",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/consent/contact-checks",
+            "headers": {"Authorization": "Bearer <your workspace API key>", "Content-Type": "application/json"},
+            "body": {
+              "subject": {"identifier": {"kind": "email", "value": "r***@example.com"}},
+              "channel": "email",
+              "purpose": "marketing",
+              "campaign_ref": "spring-launch",
+              "correlation_key": "spring-launch/riley"
+            }
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "decision_id": "0198c0de-0000-7000-8000-000000000001",
+              "attempt": 1,
+              "allowed": true,
+              "code": "allowed_by_consent",
+              "reason": "The person agreed to email marketing on 2026-12-20.",
+              "next_action": null,
+              "consent_event_ids": ["0198c0de-0000-7000-8000-000000000010"],
+              "suppression_event_ids": [],
+              "match_confidence": "exact",
+              "enforcement_mode": "enforce",
+              "must_block": false,
+              "decided_at": "2026-12-20T09:31:00Z",
+              "valid_until": "2026-12-20T09:32:00Z"
+            }
+          }
+        },
+        {
+          "kind": "code",
+          "label": "Check a contact before sending — blocked by a suppression",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/consent/contact-checks",
+            "headers": {"Authorization": "Bearer <your workspace API key>", "Content-Type": "application/json"},
+            "body": {
+              "subject": {"identifier": {"kind": "phone", "value": "+120****0150"}},
+              "channel": "sms",
+              "purpose": "marketing",
+              "campaign_ref": "spring-launch",
+              "correlation_key": "spring-launch/riley-sms"
+            }
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "decision_id": "0198c0de-0000-7000-8000-000000000002",
+              "attempt": 1,
+              "allowed": false,
+              "code": "suppressed",
+              "reason": "The person opted out of all text message contact (since 2026-12-20).",
+              "next_action": "None, unless the person texts START and then opts in again.",
+              "consent_event_ids": [],
+              "suppression_event_ids": ["0198c0de-0000-7000-8000-000000000011"],
+              "match_confidence": "exact",
+              "enforcement_mode": "enforce",
+              "must_block": true,
+              "decided_at": "2026-12-20T09:31:00Z",
+              "valid_until": "2026-12-20T09:32:00Z"
+            }
+          }
+        },
+        {
+          "kind": "code",
+          "label": "Resolve an identity",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/consent/identities/resolve",
+            "headers": {"Authorization": "Bearer <your workspace API key>", "Content-Type": "application/json"},
+            "body": {
+              "identifiers": [{"kind": "email", "value": "riley@example.com"}],
+              "display_name": "Riley Example",
+              "source_system": "operator_console"
+            }
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "identity_id": "0198c0de-0000-7000-8000-000000000020",
+              "outcome": "created",
+              "lifecycle": "staged",
+              "lifecycle_label": "Cold record. No permission is implied.",
+              "match_confidence": "none",
+              "suppressed": false
+            }
+          }
+        },
+        {
+          "kind": "code",
+          "label": "Read a person's permissions",
+          "request": {
+            "method": "GET",
+            "path": "/api/v1/consent/identities/0198c0de-0000-7000-8000-000000000020/permissions",
+            "headers": {"Authorization": "Bearer <your workspace API key>"}
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "identity": {
+                "id": "0198c0de-0000-7000-8000-000000000020",
+                "lifecycle": "staged",
+                "lifecycle_label": "Cold record. No permission is implied.",
+                "identifiers": [
+                  {"id": "0198c0de-0000-7000-8000-000000000021", "kind": "email", "value": "r***@example.com", "verification": "unverified"}
+                ]
+              },
+              "lines": [
+                {
+                  "identifier_id": "0198c0de-0000-7000-8000-000000000021",
+                  "channel": "email",
+                  "purpose": "marketing",
+                  "allowed": false,
+                  "code": "consent_missing",
+                  "explanation": "There is no permission on file for email marketing.",
+                  "review_at": null
+                }
+              ],
+              "active_suppressions": [],
+              "allowed_count": 0
+            }
+          }
+        },
+        {
+          "kind": "code",
+          "label": "Record proof of permission (a grant)",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/consent/consent-events",
+            "headers": {"Authorization": "Bearer <your workspace API key>", "Content-Type": "application/json"},
+            "body": {
+              "subject": {"identifier": {"kind": "email", "value": "riley@example.com"}},
+              "event": {
+                "action": "granted",
+                "channel": "email",
+                "purpose": "marketing",
+                "basis": "form_submission",
+                "source": {"system": "incentiveswift", "record_id": "0198c0de-0000-7000-8000-000000000030", "context": {"form_id": "contest-entry"}},
+                "wording": {"version": "2027-01-01.1", "text": "Yes, send me offers and news by email."},
+                "captured_at": "2026-12-20T09:30:00Z",
+                "actor": {"kind": "person", "reference": "incentiveswift:entry:0198c0de-0000-7000-8000-000000000030"},
+                "evidence": {"reference": "incentiveswift:entry:0198c0de-0000-7000-8000-000000000030", "payload": {"checkbox": "checked_by_person"}},
+                "idempotency_key": "0198c0de-0000-7000-8000-000000000030:email:marketing"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "body": {
+              "event_id": "0198c0de-0000-7000-8000-000000000031",
+              "replayed": false,
+              "still_suppressed": false
+            }
+          }
+        },
+        {
+          "kind": "code",
+          "label": "Record a suppression (stop all contact), then lift it",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/consent/suppression-events",
+            "headers": {"Authorization": "Bearer <your workspace API key>", "Content-Type": "application/json"},
+            "body": {
+              "subject": {"identifier": {"kind": "email", "value": "riley@example.com"}},
+              "event": {
+                "action": "suppressed",
+                "reason": "do_not_contact",
+                "source": {"system": "incentiveswift", "record_id": "0198c0de-0000-7000-8000-000000000040"},
+                "actor": {"kind": "person", "reference": "incentiveswift:user:0198c0de-0000-7000-8000-000000000041"},
+                "idempotency_key": "0198c0de-0000-7000-8000-000000000040:suppressed"
+              }
+            }
+          },
+          "response": {
+            "status": 200,
+            "body": {"event_id": "0198c0de-0000-7000-8000-000000000042", "replayed": false, "still_suppressed": false},
+            "note": "To lift a suppression, send event.action \"unsuppressed\" with lift and note. That call is admin only."
+          }
+        },
+        {
+          "kind": "code",
+          "label": "A refused call: a tenant_id in the body",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/consent/identities/resolve",
+            "headers": {"Authorization": "Bearer <your workspace API key>", "Content-Type": "application/json"},
+            "body": {"tenant_id": "0198c0de-0000-7000-8000-000000000099", "identifiers": [{"kind": "email", "value": "riley@example.com"}]}
+          },
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "the request body does not match the documented shape (line 1, column 14)",
+              "code": "invalid_body",
+              "retryable": false,
+              "upstream_status": 400,
+              "upstream": {
+                "error": {
+                  "code": "invalid_body",
+                  "message": "the request body does not match the documented shape (line 1, column 14)",
+                  "retryable": false
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "codes",
+      "title": "Decision and error codes",
+      "blocks": [
+        {
+          "kind": "p",
+          "text": "A contact check always answers 200 with a decision. Read allowed (and code) — send only when allowed is true and the clock is before valid_until. must_block is the safety switch: while a channel is in shadow mode stop when must_block is true and log the rest."
+        },
+        {
+          "kind": "table",
+          "columns": ["Decision code", "allowed", "Meaning"],
+          "rows": [
+            ["allowed_by_consent", "true", "The person gave permission for this channel and purpose."],
+            ["allowed_by_relationship", "true", "A relationship basis covers this message (for example a reply or a booking)."],
+            ["allowed_prospecting_suppression_clean", "true", "Prospecting is enabled and no suppression applies."],
+            ["suppressed", "false", "The person opted out of this channel (or all channels). Always blocks."],
+            ["global_suppression", "false", "A platform-wide suppression covers this address. Always blocks."],
+            ["cold_sms_prohibited", "false", "Cold text messages are not permitted here. Always blocks."],
+            ["consent_missing", "false", "No permission on file for this channel and purpose."],
+            ["consent_denied", "false", "The person said no for this channel and purpose. Always blocks."],
+            ["consent_revoked", "false", "Permission was granted and then withdrawn. Always blocks."],
+            ["consent_expired", "false", "The permission passed its expiry date."],
+            ["consent_unknown", "false", "Whether the person agreed is unknown — treated as no."],
+            ["identifier_required", "false", "The subject carries no single address for this channel (an identity rather than an identifier)."],
+            ["invalid_identifier", "false", "The address or phone number is not usable."],
+            ["channel_identifier_mismatch", "false", "This identifier cannot be reached on that channel (an email on sms, for example)."],
+            ["identity_not_found", "false", "No person with that identifier in this tenant."],
+            ["permission_not_established", "false", "An integration is told this instead of identity_not_found or consent_missing, so a check cannot be used to discover who is on file."],
+            ["identity_conflict", "false", "The identifier is claimed by more than one record; a person must resolve it."],
+            ["not_graduated", "false", "The record has not graduated to a stage where this purpose may be used."],
+            ["prospecting_not_enabled", "false", "Prospecting is off for this business."],
+            ["basis_not_accepted", "false", "The stated basis is not accepted for this channel and purpose."],
+            ["caller_not_permitted", "false", "This credential may not make this check."],
+            ["tenant_inactive", "false", "The tenant is not active. Always blocks."]
+          ]
+        },
+        {
+          "kind": "p",
+          "text": "HTTP status and error codes. The consent service answers errors as {\"error\":{\"code\",\"message\",\"retryable\"}}. IncentiveSwift's consent door flattens that to {\"error\":\"<message>\",\"code\":\"<code>\",\"retryable\":<bool>,\"upstream_status\":<n>,\"upstream\":{...}} and keeps the service's own sentence word for word. Local IncentiveSwift refusals answer {\"error\":\"<message>\",\"code\":\"<code>\"}."
+        },
+        {
+          "kind": "table",
+          "columns": ["HTTP", "code", "retryable", "When"],
+          "rows": [
+            ["400", "invalid_body", "false", "Wrong shape, including an unknown field or a tenant_id in a body."],
+            ["400", "invalid_id", "false", "A path id that is not a valid identifier (IncentiveSwift door)."],
+            ["400", "invalid_field", "false", "A value the rule cannot accept (wrong channel for the identifier, for example)."],
+            ["401", "unauthorized / Authentication required", "false", "No credential, or a credential the service or the workspace does not accept."],
+            ["403", "admin_required", "false", "An account member without the admin role called an admin-only route (IncentiveSwift door)."],
+            ["403", "forbidden", "false", "The consent service refused the credential's role."],
+            ["404", "not_found", "false", "Not found in this tenant."],
+            ["409", "idempotency_conflict", "false", "A different body was sent under an idempotency_key already used."],
+            ["409", "precondition_failed", "false", "The rule's precondition failed (an erasure approved by the same admin who asked, for example)."],
+            ["409", "busy", "true", "The record is busy; try again."],
+            ["422", "rule code (invalid_field, invalid_wording, ...)", "false", "A broken rule."],
+            ["429", "rate_limited", "true", "Slow down. See Rate limits."],
+            ["502", "consent_layer_unreachable / consent_layer_bad_answer", "true", "IncentiveSwift could not reach the consent service, or its answer was unreadable. Nothing was changed."],
+            ["503", "consent_layer_not_connected / consent_layer_not_configured", "true", "This account is not connected to the consent service yet, or this installation has no service address. Nothing was read or changed."],
+            ["503", "unavailable", "true", "The consent service's database is unavailable."]
+          ]
+        },
+        {
+          "kind": "p",
+          "text": "A failed check also carries allowed:false and must_block:true. If a contact-check call comes back with an error status instead of a decision, the body still says allowed:false and must_block:true, so a caller that reads only allowed still stops."
+        }
+      ]
+    },
+    {
+      "id": "idempotency",
+      "title": "Idempotency and retries",
+      "blocks": [
+        {
+          "kind": "list",
+          "items": [
+            "Every write of an event or an import carries an idempotency_key: unique per source system, 1 to 200 bytes. Required on consent-events, suppression-events, engagement-events and imports.",
+            "The same request sent again with the same key returns the FIRST result with replayed:true (and still_suppressed on an event receipt). It is not recorded twice.",
+            "A DIFFERENT body sent under a key that was already used is refused: 409 idempotency_conflict. Nothing is changed.",
+            "The workspace's own entry-form grants use the key \"{entry_id}:{channel}:{purpose}\", so a retried form submission cannot record the same grant twice.",
+            "The IncentiveSwift consent door forwards the body unchanged, so the idempotency_key you send to /api/v1/consent/* is the key the consent service sees.",
+            "A contact check is not idempotent and never replays: correlation_key only ties retries of one send together in the log. Every check is decided again from current records."
+          ]
+        },
+        {
+          "kind": "code",
+          "label": "Retrying a write with the same idempotency_key",
+          "request": {
+            "method": "POST",
+            "path": "/api/v1/consent/consent-events",
+            "headers": {"Authorization": "Bearer <your workspace API key>", "Content-Type": "application/json"},
+            "body": {"subject": {"identifier": {"kind": "email", "value": "riley@example.com"}}, "event": {"action": "granted", "channel": "email", "purpose": "marketing", "basis": "form_submission", "source": {"system": "incentiveswift", "record_id": "0198c0de-0000-7000-8000-000000000030"}, "wording": {"version": "2027-01-01.1", "text": "Yes, send me offers and news by email."}, "captured_at": "2026-12-20T09:30:00Z", "actor": {"kind": "person", "reference": "incentiveswift:entry:0198c0de-0000-7000-8000-000000000030"}, "idempotency_key": "0198c0de-0000-7000-8000-000000000030:email:marketing"}}
+          },
+          "response": {
+            "status": 200,
+            "body": {"event_id": "0198c0de-0000-7000-8000-000000000031", "replayed": true, "still_suppressed": false}
+          }
+        }
+      ]
+    },
+    {
+      "id": "rate-limits",
+      "title": "Rate limits",
+      "blocks": [
+        {
+          "kind": "p",
+          "text": "Limits are per credential at the consent service — the account's own consent credential, which IncentiveSwift's consent door forwards with. The IncentiveSwift door itself adds no limit layer. A limited call answers 429 with code rate_limited and retryable:true."
+        },
+        {
+          "kind": "table",
+          "columns": ["Class", "Limit", "Applies to"],
+          "rows": [
+            ["Checks", "50 per second, burst 200", "POST /api/v1/consent/contact-checks, GET /api/v1/consent/identities/{id}/warm-eligibility. Batch check costs one unit per 10 rows (minimum 1)."],
+            ["Writes", "20 per second, burst 100", "resolve, merge, split, link/unlink identifier, consent-events, engagement-events, match review request/dismiss, legal hold and release, erasure request and approve."],
+            ["Lookups", "60 to start, then 1 per second", "identity search, decision lookup, permission summary, timeline, match review list, import report."],
+            ["Bulk jobs", "10 to start, then 1 every 5 seconds", "POST /api/v1/consent/imports, POST /api/v1/consent/identities/{id}/export."],
+            ["Opt-outs", "Never rate limited", "POST /api/v1/consent/suppression-events — an opt-out is never turned away."]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "webhooks",
+      "title": "Webhook signatures and replay",
+      "blocks": [
+        {
+          "kind": "p",
+          "text": "Inbound texts (a STOP, START or HELP reply) reach the consent service directly — there is no IncentiveSwift /api/v1 route for them. The endpoint is POST https://consent.mcontrol.fyi/webhooks/texts/{endpoint}, called by the text provider, not by a workspace credential."
+        },
+        {
+          "kind": "list",
+          "items": [
+            "Signature: header telnyx-signature-ed25519 — base64 Ed25519 over \"{timestamp}|{raw body}\", where the timestamp is the telnyx-timestamp header in unix seconds. The public key is the Telnyx account's Ed25519 key.",
+            "Replay protection: a timestamp more than 300 seconds away from the service clock is refused, so a captured request cannot be replayed later. The signed bytes are the raw body — re-serialising JSON breaks the signature.",
+            "The {endpoint} path segment maps to one tenant and source system; an endpoint that is not configured, or a missing key, refuses the call. Measured on the live service 2027-01-01: an unknown endpoint answers 401 unauthorized.",
+            "Only data.event_type \"message.received\" carries a keyword; delivery receipts and other provider events are ignored. Body limit 64 KB.",
+            "IncentiveSwift's own inbound mail receivers are retired (the workspace is outgoing only). The mail provider's delivery-events receiver POST /api/v1/webhooks/mailgun/events/{token} stays, and it suppresses an address on a bounce or complaint locally — it is not a consent-service webhook."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "versioning",
+      "title": "Versioning and deprecation",
+      "blocks": [
+        {
+          "kind": "list",
+          "items": [
+            "Every IncentiveSwift API route is under /api/v1. The consent service's own paths are under /v1 and are reached through the /api/v1/consent door.",
+            "Within a version, changes are additive only: new routes, new optional request fields, new response fields. A caller must ignore response fields it does not know.",
+            "Unknown fields are refused. A request body with a field the shape does not define answers 400 invalid_body (\"the request body does not match the documented shape\"), and a tenant_id in a body is an error, not a hint — the tenant comes from the credential, so a caller can never name another account.",
+            "Deprecation: a route or field that is going away is marked deprecated in this reference first (and in the console's release notes), keeps working for the rest of the version it shipped in, and is removed only after it has answered 404 or a documented replacement exists. Removed routes return 404 — the retired loyalty-voucher read routes are the current example.",
+            "A new version (/api/v2) would be published alongside /api/v1, not on top of it; nothing in /api/v1 changes shape when a new version ships."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "consent-service-api",
+      "title": "Consent service API",
+      "blocks": [
+        {
+          "kind": "p",
+          "text": "The consent service has its own published API reference (its operations, roles, the full decision table and the service's own conventions): https://consent.mcontrol.fyi/api.html — and its health is https://consent.mcontrol.fyi/healthz. That reference is kept by the consent service, not copied here; the /api/v1/consent route table in this page lists only the IncentiveSwift door."
+        },
+        {
+          "kind": "p",
+          "text": "If that page is not answering yet, the service's operations are still reachable through the routes above; nothing on this page depends on it."
+        }
+      ]
+    }
+  ]
+}
