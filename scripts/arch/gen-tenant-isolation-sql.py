@@ -26,6 +26,7 @@ DIRECT = {
     "campaigns": "account_id",
     "chat_sessions": "account_id",
     "checkout_sessions": "account_id",
+    "consent_check_log": "account_id",  # is97: shadow consent-check decision log (kanban t_ab6d547f)
     "contact_tenants": "account_id",
     "credit_transactions": "account_id",
     "earn_channels": "account_id",
