@@ -116,6 +116,20 @@ label.opt:hover{border-color:var(--brand)}
            the submission (`answers._custom`) to the entry the visitor creates. -->
       <div id="customFields"></div>
       <div id="pollOptions"></div>
+      <!-- Consent wording + the two separate, unticked-by-default boxes (kanban t_b88ec374).
+           Entering a contest is a contest_loyalty grant with this exact wording and does NOT
+           cover marketing or a newsletter. The copy comes from the database via
+           GET /api/v1/play/<slug> (`consent_copy`) and is shown ONLY for the mechanics that post
+           to the generic POST /api/v1/entries door. -->
+      <div id="consentNotice" style="display:none;font-size:12px;color:#475569;margin:2px 0 12px"></div>
+      <div class="consent" id="consentMarketingRow" style="display:none">
+        <input id="consentMarketing" type="checkbox">
+        <label for="consentMarketing" id="consentMarketingLabel" style="margin:0;font-weight:400"></label>
+      </div>
+      <div class="consent" id="consentNewsletterRow" style="display:none">
+        <input id="consentNewsletter" type="checkbox">
+        <label for="consentNewsletter" id="consentNewsletterLabel" style="margin:0;font-weight:400"></label>
+      </div>
       <div class="consent" id="consentRow" style="display:none">
         <input id="consent" type="checkbox">
         <label for="consent" style="margin:0;font-weight:400">I agree to be contacted about this promotion.</label>
@@ -432,6 +446,33 @@ label.opt:hover{border-color:var(--brand)}
   // operator's own `field_key`. Nothing is rendered when the campaign defines none, so a campaign
   // without fields looks exactly as it did before this existed.
   var customFields = [];
+  var consentCopy = null;
+
+  // Mechanics with their own submit door (NOT POST /api/v1/entries) — mirrors the submit chain
+  // in playForm's submit handler below. Only the generic entries door captures consent.
+  var CONSENT_OWN_DOOR = ['quiz', 'spin_wheel', 'raffle', 'long_form_qualifier', 'poll',
+                          'scratch_card', 'mystery', 'score_reveal', 'countdown'];
+
+  function paintConsent(copy, type) {
+    consentCopy = null;
+    el('consentNotice').style.display = 'none';
+    el('consentMarketingRow').style.display = 'none';
+    el('consentNewsletterRow').style.display = 'none';
+    if (!copy || CONSENT_OWN_DOOR.indexOf(type) !== -1) { return; }
+    consentCopy = copy;
+    if (copy.contest_loyalty && copy.contest_loyalty.text) {
+      el('consentNotice').textContent = copy.contest_loyalty.text;
+      el('consentNotice').style.display = 'block';
+    }
+    if (copy.marketing && copy.marketing.text) {
+      el('consentMarketingLabel').textContent = copy.marketing.text;
+      el('consentMarketingRow').style.display = 'flex';
+    }
+    if (copy.newsletter && copy.newsletter.text) {
+      el('consentNewsletterLabel').textContent = copy.newsletter.text;
+      el('consentNewsletterRow').style.display = 'flex';
+    }
+  }
 
   // A POLL NEEDS ITS CHOICES ON SCREEN. The visitor was shown a "Cast my vote" button with
   // nothing to vote on and the submit fell through to the generic entry POST, so a poll campaign
@@ -1406,6 +1447,7 @@ label.opt:hover{border-color:var(--brand)}
       el('mechanicPill').textContent = (function (s) { return s.charAt(0).toUpperCase() + s.slice(1); })((campaign.type || 'campaign').replace(/_/g, ' '));
       el('btn').textContent = labelFor(campaign.type);
       if (campaign.type === 'raffle') { el('consentRow').style.display = 'flex'; }
+      paintConsent(res.data.consent_copy, campaign.type);
       el('loading').style.display = 'none';
       el('panel').style.display = 'block';
       // The quiz player renders its questions into the same form (the identity fields stay).
@@ -1561,6 +1603,16 @@ label.opt:hover{border-color:var(--brand)}
       // score of its own.
       url = api + '/entries';
       body = payload();
+      // The two separate consent boxes (kanban t_b88ec374). Entering is a contest_loyalty grant
+      // with the contest's wording; marketing and newsletter are their own grants, only when
+      // ticked here. Boxes are unticked by default.
+      if (consentCopy) {
+        body.consent = {
+          marketing: el('consentMarketing').checked === true,
+          newsletter: el('consentNewsletter').checked === true,
+          form_id: 'play:' + (campaign.slug || campaign.path || '')
+        };
+      }
       if (campaign.type === 'personality') {
         // The visitor's answers, keyed by this page's own question keys. The SERVER sorts them
         // into a type (`mechanics::scoring::calculate_personality`) and answers the type + the

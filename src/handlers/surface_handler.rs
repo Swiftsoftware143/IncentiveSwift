@@ -902,6 +902,13 @@ pub async fn get_play_view(
         }
     }
 
+    // Consent wording and the two separate box labels for the play page (kanban t_b88ec374). Read
+    // from the database (admin_settings) — there is no copy in the code, and a missing row simply
+    // leaves that piece off the page.
+    if let Ok(copy) = crate::consent_capture::play_copy(&state.db).await {
+        payload["consent_copy"] = copy;
+    }
+
     Ok(Json(payload))
 }
 

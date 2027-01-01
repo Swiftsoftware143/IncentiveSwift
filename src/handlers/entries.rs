@@ -33,6 +33,24 @@ pub struct CreateEntryBody {
     /// an organic visit, and a code that matches nothing credits nobody (and logs why).
     #[serde(rename = "ref", default)]
     pub referral_code: Option<String>,
+    /// Consent choices from the entry form (kanban t_b88ec374): marketing and newsletter are
+    /// separate boxes, unticked by default, and are NOT covered by entering the contest.
+    /// Absent = neither box was ticked.
+    #[serde(default)]
+    pub consent: Option<ConsentChoice>,
+}
+
+/// Which optional consent boxes the visitor ticked. Anything other than `Some(true)` means
+/// "not ticked"; `form_id` names the form that showed the wording (server default:
+/// `play:<campaign slug>`).
+#[derive(Deserialize, Default)]
+pub struct ConsentChoice {
+    #[serde(default)]
+    pub marketing: Option<bool>,
+    #[serde(default)]
+    pub newsletter: Option<bool>,
+    #[serde(default)]
+    pub form_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -250,6 +268,49 @@ pub async fn create_entry(
         ip_address,
     };
     let entry_id = entries::create_entry(&state.db, &entry_input).await?;
+
+    // Consent capture (kanban t_b88ec374; docs/04-integrations.md -> IncentiveSwift): entering a
+    // contest is a `contest_loyalty` grant with the contest's exact wording. Marketing and a
+    // newsletter are NOT covered by it — each is a separate, unticked-by-default box and its own
+    // grant, and no box ticked means no event. Best-effort and off the request path.
+    {
+        let campaign_slug_for_consent = campaign.slug.clone();
+        let st = state.clone();
+        let email = body.contact.email.clone();
+        let phone = body.contact.phone.clone();
+        let page_url = body.page_url.clone();
+        let boxes = crate::consent_capture::Boxes {
+            marketing: body.consent.as_ref().and_then(|c| c.marketing) == Some(true),
+            newsletter: body.consent.as_ref().and_then(|c| c.newsletter) == Some(true),
+        };
+        let form_id = body
+            .consent
+            .as_ref()
+            .and_then(|c| c.form_id.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("play:{campaign_slug_for_consent}"));
+        let account_id = campaign.account_id;
+        let campaign_id = campaign.id;
+        crate::db::spawn_service(async move {
+            if let Err(e) = crate::consent_capture::record_entry_grants(
+                &st,
+                entry_id,
+                account_id,
+                campaign_id,
+                email.as_deref(),
+                phone.as_deref(),
+                page_url.as_deref(),
+                &form_id,
+                boxes,
+            )
+            .await
+            {
+                tracing::warn!(error = %e, "consent capture for an entry failed");
+            }
+        });
+    }
 
     // 7. Record daily spin count
     crate::mechanics::pity_timer::record_daily_spin(&state.db, &campaign.id, &contact_id).await?;
