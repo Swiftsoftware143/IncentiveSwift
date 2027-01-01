@@ -1118,7 +1118,7 @@ const ConsentScreen = () => {
   return html`<div data-consent-screen="1">
     <div class="flex items-center justify-between" style="gap:10px;flex-wrap:wrap">
       <div>
-        <h1 style="font-size:1.25rem;font-weight:700">Consent &amp; permissions</h1>
+        <h1 style="font-size:1.25rem;font-weight:700">Consent & permissions</h1>
         <div style="font-size:.82rem;color:#64748b">Find a person, see what the consent service says, and record what happened. This screen shows the service's answers; it does not work permission out for itself.</div>
       </div>
       <div class="flex gap-1" style="flex-wrap:wrap">${tabs.map(([id, label]) => tabBtn(id, label))}</div>
