@@ -226,7 +226,8 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     "/h/:slug",
     "/n/:slug",
     "/e/:slug",
-    "/r/:slug",
+    // (`/r/<segment>` is the same mounted route as the referral alias "/r/:code" already listed
+    // above — one handler answers a referral code first and a raffle campaign path second.)
     // The kiosk page a tablet opens: public by design (the tablet authenticates with its own
     // device token, never a user session). Missing here meant a tablet got 401 instead of the game.
     "/s/:slug",
