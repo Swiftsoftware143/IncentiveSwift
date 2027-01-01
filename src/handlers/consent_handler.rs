@@ -589,13 +589,29 @@ get_arm!(
     Gate::Operator,
     "/identities/{id}/warm-eligibility"
 );
-get_arm!(list_match_reviews, Gate::Operator, "/match-reviews");
 get_arm!(
     contact_check_decision,
     Gate::Operator,
     "/contact-checks/{id}"
 );
 get_arm!(import_report, Gate::Operator, "/imports/{id}");
+
+/// `GET /match-reviews` — the queue. No path parameter (the shared review list carries both sides).
+async fn list_match_reviews(
+    State(state): State<AppState>,
+    Extension(claims): Extension<Claims>,
+) -> Response {
+    forward(
+        &state,
+        &claims,
+        Gate::Operator,
+        reqwest::Method::GET,
+        "/match-reviews",
+        None,
+        None,
+    )
+    .await
+}
 
 post_id_arm!(identities_split, Gate::Operator, "/identities/{id}/split");
 post_id_arm!(
@@ -763,6 +779,6 @@ mod tests {
     #[test]
     fn a_bad_uuid_never_becomes_a_path_segment() {
         assert!(parse_uuid("../../admin").is_none());
-        assert!(parse_uuid("00000000-0000-0000-0000-000000000001").is_some());
+        assert!(parse_uuid(&uuid::Uuid::from_u128(1).to_string()).is_some());
     }
 }
