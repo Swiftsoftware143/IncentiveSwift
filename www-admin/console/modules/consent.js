@@ -15,6 +15,12 @@
  */
 import { API, html, renderApp, viewState, register, feedbackToast } from '../core.js';
 
+/* Every consent control carries its own sentence IN VIEW: a small grey line directly under the
+   button, not a hover tooltip only, so the sentence is read without clicking (David's rule: the
+   guide lives where the person does the thing). Module scope — the person view, the merge-review
+   queue, the import tab and the search form all render it. */
+const inlineHint = (key, text) => html`<div class="consent-inline" data-consent-inline=${key} style="font-size:.72rem;color:#64748b;line-height:1.35;margin-top:2px">${text}</div>`;
+
 /* ── tiny helpers ─────────────────────────────────────────────────────────────────────────── */
 
 const pad2 = (n) => (n < 10 ? '0' + n : '' + n);
@@ -646,10 +652,8 @@ const ConsentScreen = () => {
     const ids = v.identifiers || [];
     const canAdmin = isAdmin;
 
-    /* Every consent control carries its own sentence IN VIEW: a small grey line directly under the
-       button, not a hover tooltip only, so the sentence is read without clicking (David's rule:
-       the guide lives where the person does the thing). */
-    const inlineHint = (key, text) => html`<div class="consent-inline" data-consent-inline=${key} style="font-size:.72rem;color:#64748b;line-height:1.35;margin-top:2px">${text}</div>`;
+    /* Every consent control carries its own sentence IN VIEW (declared at module scope above:
+       `inlineHint`), rendered as a small grey line directly under the button. */
     const actBtn = (id, label, tip) => html`<div data-consent-control=${id} style="display:flex;flex-direction:column;align-items:flex-start;max-width:230px">
       <button type="button" class="btn btn-sm ${st.act === id ? '' : 'btn-outline'}" title=${tip || ''} onClick=${() => { st.act = st.act === id ? null : id; st.msg = null; renderApp(); }}>${label}</button>
       ${inlineHint(id, tip)}
