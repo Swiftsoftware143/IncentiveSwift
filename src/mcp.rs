@@ -83,8 +83,11 @@ impl CredentialResolver for ApiKeyResolver {
             return Err(AuthError::Invalid);
         };
 
-        let rows: Vec<(String, Uuid, bool, Option<DateTime<Utc>>)> = sqlx::query_as(
-            "SELECT key_hash, tenant_id, is_active, expires_at FROM api_keys WHERE prefix = $1",
+        let rows: Vec<(String, Uuid, bool, Option<DateTime<Utc>>, String)> = sqlx::query_as(
+            "SELECT k.key_hash, k.tenant_id, k.is_active, k.expires_at, COALESCE(u.role, '') \
+               FROM api_keys k \
+               LEFT JOIN users u ON u.id = k.user_id \
+              WHERE k.prefix = $1",
         )
         .bind(prefix)
         .fetch_all(&self.pool)
@@ -98,7 +101,7 @@ impl CredentialResolver for ApiKeyResolver {
         let now = Utc::now();
         let mut has_live = false;
         let mut has_dead = false;
-        for (key_hash, account_id, is_active, expires_at) in rows {
+        for (key_hash, account_id, is_active, expires_at, user_role) in rows {
             let expired = expires_at.is_some_and(|e| e <= now);
             if !is_active || expired {
                 has_dead = true;
@@ -109,8 +112,21 @@ impl CredentialResolver for ApiKeyResolver {
                 if !self.account_live(account_id).await? {
                     return Err(AuthError::Revoked);
                 }
-                let caller = Caller::new(format!("api_key:{prefix}"), Role::Workspace)
-                    .with_tenant(account_id);
+                // The key's owning user's account role decides whether the caller holds the
+                // account-administrator role, so the admin-only consent tools share the gate the
+                // console already uses (`consent_admin_role` in `src/handlers/consent_handler.rs`:
+                // account roles `admin`, `super_admin`, `company_admin` are administrators).
+                // Every existing tool still filters on the single account id below; only the
+                // consent admin tools require `Role::Admin`.
+                let role = if matches!(
+                    user_role.as_str(),
+                    "admin" | "super_admin" | "company_admin"
+                ) {
+                    Role::Admin
+                } else {
+                    Role::Workspace
+                };
+                let caller = Caller::new(format!("api_key:{prefix}"), role).with_tenant(account_id);
                 return Ok(caller);
             }
         }
@@ -1530,7 +1546,10 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
         reg = reg.with_fn(
             ToolSpec::read(
                 "incentiveswift_list_email_suppressions",
-                "List suppressed email addresses and the reason for each, for this workspace.",
+                "List suppressed email addresses and the reason for each, for this workspace. \
+                 This is the app's own email suppression list (bounces and unsubscribes). \
+                 Consent-service suppressions are recorded in the shared consent registry — read \
+                 them per member with incentiveswift_get_member_consent.",
             ),
             move |ctx, args| {
                 let pool = pool.clone();
@@ -8728,6 +8747,7 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
             },
         );
     }
+    reg = crate::consent_mcp::register(reg, &state);
     reg
 }
 
@@ -8760,7 +8780,12 @@ pub fn build_door(state: AppState) -> Result<Door, mcp_door::transport::DoorErro
     .page_size(TOOLS_PAGE_SIZE)
     .instructions(
         "Read and write access to your IncentiveSwift data: campaigns, participants, loyalty, points, \
-         offers, messages and tickets. Scoped to the account that owns the API key.",
+         offers, messages and tickets. Scoped to the account that owns the API key. Consent: check \
+         whether contact is allowed before emailing or texting someone \
+         (incentiveswift_check_contact_permission), record opt-outs \
+         (incentiveswift_record_opt_out) and consent proof (incentiveswift_record_consent_proof), \
+         and read a member's permission summary and timeline. Administrator tools lift a \
+         suppression, export a member, hold, request and approve an erasure.",
     )
     .build()
 }

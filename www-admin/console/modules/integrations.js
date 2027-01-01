@@ -97,6 +97,15 @@ const MCP_EXAMPLE_GROUPS = [
   ], more: [
     'Compare this month\'s entries with last month\'s.',
   ] },
+  { title: 'CONSENT & PERMISSIONS', prompts: [
+    'Is it okay to email jane@example.com about the spring sale?',
+    'Show me what we have on file for this member\'s permissions.',
+    'Record that this person asked us to stop texting.',
+    'Show the consent timeline for this member.',
+    'Record proof that this person agreed to receive emails.',
+  ], more: [
+    'Stop all contact for this member and note why.',
+  ] },
 ];
 
 

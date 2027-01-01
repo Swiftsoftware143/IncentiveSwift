@@ -91,6 +91,9 @@ pub mod short_paths;
 pub mod branding;
 pub mod compliance;
 pub mod config;
+/// The consent/suppression/identity tool set for `mcp`'s door (kanban t_be0695a8). Declared here
+/// as well as in `main.rs` so the lib and bin carry the same module tree.
+pub mod consent_mcp;
 pub mod custom_site;
 pub mod db;
 pub mod delivery;
