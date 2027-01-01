@@ -114,6 +114,31 @@ pub async fn send_template_email_outcome(
     vars: &serde_json::Value,
 ) -> Result<SendOutcome, String> {
     let rendered = render_email(pool, account_id, to, template_type, vars).await?;
+    // Shadow mode never refuses (gate returns None); this funnel is receipts/security (purpose
+    // transactional), which the consent layer may only stop on a suppression (hard bounce/complaint), never on a bare preference opt-out.
+    if let Some(acc) = account_id {
+        if let Some(reason) = crate::consent_check::gate(
+            pool,
+            &crate::consent_check::CheckRequest {
+                account_id: acc,
+                channel: "email",
+                purpose: crate::consent_check::purpose_for_template(template_type),
+                identifier_kind: "email",
+                identifier: to,
+                correlation_key: &format!("incentiveswift:email_tx:send:{acc}:{template_type}"),
+                point: crate::consent_check::Point::Send,
+                template_type: Some(template_type),
+                never_block: false,
+            },
+        )
+        .await
+        {
+            return Ok(SendOutcome::Withheld {
+                code: "consent_refused",
+                reason,
+            });
+        }
+    }
     send_email_request_outcome(pool, to, &rendered.subject, &rendered.text, &rendered.html).await
 }
 
