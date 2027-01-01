@@ -380,6 +380,7 @@ pub async fn spin(
         .await
         .unwrap_or_default();
     let campaign_slug_for_redirect = campaign.slug.clone();
+    let campaign_page_path = crate::campaign_paths::public_path(&campaign.r#type, &campaign.path);
 
     // CoreSwift lead sync (kanban t_4b20c221): the spin/prize-draw mechanic is a customer-capture
     // door. The interest tag is the campaign name verbatim (the thing the customer responded to);
@@ -705,7 +706,7 @@ pub async fn spin(
             .next()
             .unwrap_or("")
             .to_string();
-        let path = format!("/play/{}", campaign_slug_for_redirect);
+        let path = campaign_page_path.clone();
         if let Some((url, rule_id)) =
             crate::campaign_redirects::resolve_destination(rules, &completion, &host, &path)
         {

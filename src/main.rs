@@ -67,6 +67,7 @@ mod campaign_gallery_photo;
 /// Automatic participation reward for a judged photo contest (kanban t_5952bfee).
 mod campaign_participation;
 mod campaign_path;
+mod campaign_paths;
 /// Logic-based completion redirects (kanban t_0e525c6f) — the bin crate declares its own module
 /// tree, so this must appear here as well as in `lib.rs`.
 pub mod campaign_redirects;
@@ -138,6 +139,7 @@ pub mod referral_vesting;
 pub mod rewards;
 mod secret_box;
 pub mod security;
+mod short_paths;
 /// BYO-Telnyx-key inbound: the workspace's own account public key (webhook signing key)
 /// (kanban t_09bcb6fd).
 pub mod sms_byok;
@@ -1431,7 +1433,21 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
             "/api/v1/campaigns/:slug/quiz-backfill",
             post(crate::quiz_defs::backfill),
         )
-        .route("/q/:slug", get(crate::quiz_player::quiz_page))
+        // THE LETTER FOLDERS (David, 2027-01-01): one public address per mechanic, held in ONE map
+        // (`crate::campaign_paths`). Each folder serves the page that owns its mechanic and a
+        // wrong-folder link answers a 301 to the campaign's real address.
+        .route("/q/:slug", get(crate::short_paths::short_campaign))
+        .route("/w/:slug", get(crate::short_paths::short_campaign))
+        .route("/c/:slug", get(crate::short_paths::short_campaign))
+        .route("/g/:slug", get(crate::short_paths::short_campaign))
+        .route("/p/:slug", get(crate::short_paths::short_campaign))
+        .route("/m/:slug", get(crate::short_paths::short_campaign))
+        .route("/f/:slug", get(crate::short_paths::short_campaign))
+        .route("/h/:slug", get(crate::short_paths::short_campaign))
+        .route("/n/:slug", get(crate::short_paths::short_campaign))
+        .route("/e/:slug", get(crate::short_paths::short_campaign))
+        // `/r/<slug>` is shared with the campaign-scoped referral links below; the handler answers
+        // a referral code first and a raffle campaign path second (`viral_handler`).
         // The customer's player on the Host it was asked for (kanban t_fad1d4ce): the app host
         // keeps nginx's static /play/ shell, while a tenant host (which proxies every path here)
         // gets the same shell ONLY for a campaign its own account owns.

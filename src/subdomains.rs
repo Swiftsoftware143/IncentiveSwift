@@ -161,12 +161,12 @@ pub fn url_for(label: &str) -> String {
 
 /// The canonical public URL of one campaign: the workspace address plus its path. This is what the
 /// console prints, what a share copies, and what the platform URL redirects to.
-pub fn campaign_url(label: &str, path: &str) -> String {
+pub fn campaign_url(label: &str, mechanic: &str, path: &str) -> String {
     format!(
-        "https://{}.{}/play/{}",
+        "https://{}.{}{}",
         label,
         base_domain(),
-        path.trim_matches('/')
+        crate::campaign_paths::public_path(mechanic, path)
     )
 }
 

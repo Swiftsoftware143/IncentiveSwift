@@ -144,7 +144,7 @@ pub async fn list_internal_campaigns(
     let status_filter = parse_status_filter(q.status.as_deref())?;
 
     let rows = sqlx::query(
-        r#"SELECT c.id, c.name, c.slug, c.path, c.status, c.ends_at, w.subdomain
+        r#"SELECT c.id, c.name, c.slug, c.path, c.type, c.status, c.ends_at, w.subdomain
              FROM campaigns c
              LEFT JOIN workspaces w ON w.id = c.workspace_id
             WHERE c.account_id = $1
@@ -189,6 +189,7 @@ pub async fn list_internal_campaigns(
             let name: String = r.get("name");
             let slug: String = r.get("slug");
             let path: String = r.get("path");
+            let mechanic: String = r.get("type");
             let status: String = r.get("status");
             let ends_at: Option<chrono::DateTime<chrono::Utc>> =
                 r.try_get("ends_at").ok().flatten();
@@ -199,7 +200,7 @@ pub async fn list_internal_campaigns(
                 .filter(|s| !s.is_empty())
                 .or(default_label);
             // The ONE public-link builder the console prints (`crate::subdomains::campaign_url`).
-            let url = label.map(|l| crate::subdomains::campaign_url(l, &path));
+            let url = label.map(|l| crate::subdomains::campaign_url(l, &mechanic, &path));
             json!({
                 "id": id,
                 "name": name,

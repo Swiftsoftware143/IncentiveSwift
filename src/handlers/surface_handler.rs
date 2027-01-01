@@ -84,9 +84,9 @@ pub struct UpdateSurfaceConfigInput {
 /// `<script src>` — i.e. the widget could never render anywhere (kanban t_e3a33d15).
 ///
 /// Placeholders are substituted with `.replace()` rather than `format!` so the JS braces
-/// stay readable: __HASH__, __SLUG__, __ORIGIN__, __LABEL__, __TITLE__, __CSS__.
+/// stay readable: __HASH__, __PATH__, __ORIGIN__, __LABEL__, __TITLE__, __CSS__.
 const WIDGET_RUNTIME_JS: &str = r#"(function () {
-  var HASH = __HASH__, SLUG = __SLUG__, ORIGIN = __ORIGIN__, LABEL = __LABEL__, TITLE = __TITLE__;
+  var HASH = __HASH__, PATH = __PATH__, ORIGIN = __ORIGIN__, LABEL = __LABEL__, TITLE = __TITLE__;
   var CSS = __CSS__, BRAND = __BRAND__;
   function boot() {
     if (window.__brandWidget) { return; }
@@ -110,7 +110,7 @@ const WIDGET_RUNTIME_JS: &str = r#"(function () {
       });
       q.push('page_url=' + encodeURIComponent(window.location.href));
       if (document.referrer) { q.push('referrer_url=' + encodeURIComponent(document.referrer)); }
-      return ORIGIN + '/play/' + encodeURIComponent(SLUG) + '?' + q.join('&');
+      return ORIGIN + PATH + '?' + q.join('&');
     }
 
     var trigger = document.createElement('button');
@@ -346,7 +346,7 @@ pub async fn get_widget_js(
     // logo from `tenant_settings.email_branding`, the same store the mailers and the play page read.
     // A tenant with nothing configured gets the campaign name and no logo — never a vendor string.
     let campaign = sqlx::query(
-        r#"SELECT name, slug, account_id, config, COALESCE(surface_config, '{}'::jsonb) AS surface_config
+        r#"SELECT name, slug, type, path, account_id, config, COALESCE(surface_config, '{}'::jsonb) AS surface_config
            FROM campaigns WHERE id = $1"#,
     )
     .bind(snippet.campaign_id)
@@ -354,6 +354,9 @@ pub async fn get_widget_js(
     .await?
     .ok_or_else(|| AppError::NotFound("Campaign not found".to_string()))?;
     let slug: String = campaign.get("slug");
+    let ctype: String = campaign.get("type");
+    let cpath: String = campaign.get("path");
+    let page_path = crate::campaign_paths::public_path(&ctype, &cpath);
     let name: String = campaign.get("name");
     let config: Value = campaign.get("config");
     let surface_config: Value = campaign.get("surface_config");
@@ -366,7 +369,7 @@ pub async fn get_widget_js(
     let brand = crate::branding::load(&state.db, campaign.get::<Uuid, _>("account_id")).await;
     let runtime = widget_runtime_js(
         &hash,
-        &slug,
+        &page_path,
         &name,
         &label,
         &theme,
@@ -396,7 +399,7 @@ pub async fn get_widget_js(
 /// Render the widget runtime for one campaign, with every dynamic value JSON-escaped.
 fn widget_runtime_js(
     hash: &str,
-    slug: &str,
+    page_path: &str,
     name: &str,
     label: &str,
     theme: &Value,
@@ -418,7 +421,7 @@ fn widget_runtime_js(
     };
     WIDGET_RUNTIME_JS
         .replace("__HASH__", &js_str(hash))
-        .replace("__SLUG__", &js_str(slug))
+        .replace("__PATH__", &js_str(page_path))
         .replace("__ORIGIN__", &js_str(&public_origin(headers)))
         .replace("__LABEL__", &js_str(label))
         .replace("__TITLE__", &js_str(name))
@@ -493,12 +496,16 @@ pub async fn create_widget_snippet(
         }
     };
 
-    let campaign = sqlx::query("SELECT name, status FROM campaigns WHERE id = $1")
+    let campaign = sqlx::query("SELECT name, status, type, path FROM campaigns WHERE id = $1")
         .bind(campaign_id)
         .fetch_one(&state.db)
         .await?;
     let name: String = campaign.get("name");
     let status: String = campaign.get("status");
+    let page_path = crate::campaign_paths::public_path(
+        campaign.get::<String, _>("type").as_str(),
+        campaign.get::<String, _>("path").as_str(),
+    );
 
     let origin = public_origin(&headers);
     let embed_code = format!(
@@ -511,7 +518,7 @@ pub async fn create_widget_snippet(
         "is_active": true,
         "widget_url": format!("{origin}/api/v1/widget/{snippet_hash}"),
         "config_url": format!("{origin}/api/v1/widget/{snippet_hash}/config"),
-        "play_url": format!("{origin}/play/{slug}"),
+        "play_url": format!("{origin}{page_path}"),
         "embed_code": embed_code,
     })))
 }
@@ -1139,7 +1146,7 @@ pub async fn get_campaign_embed(
     headers: HeaderMap,
 ) -> Result<Json<Value>, AppError> {
     let campaign = sqlx::query(
-        r#"SELECT id, name, slug, type, account_id, config, surface_config, created_at
+        r#"SELECT id, name, slug, type, path, account_id, config, surface_config, created_at
            FROM campaigns WHERE slug = $1"#,
     )
     .bind(&slug)
@@ -1151,6 +1158,12 @@ pub async fn get_campaign_embed(
     let name: String = campaign.get("name");
     let slug_str: String = campaign.get("slug");
     let campaign_type: String = campaign.get("type");
+    // The page's own folder (`/w/`, `/c/`, …) from the ONE map — the same address the console,
+    // the API and the MCP tools hand out.
+    let page_path = crate::campaign_paths::public_path(
+        &campaign_type,
+        campaign.get::<String, _>("path").as_str(),
+    );
     // The paste-able snippet names the CUSTOMER, not this software (item 4). Falls back to the
     // campaign's own name when the workspace has not configured a brand.
     let brand = crate::branding::load(&state.db, campaign.get::<Uuid, _>("account_id")).await;
@@ -1167,7 +1180,7 @@ pub async fn get_campaign_embed(
     // Absolute URLs: this payload is pasted onto the CUSTOMER's site, where a relative
     // `/play/...` would resolve to the customer's own domain.
     let origin = public_origin(&headers);
-    let play_url = format!("{origin}/play/{slug_str}");
+    let play_url = format!("{origin}{page_path}");
     let play_url_full = play_url.clone();
 
     // The "Widget Script" option is offered only when the campaign really has an active
@@ -1188,10 +1201,10 @@ pub async fn get_campaign_embed(
     let embed_code = format!(
         r##"<!-- {} -->
 <style data-brand-theme="{}">{}</style>
-<iframe src="{}/play/{}" width="100%" height="600" frameborder="0" style="border:none;border-radius:var(--is-radius,12px);" allow="geolocation" data-is-theme></iframe>
+<iframe src="{}{}" width="100%" height="600" frameborder="0" style="border:none;border-radius:var(--is-radius,12px);" allow="geolocation" data-is-theme></iframe>
 <script>
 (function(){{
-  var iframe = document.querySelector('iframe[src*="/play/{}"]');
+  var iframe = document.querySelector('iframe[src*="{}"]');
   if(!iframe || !window.addEventListener) return;
   var utmParams = ['utm_source','utm_medium','utm_campaign'];
   var params = new URLSearchParams(window.location.search);
@@ -1209,8 +1222,8 @@ pub async fn get_campaign_embed(
         slug_str,
         theme_css,
         origin,
-        slug_str,
-        slug_str
+        page_path,
+        page_path
     );
 
     let r = serde_json::json!({

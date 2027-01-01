@@ -30,7 +30,7 @@ use uuid::Uuid;
 
 /// The page a visitor lands on, and the page a redirect must never loop back to.
 fn play_path(campaign: &Campaign) -> String {
-    format!("/play/{}", campaign.slug)
+    crate::campaign_paths::public_path(&campaign.r#type, &campaign.slug)
 }
 
 /// The prize pool, as the segment chooser needs it: `[{id, label, prize_type}]`.

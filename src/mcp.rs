@@ -194,6 +194,21 @@ async fn campaign_scope(
     Ok((row.get("slug"), row.get("tenant_id")))
 }
 
+/// A campaign's public short path (`/<letter>/<path>`), read from the ONE map
+/// (`crate::campaign_paths`) so a tool's answer cannot disagree with the console or the player.
+async fn campaign_public_path(pool: &PgPool, id: &Uuid) -> Result<String, ToolError> {
+    let row = sqlx::query("SELECT type, path FROM campaigns WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| ToolError::Unavailable(e.to_string()))?
+        .ok_or(ToolError::NotFound)?;
+    Ok(crate::campaign_paths::public_path(
+        row.get::<String, _>("type").as_str(),
+        row.get::<String, _>("path").as_str(),
+    ))
+}
+
 /// The slug for a campaign or funnel created through the door: a slugified name plus a short
 /// random suffix, so two same-named rows never collide on their unique slug column.
 fn slugify(name: &str) -> String {
@@ -369,12 +384,32 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
                                 "name": c.name,
                                 "slug": c.slug,
                                 "type": c.r#type,
+                                "path": c.path,
+                                "public_path": crate::campaign_paths::public_path(&c.r#type, &c.path),
                                 "status": c.status,
                                 "created_at": c.created_at,
                             })
                         })
                         .collect();
                     Ok(json!({ "count": items.len(), "items": items }))
+                })
+            },
+        );
+    }
+
+    // 1b ── get_campaign_paths ───────────────────────────────────────────────
+    {
+        reg = reg.with_fn(
+            ToolSpec::read(
+                "incentiveswift_get_campaign_paths",
+                "The public short-address map: which one-letter folder serves each mechanic and what its path looks like. Every campaign link the console, API and MCP hand out is built from this table.",
+            ),
+            move |_ctx, _args| {
+                Box::pin(async move {
+                    Ok(json!({
+                        "path_map": crate::campaign_paths::listing(),
+                        "note": "A campaign's public address is https://<workspace-address>/<letter>/<campaign-path>. A mechanic with no folder keeps /play/<campaign-path>.",
+                    }))
                 })
             },
         );
@@ -393,7 +428,7 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
                 Box::pin(async move {
                     let id = ctx.uuid_arg(&args, "id")?;
                     let row = sqlx::query(
-                        "SELECT id, name, slug, type, status, account_id, created_at \
+                        "SELECT id, name, slug, type, path, status, account_id, created_at \
                          FROM campaigns WHERE id = $1",
                     )
                     .bind(id)
@@ -420,6 +455,11 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
                         "name": row.get::<String, _>("name"),
                         "slug": row.get::<String, _>("slug"),
                         "type": row.get::<String, _>("type"),
+                        "path": row.get::<String, _>("path"),
+                        "public_path": crate::campaign_paths::public_path(
+                            row.get::<String, _>("type").as_str(),
+                            row.get::<String, _>("path").as_str(),
+                        ),
                         "status": row.get::<String, _>("status"),
                         "created_at": row.get::<DateTime<Utc>, _>("created_at"),
                         "referrals_total": total,
@@ -2353,6 +2393,7 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
                     let account = account_id(&ctx)?;
                     let id = ctx.uuid_arg(&args, "campaign_id")?;
                     let (slug, _tenant) = campaign_scope(&pool, &account, &id).await?;
+                    let play_path = campaign_public_path(&pool, &id).await?;
                     let rules = crate::campaign_redirects::load(&pool, &id)
                         .await
                         .map_err(|e| ToolError::Unavailable(e.to_string()))?;
@@ -2360,7 +2401,7 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
                     Ok(json!({
                         "campaign_id": id,
                         "slug": slug,
-                        "play_path": format!("/play/{slug}"),
+                        "play_path": play_path,
                         "rules": rules,
                         "active": active,
                         "note": if rules.is_empty() {
@@ -2491,8 +2532,9 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
                             })?;
                     // The same validation the console PUT runs: one sentence per refusal, and nothing
                     // is written unless every rule passes.
+                    let play_path = campaign_public_path(&pool, &id).await?;
                     let validated =
-                        crate::campaign_redirects::validate_set(&inputs, &format!("/play/{slug}"))
+                        crate::campaign_redirects::validate_set(&inputs, &play_path)
                             .map_err(ToolError::Invalid)?;
                     let saved = crate::campaign_redirects::replace(&pool, &id, &tenant, &validated)
                         .await
@@ -7229,15 +7271,16 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
                 Box::pin(async move {
                     let account = account_id(&ctx)?;
                     let ident = ctx.str_arg(&args, "campaign")?.trim().to_string();
-                    let row: Option<(Uuid, String, String)> = sqlx::query_as(
-                        "SELECT id, name, slug FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
+                    let row: Option<(Uuid, String, String, String, String)> = sqlx::query_as(
+                        "SELECT id, name, slug, type, path FROM campaigns WHERE account_id = $1 AND (id::text = $2 OR slug = $2)",
                     )
                     .bind(account)
                     .bind(&ident)
                     .fetch_optional(&pool)
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                    let (cid, name, slug) = row.ok_or(ToolError::NotFound)?;
+                    let (cid, name, slug, ctype, cpath) = row.ok_or(ToolError::NotFound)?;
+                    let page_path = crate::campaign_paths::public_path(&ctype, &cpath);
                     let brand = crate::branding::load(&pool, account).await;
                     let brand_name = brand
                         .as_ref()
@@ -7260,7 +7303,7 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
                         },
                         "snippets": {
                             "standings": format!("<!-- {brand_name} leaderboard -->\n<script src=\"{origin}/api/v1/widget/leaderboard/{slug}\" async></script>"),
-                            "play": format!("<!-- {brand_name} -->\n<iframe src=\"{origin}/play/{slug}\" width=\"100%\" height=\"600\" frameborder=\"0\" style=\"border:none;border-radius:12px\" allow=\"geolocation\"></iframe>"),
+                            "play": format!("<!-- {brand_name} -->\n<iframe src=\"{origin}{page_path}\" width=\"100%\" height=\"600\" frameborder=\"0\" style=\"border:none;border-radius:12px\" allow=\"geolocation\"></iframe>"),
                         },
                         "guide": "The widget carries YOUR name, logo and colour, and no software brand of ours. Set the name, logo and colour on the Settings screen."
                     }))
@@ -7494,8 +7537,14 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
                     .fetch_optional(&pool)
                     .await
                     .map_err(|e| ToolError::Unavailable(e.to_string()))?;
-                    let (destination, url, mapping) = cfg
+                    let (destination, url, legacy_mapping) = cfg
                         .unwrap_or(("off".into(), None, json!({})));
+                    // The mapping is versioned WITH the questions (draft schema); the legacy
+                    // per-quiz column answers only when the draft carries no mapping key.
+                    let mapping = crate::quiz_defs::draft_crm_mapping(&pool, quiz_id)
+                        .await
+                        .map_err(|e| ToolError::Unavailable(e.to_string()))?
+                        .unwrap_or(legacy_mapping);
                     let jobs: Vec<(String, String, i32, Option<String>, chrono::DateTime<chrono::Utc>)> =
                         sqlx::query_as(
                             "SELECT j.status, j.kind, j.attempts, j.last_error, j.created_at

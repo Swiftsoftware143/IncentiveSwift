@@ -273,7 +273,7 @@ pub async fn earn_click_through(
             .await?;
 
             let redirect = if channel.redirect_url.is_empty() {
-                format!("/play/{}", campaign.path)
+                crate::campaign_paths::public_path(&campaign.r#type, &campaign.path)
             } else {
                 channel.redirect_url.clone()
             };
@@ -292,7 +292,7 @@ pub async fn earn_click_through(
                     viral::count_contact_clicks_for_channel(&state.db, &channel.id, &cid).await?;
                 if count >= channel.max_clicks_per_contact {
                     let redirect = if channel.redirect_url.is_empty() {
-                        format!("/play/{}", campaign.path)
+                        crate::campaign_paths::public_path(&campaign.r#type, &campaign.path)
                     } else {
                         channel.redirect_url.clone()
                     };
@@ -363,7 +363,7 @@ pub async fn earn_click_through(
             .await?;
 
             let redirect = if channel.redirect_url.is_empty() {
-                format!("/play/{}", campaign.path)
+                crate::campaign_paths::public_path(&campaign.r#type, &campaign.path)
             } else {
                 channel
                     .redirect_url
@@ -403,6 +403,23 @@ pub async fn campaign_share_link(
     let campaign = campaigns::get_campaign_by_slug(&state.db, &campaign_slug).await?;
 
     if campaign.status != "active" {
+        // On the platform host `/c/` is only a doorway: a paused campaign still moves the visitor
+        // to the workspace's own page, which renders the owner's branded "taking a break" notice.
+        if crate::subdomains::is_platform_host(&crate::subdomains::request_host(&headers)) {
+            let mut target = crate::campaign_paths::public_path(&campaign.r#type, &campaign.path);
+            if let Some(ws) = campaign.workspace_id {
+                if let Some(a) = crate::subdomains::address_for_workspace(&state.db, ws).await? {
+                    if let Some(label) = a.subdomain.as_deref() {
+                        target = crate::subdomains::campaign_url(
+                            label,
+                            &campaign.r#type,
+                            &campaign.path,
+                        );
+                    }
+                }
+            }
+            return Ok(Redirect::to(&target).into_response());
+        }
         return Err(AppError::Forbidden("Campaign is not active".to_string()));
     }
 
@@ -428,9 +445,23 @@ pub async fn campaign_share_link(
         }
     }
 
+    let target = crate::campaign_paths::public_path(&campaign.r#type, &campaign.path);
+    // On the PLATFORM host the same relative path would land back on this host (and `/c/` there
+    // proxies to this very handler), so the move is ABSOLUTE, to the campaign's workspace address.
+    // On a workspace host / custom domain the relative path keeps the visitor on that host.
+    let mut base = target.clone();
+    if crate::subdomains::is_platform_host(&crate::subdomains::request_host(&headers)) {
+        if let Some(ws) = campaign.workspace_id {
+            if let Some(a) = crate::subdomains::address_for_workspace(&state.db, ws).await? {
+                if let Some(label) = a.subdomain.as_deref() {
+                    base = crate::subdomains::campaign_url(label, &campaign.r#type, &campaign.path);
+                }
+            }
+        }
+    }
     let redirect = match carried.as_deref() {
-        Some(code) => format!("/play/{}?ref={}", campaign.path, code),
-        None => format!("/play/{}", campaign.path),
+        Some(code) => format!("{base}?ref={code}"),
+        None => base,
     };
 
     // A share link is a HUMAN link: answer with a real redirect, so the recipient who clicks
@@ -481,15 +512,20 @@ async fn resolve_referral_click(
     )))
 }
 
-/// `GET /r/{code}` — the short alias. The code alone names its campaign.
+/// `GET /r/{code}` — the short alias, AND the raffle folder (`/r/<campaign-path>`).
+///
+/// A referral code wins when the segment names one; otherwise the segment is read as a raffle
+/// campaign's public path and the player is served (with the same wrong-mechanic 301 the other
+/// letter folders give). Two links share one folder by the owner's map, and neither may dead-end.
 pub async fn referral_link_short(
     State(state): State<AppState>,
     Path(code): Path<String>,
     headers: HeaderMap,
+    uri: axum::http::Uri,
 ) -> Result<Response, AppError> {
     match resolve_referral_click(&state, &headers, &code).await? {
         Some(target) => Ok(Redirect::to(&target).into_response()),
-        None => Ok(axum::http::StatusCode::NOT_FOUND.into_response()),
+        None => crate::short_paths::serve(&state, "r", code, headers, uri).await,
     }
 }
 

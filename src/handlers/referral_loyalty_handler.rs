@@ -749,10 +749,11 @@ pub async fn get_widget_snippet(
         name = brand_name,
         slug = campaign.slug
     );
+    let page_path = crate::campaign_paths::public_path(&campaign.r#type, &campaign.path);
     let play = format!(
-        "<!-- {name} -->\n<iframe src=\"{origin}/play/{slug}\" width=\"100%\" height=\"600\" frameborder=\"0\" style=\"border:none;border-radius:12px\" allow=\"geolocation\"></iframe>",
+        "<!-- {name} -->\n<iframe src=\"{origin}{path}\" width=\"100%\" height=\"600\" frameborder=\"0\" style=\"border:none;border-radius:12px\" allow=\"geolocation\"></iframe>",
         name = brand_name,
-        slug = campaign.slug
+        path = page_path
     );
 
     Ok(Json(json!({
@@ -768,7 +769,7 @@ pub async fn get_widget_snippet(
         },
         "urls": {
             "standings_script": format!("{origin}/api/v1/widget/leaderboard/{}", campaign.slug),
-            "play": format!("{origin}/play/{}", campaign.slug),
+            "play": format!("{origin}{page_path}"),
         },
         "guide": "The widget carries YOUR name, logo and colour, and no software brand of ours. \
                   Paste the standings snippet wherever members should see the leaderboard; the play \

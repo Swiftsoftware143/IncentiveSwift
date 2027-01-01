@@ -365,7 +365,11 @@ pub async fn entry_email_vars(
     }
     // Share / referral link: the campaign's public play URL — the same string the console's
     // own "Direct Link" (GET /api/v1/embed/campaign/:slug -> play_url) hands a tenant.
-    let link = format!("{}/play/{}", crate::email::APP_URL, campaign.slug);
+    let link = format!(
+        "{}{}",
+        crate::email::APP_URL,
+        crate::campaign_paths::public_path(&campaign.r#type, &campaign.slug)
+    );
     vars.insert("share_link".to_string(), json!(link.clone()));
     vars.insert("referral_link".to_string(), json!(link));
 

@@ -216,7 +216,7 @@ pub async fn list_campaigns(
                 if let (Some(label), Some(ws)) = (label.as_deref(), address.as_ref()) {
                     obj.insert(
                         "public_url".into(),
-                        json!(crate::subdomains::campaign_url(label, &c.path)),
+                        json!(crate::subdomains::campaign_url(label, &c.r#type, &c.path)),
                     );
                     obj.insert("workspace_name".into(), json!(ws.name));
                 } else {
@@ -234,6 +234,10 @@ pub async fn list_campaigns(
             "subdomain": a.subdomain,
             "url": a.subdomain.as_deref().map(crate::subdomains::url_for),
         })),
+        // The public path map (David, 2027-01-01): the console, the API and the MCP door all read
+        // the ONE table in `campaign_paths`, and this hands it to the interface so a customer can
+        // see which folder each mechanic lives in.
+        "path_map": crate::campaign_paths::listing(),
         "needs_workspace": label.is_none(),
         "message": if label.is_none() { Value::String(crate::subdomains::ADDRESS_REQUIRED_SENTENCE.to_string()) } else { Value::Null },
     })))

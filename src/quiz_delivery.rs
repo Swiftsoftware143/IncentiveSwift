@@ -131,6 +131,15 @@ pub async fn get_integration(
     .bind(quiz_id)
     .fetch_optional(&state.db)
     .await?;
+    // The mapping lives INSIDE the versioned document (David, 2027-01-01). A quiz whose draft has
+    // no `crm_mapping` key has never saved one there, so the legacy per-quiz row still answers.
+    let mapping = crate::quiz_defs::draft_crm_mapping(&state.db, quiz_id)
+        .await?
+        .unwrap_or_else(|| {
+            cfg.as_ref()
+                .map(|c| c.crm_mapping.clone())
+                .unwrap_or_else(|| json!({}))
+        });
     let questions = question_sources(draft.as_ref());
     let jobs = recent_jobs(&state.db, quiz_id).await?;
     Ok(Json(json!({
@@ -145,7 +154,7 @@ pub async fn get_integration(
                 "core_crm_url": c.core_crm_url,
                 "has_core_crm_key": c.has_core_crm_key,
                 "has_secret": c.has_secret,
-                "crm_mapping": c.crm_mapping,
+                "crm_mapping": mapping,
                 "last_test_at": c.last_test_at,
                 "last_test_ok": c.last_test_ok,
                 "last_test_message": c.last_test_message,
@@ -156,7 +165,7 @@ pub async fn get_integration(
                 "core_crm_url": Value::Null,
                 "has_core_crm_key": false,
                 "has_secret": false,
-                "crm_mapping": {},
+                "crm_mapping": mapping,
                 "last_test_at": Value::Null,
                 "last_test_ok": Value::Null,
                 "last_test_message": Value::Null,
@@ -339,18 +348,21 @@ pub async fn put_integration(
         ));
     }
 
+    // The field mapping is written INTO the draft version's schema (versioned with the questions
+    // it names), never into the legacy per-quiz column.
+    crate::quiz_defs::set_draft_crm_mapping(&state.db, quiz_id, tenant_id, &mapping).await?;
+
     sqlx::query(
         "INSERT INTO quiz_integrations
            (tenant_id, quiz_id, destination, destination_url, core_crm_url, core_crm_api_key,
-            webhook_secret, crm_mapping)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+            webhook_secret)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)
          ON CONFLICT (quiz_id) DO UPDATE SET
             destination = EXCLUDED.destination,
             destination_url = EXCLUDED.destination_url,
             core_crm_url = EXCLUDED.core_crm_url,
             core_crm_api_key = EXCLUDED.core_crm_api_key,
             webhook_secret = EXCLUDED.webhook_secret,
-            crm_mapping = EXCLUDED.crm_mapping,
             updated_at = now()",
     )
     .bind(tenant_id)
@@ -360,7 +372,6 @@ pub async fn put_integration(
     .bind(text("core_crm_url"))
     .bind(&sealed_key)
     .bind(&sealed_secret)
-    .bind(&mapping)
     .execute(&state.db)
     .await?;
 
@@ -722,7 +733,15 @@ pub async fn enqueue_completed(pool: &PgPool, c: &Completed) {
         tracing::warn!("quiz delivery: CoreSwift is selected but no key is stored; job not queued");
         return;
     }
-    let (env, _data) = envelope(c, &cfg.crm_mapping);
+    // The mapping is frozen WITH the version the visitor took; the legacy per-quiz row answers only
+    // for a version published before the mapping moved into the document.
+    let mapping = c
+        .document
+        .get("crm_mapping")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| cfg.crm_mapping.clone());
+    let (env, _data) = envelope(c, &mapping);
     let insert = sqlx::query(
         "INSERT INTO quiz_delivery_jobs (tenant_id, session_id, kind, event_id, destination, payload)
          VALUES ($1,$2,$3,$4,$5,$6)

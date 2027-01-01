@@ -37,8 +37,10 @@ pub async fn play_page(
     // The platform's own hosts NEVER serve a customer campaign: they point at the workspace that
     // owns it. That is a permanent move, so a link shared last month lands in the right place.
     if crate::subdomains::is_platform_host(&host) {
-        if let Some((label, path)) = canonical_path_for(&state, &slug).await? {
-            return Ok(redirect(&crate::subdomains::campaign_url(&label, &path)));
+        if let Some((label, mechanic, path)) = canonical_path_for(&state, &slug).await? {
+            return Ok(redirect(&crate::subdomains::campaign_url(
+                &label, &mechanic, &path,
+            )));
         }
         return Ok(not_found());
     }
@@ -79,6 +81,14 @@ pub async fn play_page(
         return Ok(crate::workspace_redirect::found(&target));
     };
 
+    // The old generic player is a permanent move to the mechanic's own folder (`/w/`, `/c/`, …).
+    // A mechanic with no folder of its own (personality, calculator, …) keeps serving right here.
+    if uri.path().starts_with("/play/") && crate::campaign_paths::letter_for(&mechanic).is_some() {
+        let target = crate::campaign_paths::public_path(&mechanic, &path);
+        let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
+        return Ok(redirect(&format!("{target}{query}")));
+    }
+
     if status != "active" {
         return Ok(crate::paused_page::render(
             &state,
@@ -97,8 +107,12 @@ pub async fn play_page(
     // Canonical: the workspace's own address when it has one, otherwise the host that served it
     // (a verified custom domain is a legitimate public address too).
     let canonical = match served.label.as_deref() {
-        Some(label) => crate::subdomains::campaign_url(label, &path),
-        None => format!("https://{}/play/{}", host.trim_end_matches('.'), path),
+        Some(label) => crate::subdomains::campaign_url(label, &mechanic, &path),
+        None => format!(
+            "https://{}{}",
+            host.trim_end_matches('.'),
+            crate::campaign_paths::public_path(&mechanic, &path)
+        ),
     };
     let html = include_str!("../www-app/play.html").replace(
         "<title>Play</title>",
@@ -115,6 +129,14 @@ pub async fn play_page(
     //   * the operator's inline guide widget (an "how to use IncentiveSwift" bubble),
     //   * our favicon pair — a customer with no icon of their own gets a BLANK icon, never ours,
     //   * our open-graph/twitter card, which painted our name and our logo in every share preview.
+    // The page reads its campaign from `window.__PLAY_SLUG` when set, so it does not care which
+    // folder served it (`/w/`, `/c/`, `/p/`, … or the un-mapped `/play/`). The value is the
+    // campaign's own path, injected as a JSON string literal.
+    let slug_js = serde_json::to_string(&path).unwrap_or_else(|_| "\"\"".to_string());
+    let html = html.replace(
+        "<head>",
+        &format!("<head>\n<script>window.__PLAY_SLUG={slug_js};</script>"),
+    );
     let mut html = crate::public_badge::strip_internal(&html);
     html = html
         .replace(
@@ -186,9 +208,9 @@ pub async fn play_page(
 async fn canonical_path_for(
     state: &AppState,
     ident: &str,
-) -> Result<Option<(String, String)>, AppError> {
-    let row = sqlx::query_as::<_, (String, String)>(
-        "SELECT w.subdomain, c.path
+) -> Result<Option<(String, String, String)>, AppError> {
+    let row = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT w.subdomain, c.type, c.path
            FROM campaigns c
            JOIN workspaces w ON w.id = c.workspace_id
           WHERE (c.slug = $1 OR lower(c.path) = lower($1))

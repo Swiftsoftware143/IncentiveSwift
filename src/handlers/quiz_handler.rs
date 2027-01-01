@@ -728,7 +728,7 @@ pub async fn submit_quiz(
             .next()
             .unwrap_or("")
             .to_string();
-        let path = format!("/play/{}", campaign.slug);
+        let path = crate::campaign_paths::public_path(&campaign.r#type, &campaign.path);
         match crate::campaign_redirects::resolve_destination(&rules, &completion, &host, &path) {
             Some((url, rule_id)) => {
                 tracing::info!(

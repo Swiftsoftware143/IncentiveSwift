@@ -363,7 +363,10 @@ pub async fn config(
                 "paused_reason": if paused { Some("paused") }
                     else if !kiosk_enabled { Some("tablet_off") }
                     else { None },
-                "play_url": format!("/play/{}?kiosk=1", path),
+                "play_url": format!(
+                    "{}?kiosk=1",
+                    crate::campaign_paths::public_path(&ctype, &path)
+                ),
             })))
         }
     }

@@ -142,17 +142,12 @@ pub fn safe_destination(raw: &str, request_host: &str, request_path: &str) -> St
 
 /// Which public page one campaign is served on (kanban t_eb21abda).
 ///
-/// The owner's folder scheme (`/q/`, `/g/`, `/w/`, …) is not built yet, so this names the routes the
-/// app actually serves today: a quiz has its own player at `/q/`, a gallery its own page at
-/// `/gallery/`, and every other mechanic is the generic player at `/play/`. Keeping the mapping in
-/// ONE place means the console, the redirect and the proof cannot disagree about a link.
+/// The owner's folder scheme (`/q/`, `/w/`, `/c/`, `/r/`, `/g/`, `/p/`, `/m/`, `/f/`, `/h/`, `/n/`,
+/// `/e/`) lives in ONE map — [`crate::campaign_paths`] — so the console, the redirect, the API, the
+/// MCP tools and the proof cannot disagree about a link. This is the thin alias the rest of the
+/// app already calls.
 pub fn public_path(mechanic: &str, path: &str) -> String {
-    let path = path.trim_matches('/');
-    match mechanic {
-        "quiz" => format!("/q/{path}"),
-        "gallery" => format!("/gallery/{path}"),
-        _ => format!("/play/{path}"),
-    }
+    crate::campaign_paths::public_path(mechanic, path)
 }
 
 /// The destination for the BARE workspace address — `https://<workspace>.<domain>/` (David,
@@ -369,11 +364,11 @@ mod tests {
 
     #[test]
     fn a_home_campaign_lands_on_the_page_that_serves_it() {
-        // Quizzes have their own player; a gallery has its own page; everything else is /play.
+        // One folder per mechanic (the owner's map); a mechanic with no folder keeps /play.
         assert_eq!(public_path("quiz", "fitness"), "/q/fitness");
         assert_eq!(public_path("quiz", "/fitness/"), "/q/fitness");
-        assert_eq!(public_path("gallery", "spring"), "/gallery/spring");
-        assert_eq!(public_path("spin_wheel", "summer"), "/play/summer");
-        assert_eq!(public_path("poll", "vote"), "/play/vote");
+        assert_eq!(public_path("gallery", "spring"), "/g/spring");
+        assert_eq!(public_path("spin_wheel", "summer"), "/w/summer");
+        assert_eq!(public_path("poll", "vote"), "/p/vote");
     }
 }

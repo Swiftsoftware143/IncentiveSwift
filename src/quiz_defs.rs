@@ -553,6 +553,61 @@ pub async fn put_draft(
     })))
 }
 
+/// Write the CRM field mapping into the working DRAFT's versioned schema (David, 2027-01-01).
+///
+/// The mapping names the quiz's own question UUIDs, so it belongs WITH them: one versioned JSONB
+/// document per version, frozen on publish. An empty mapping removes the key (the operator has
+/// cleared it). The body hash is recomputed so the draft's checksum still matches its bytes.
+pub async fn set_draft_crm_mapping(
+    pool: &sqlx::PgPool,
+    quiz_id: Uuid,
+    tenant_id: Uuid,
+    mapping: &Value,
+) -> Result<(), AppError> {
+    let (draft_id, mut doc) = ensure_draft(pool, quiz_id, tenant_id).await?;
+    let Some(obj) = doc.as_object_mut() else {
+        return Err(AppError::BadRequest(
+            "The quiz document is not an object.".into(),
+        ));
+    };
+    let empty = mapping.as_object().map(|m| m.is_empty()).unwrap_or(true);
+    if empty {
+        obj.remove("crm_mapping");
+    } else {
+        obj.insert("crm_mapping".into(), mapping.clone());
+    }
+    let sum = checksum(&doc);
+    sqlx::query(
+        "UPDATE quiz_versions SET schema = $2, body_hash = $3
+          WHERE id = $1 AND tenant_id = $4 AND published_at IS NULL",
+    )
+    .bind(draft_id)
+    .bind(&doc)
+    .bind(&sum)
+    .bind(tenant_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The CRM field mapping held by the quiz's working DRAFT (`schema -> 'crm_mapping'`), when it has
+/// one. `None` = this quiz has never saved a mapping in the versioned schema (the caller falls back
+/// to the legacy per-quiz row).
+pub async fn draft_crm_mapping(
+    pool: &sqlx::PgPool,
+    quiz_id: Uuid,
+) -> Result<Option<Value>, AppError> {
+    let row: Option<Option<Value>> = sqlx::query_scalar(
+        "SELECT schema -> 'crm_mapping' FROM quiz_versions
+          WHERE quiz_id = $1 AND published_at IS NULL
+          ORDER BY version_number DESC LIMIT 1",
+    )
+    .bind(quiz_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.flatten())
+}
+
 /// The row a publish produced: what the caller (and the console) needs to name it.
 pub struct Published {
     pub version_id: Uuid,

@@ -8122,6 +8122,21 @@
                   "ref": {
                     "type": "string",
                     "description": "The referral code this visitor arrived with (`?ref=` on a shared campaign link). The served `/play/{slug}` page forwards it from the URL so the referrer is credited on the ENTRY \u2014 the conversion that matters \u2014 and not only on an earn-link click (kanban t_ad98b6ab). Absent for an organic visit, and a code that matches nothing credits nobody (and logs why)."
+                  },
+                  "consent": {
+                    "type": "object",
+                    "properties": {
+                      "marketing": {
+                        "type": "boolean"
+                      },
+                      "newsletter": {
+                        "type": "boolean"
+                      },
+                      "form_id": {
+                        "type": "string"
+                      }
+                    },
+                    "description": "Consent choices from the entry form (kanban t_b88ec374): marketing and newsletter are separate boxes, unticked by default, and are NOT covered by entering the contest. Absent = neither box was ticked."
                   }
                 },
                 "required": [
@@ -14890,6 +14905,10 @@
                   },
                   "pay_activation_fee": {
                     "type": "boolean"
+                  },
+                  "destination_id": {
+                    "type": "string",
+                    "description": "Travel incentives only: the destination the winner picked (one per voucher)."
                   }
                 }
               }
@@ -15073,6 +15092,27 @@
             }
           }
         ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/rewards/destinations": {
+      "get": {
+        "summary": "GET /api/v1/rewards/destinations",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
         "security": [
           {
             "bearerAuth": []
@@ -15445,6 +15485,17 @@
                   },
                   "is_active": {
                     "type": "boolean"
+                  },
+                  "destinations": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Travel incentives: the curated destination ids this reward offers (the customer picks one). `None` = leave the set alone (PATCH); `Some(list)` = replace it with exactly this list."
+                  },
+                  "destination_label": {
+                    "type": "string",
+                    "description": "Travel incentives: an optional free-text label shown beside the destination (e.g. \"Orlando resorts\"). Empty clears it."
                   }
                 }
               }
@@ -15613,6 +15664,10 @@
                   "dry_run": {
                     "type": "boolean",
                     "description": "Preview only \u2014 render the message and the payload, make no provider or mail call."
+                  },
+                  "destination_id": {
+                    "type": "string",
+                    "description": "Travel incentives only: the destination id the send is for (one per voucher)."
                   }
                 }
               }
@@ -17222,6 +17277,68 @@
         ]
       }
     },
+    "/c/{slug}": {
+      "get": {
+        "summary": "GET /c/{slug}",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/e/{slug}": {
+      "get": {
+        "summary": "GET /e/{slug}",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/embed/{slug}": {
       "get": {
         "summary": "GET /embed/{slug}",
@@ -17247,6 +17364,68 @@
           }
         ],
         "security": []
+      }
+    },
+    "/f/{slug}": {
+      "get": {
+        "summary": "GET /f/{slug}",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/g/{slug}": {
+      "get": {
+        "summary": "GET /g/{slug}",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/gallery/{slug}": {
@@ -17303,6 +17482,37 @@
         "security": []
       }
     },
+    "/h/{slug}": {
+      "get": {
+        "summary": "GET /h/{slug}",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/legal": {
       "get": {
         "summary": "GET /legal",
@@ -17320,6 +17530,37 @@
         "security": []
       }
     },
+    "/m/{slug}": {
+      "get": {
+        "summary": "GET /m/{slug}",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/mcp": {
       "post": {
         "summary": "POST /mcp",
@@ -17334,6 +17575,68 @@
             "description": "Missing or invalid API key"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/n/{slug}": {
+      "get": {
+        "summary": "GET /n/{slug}",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/p/{slug}": {
+      "get": {
+        "summary": "GET /p/{slug}",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "security": [
           {
             "bearerAuth": []
@@ -17501,6 +17804,37 @@
           }
         ],
         "security": []
+      }
+    },
+    "/w/{slug}": {
+      "get": {
+        "summary": "GET /w/{slug}",
+        "tags": [
+          "Other"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "401": {
+            "description": "Missing or invalid API key"
+          }
+        },
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/{campaign_path}/r/{code}": {
