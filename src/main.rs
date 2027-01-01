@@ -505,6 +505,15 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
         // Questions, media, messages, destinations, legal documents and the sender identity —
         // stored ONCE per account and PICKED wherever a campaign, reward or quiz needs one.
         .nest("/api/v1/library", crate::library::router(state.clone()))
+        // ── Consent layer operator door (kanban t_ad1234d5) ─────────────────────────────────
+        // Every control on the Consent & permissions screen calls one of these routes; each
+        // forwards to the shared ConsentLayer service with the credential of the account the
+        // session acts for (never a tenant from the body). Roles: account admin / company_admin
+        // = consent admin; any other signed-in member = operator.
+        .nest(
+            "/api/v1/consent",
+            handlers::consent_handler::router(state.clone()),
+        )
         .nest("/api/v1/feedback", crate::feedback::router(state.clone()))
         .nest(
             "/api/v1/private-email",

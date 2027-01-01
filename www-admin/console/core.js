@@ -277,7 +277,7 @@ const ADMIN_GROUPS = [
     { sub: 'Referrals' }, { id: 'growth' }, { id: 'badges' }, { id: 'referral-ladder' }, { id: 'referral-credits' }, { id: 'referral-fraud' },
   ]},
   { id: 'audience-comms', label: 'Audience & Comms', items: [
-    { id: 'leads' }, { id: 'contacts' }, { id: 'tags' }, { id: 'reviews' }, { id: 'calendar' }, { id: 'call-logs' }, { id: 'deals' }, { id: 'email-templates' }, { id: 'mail-compliance' }, { id: 'texting' }, { id: 'knowledge-base' },
+    { id: 'leads' }, { id: 'contacts' }, { id: 'tags' }, { id: 'reviews' }, { id: 'calendar' }, { id: 'call-logs' }, { id: 'deals' }, { id: 'email-templates' }, { id: 'mail-compliance' }, { id: 'consent' }, { id: 'texting' }, { id: 'knowledge-base' },
   ]},
   // Pillar added right after Audience & Comms (kanban t_86868d36, David 2026-12-15): the account
   // libraries — the legal text, media, messages, questions and destination presets a campaign,

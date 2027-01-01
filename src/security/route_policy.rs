@@ -743,6 +743,13 @@ mod tests {
         // sender identity), nested at /api/v1/library (kanban t_86868d36). Private behind
         // claims_middleware; visible to the census so its public media read can be named.
         ("src/library/mod.rs", include_str!("../library/mod.rs")),
+        // The consent layer operator door (kanban t_ad1234d5), nested at /api/v1/consent. Every
+        // route is private behind claims_middleware; visible to the census so a future public
+        // entry cannot be added without naming a mount.
+        (
+            "src/handlers/consent_handler.rs",
+            include_str!("../handlers/consent_handler.rs"),
+        ),
     ];
 
     fn quoted_after(source: &str, needle: &[u8]) -> Vec<String> {

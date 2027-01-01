@@ -87,3 +87,5 @@ pub mod tags_handler;
 pub mod tracking_handler;
 pub mod treasury_engine_handler;
 pub mod treasury_handler;
+
+pub mod consent_handler;

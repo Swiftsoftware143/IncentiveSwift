@@ -42,7 +42,8 @@ const MODULES = [
   './modules/impersonation.js',
   './modules/ops.js',
   './modules/profile.js',
-  './modules/libraries.js'
+  './modules/libraries.js',
+  './modules/consent.js'
 ];
 
 /* DO NOT append a cache-bust query to these specifiers (kanban t_2af593d1).
