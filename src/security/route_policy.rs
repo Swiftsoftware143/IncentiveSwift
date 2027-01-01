@@ -213,6 +213,20 @@ pub const PUBLIC_ROUTES: &[&str] = &[
     // The public quiz player page (/q/<slug>): a visitor must be able to open a quiz without an
     // account — the page itself only renders the published definition.
     "/q/:slug",
+    // THE LETTER FOLDERS (David, 2027-01-01) — one public address per mechanic. Same page, same
+    // rule as /q/ and /play/: a visitor with a shared link has no account here, so each folder is
+    // deliberately public. Missing entries meant the default-deny middleware answered 401 on
+    // every folder but /q/ (measured live: /w/<slug> -> 401 right after the routes shipped).
+    "/w/:slug",
+    "/c/:slug",
+    "/g/:slug",
+    "/p/:slug",
+    "/m/:slug",
+    "/f/:slug",
+    "/h/:slug",
+    "/n/:slug",
+    "/e/:slug",
+    "/r/:slug",
     // The kiosk page a tablet opens: public by design (the tablet authenticates with its own
     // device token, never a user session). Missing here meant a tablet got 401 instead of the game.
     "/s/:slug",
