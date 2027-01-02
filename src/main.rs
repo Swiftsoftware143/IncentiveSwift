@@ -157,7 +157,8 @@ pub mod subdomains;
 mod template_render;
 pub mod template_types;
 mod theme;
-pub mod workspace_redirect;
+pub mod workspace_host;
+mod workspace_redirect;
 pub mod workspaces;
 
 use axum::{
@@ -2694,6 +2695,13 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
         .layer(middleware::from_fn_with_state(
             state.clone(),
             crate::db::scope::request_scope,
+        ))
+        // THE WORKSPACE HOST (David, 2027-01-01) — outermost on purpose, so the `/<username>/...`
+        // prefix is read BEFORE any other layer sees the path. It rewrites the path and carries the
+        // workspace in the internal Host header, so every handler below is unchanged.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::workspace_host::workspace_path,
         ))
         .with_state(state)
 }

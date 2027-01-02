@@ -151,6 +151,8 @@ LEVEL1 = {
     "reward_deliveries": ("campaign_id", "campaigns"),
     "point_redemptions": ("workspace_id", "workspaces"),
     "reserved_label_grants": ("workspace_id", "workspaces"),
+    # is99: old workspace usernames (rename history) — tenant via the workspace it names.
+    "workspace_username_history": ("workspace_id", "workspaces"),
 }
 
 # LEVEL 2 — the parent is itself level-1: its tenant_id is already filled.

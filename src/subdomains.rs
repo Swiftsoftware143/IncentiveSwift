@@ -154,6 +154,24 @@ pub fn base_domain() -> String {
         .unwrap_or_else(|| "incentiveswift.com".to_string())
 }
 
+/// The ONE host that serves every workspace's public pages (David, 2027-01-01): the workspace
+/// username is the FIRST PATH SEGMENT — `https://go.incentiveswift.com/<username>/...`.
+///
+/// One exact name (no wildcard, no wildcard certificate). It can be changed per-install with the
+/// `WORKSPACE_HOST` env var; the default is `go.` in front of the platform domain.
+pub fn workspace_host() -> String {
+    std::env::var("WORKSPACE_HOST")
+        .ok()
+        .map(|v| v.trim().trim_matches('.').to_ascii_lowercase())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| format!("go.{}", base_domain()))
+}
+
+/// Is this the ONE workspace host (where the username is the first path segment)?
+pub fn is_workspace_host(host: &str) -> bool {
+    crate::db::domains::normalise_request_host(host) == workspace_host()
+}
+
 /// The live URL of a workspace.
 pub fn url_for(label: &str) -> String {
     format!("https://{}.{}", label, base_domain())
@@ -443,6 +461,21 @@ async fn granted_to(pool: &PgPool, label: &str, workspace_id: Uuid) -> Result<bo
     Ok(found.is_some())
 }
 
+/// The CURRENT username of the workspace that USED to answer to `label` (an old subdomain or an
+/// old folder, kept in `workspace_username_history`). `None` when the label was never anyone's.
+pub async fn username_for_old_label(
+    pool: &PgPool,
+    label: &str,
+) -> Result<Option<String>, AppError> {
+    let row: Option<String> = sqlx::query_scalar(
+        "SELECT w.subdomain FROM workspace_username_history h            JOIN workspaces w ON w.id = h.workspace_id           WHERE lower(h.label) = lower($1) AND w.subdomain IS NOT NULL LIMIT 1",
+    )
+    .bind(label.trim())
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
 /// The ONE writer: validate, check availability, store. Returns the label now stored.
 ///
 /// A reserved word is refused for a customer in plain words; it is accepted only when the operator
@@ -490,6 +523,17 @@ pub async fn claim_address(
         ));
     }
 
+    // The label this workspace answered to before (if any) is kept as an OLD username, so a link
+    // that names it still moves to the current address in one hop.
+    let previous: Option<String> =
+        sqlx::query_scalar::<_, Option<String>>("SELECT subdomain FROM workspaces WHERE id = $1")
+            .bind(workspace_id)
+            .fetch_optional(pool)
+            .await?
+            .flatten()
+            .map(|v| v.trim().to_ascii_lowercase())
+            .filter(|v| !v.is_empty());
+
     let res = sqlx::query("UPDATE workspaces SET subdomain = $1, updated_at = now() WHERE id = $2")
         .bind(&label)
         .bind(workspace_id)
@@ -508,6 +552,25 @@ pub async fn claim_address(
         }
         return Err(e.into());
     }
+    // Bookkeeping for the rename: the previous username now points at this workspace (an old link
+    // 301s to the new address), and a previously used label that is being re-claimed is no longer
+    // an "old" one.
+    if let Some(old) = previous {
+        if old != label {
+            let _ = sqlx::query(
+                "INSERT INTO workspace_username_history (label, workspace_id, tenant_id)                  VALUES ($1, $2, $3)                  ON CONFLICT (label) DO UPDATE SET workspace_id = EXCLUDED.workspace_id,                                                    tenant_id = EXCLUDED.tenant_id",
+            )
+            .bind(&old)
+            .bind(workspace_id)
+            .bind(tenant_id)
+            .execute(pool)
+            .await;
+        }
+    }
+    let _ = sqlx::query("DELETE FROM workspace_username_history WHERE lower(label) = lower($1)")
+        .bind(&label)
+        .execute(pool)
+        .await;
     Ok(label)
 }
 
