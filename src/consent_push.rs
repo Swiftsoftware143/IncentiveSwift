@@ -416,7 +416,9 @@ mod tests {
 
     #[test]
     fn the_body_matches_the_proven_contract() {
-        let pushes = email_pushes(&email_row("bulk"));
+        let row = email_row("bulk");
+        let expected_record_id = row.id.to_string();
+        let pushes = email_pushes(&row);
         let newsletter = pushes
             .iter()
             .find(|p| p.purpose == Some("newsletter"))
@@ -434,7 +436,7 @@ mod tests {
         assert_eq!(body["event"]["source"]["system"], "incentiveswift");
         assert_eq!(
             body["event"]["source"]["record_id"],
-            "00000000-0000-0000-1234-56789abcdef0"
+            expected_record_id.as_str()
         );
         assert_eq!(body["event"]["captured_at"], "2027-01-02T04:00:00Z");
         assert_eq!(body["event"]["actor"]["kind"], "person");
