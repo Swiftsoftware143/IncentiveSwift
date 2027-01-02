@@ -51,7 +51,13 @@ pub async fn serve(
             {
                 if !campaign_paths::serves(letter, &mechanic) {
                     // The campaign is real but lives in another folder: move the visitor there.
-                    let target = campaign_paths::public_path(&mechanic, &path);
+                    // On the workspace host the target is ABSOLUTE — a relative path would drop
+                    // the /<username> segment. On a custom domain the host itself names the
+                    // workspace, so the relative path is right.
+                    let target = match served.label.as_deref() {
+                        Some(label) => crate::subdomains::campaign_url(label, &mechanic, &path),
+                        None => campaign_paths::public_path(&mechanic, &path),
+                    };
                     let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
                     return Ok(permanent(&format!("{target}{query}")));
                 }
