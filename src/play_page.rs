@@ -84,7 +84,12 @@ pub async fn play_page(
     // The old generic player is a permanent move to the mechanic's own folder (`/w/`, `/c/`, …).
     // A mechanic with no folder of its own (personality, calculator, …) keeps serving right here.
     if uri.path().starts_with("/play/") && crate::campaign_paths::letter_for(&mechanic).is_some() {
-        let target = crate::campaign_paths::public_path(&mechanic, &path);
+        // Absolute on the workspace host (keeps the /<username> segment); relative on a custom
+        // domain, where the host itself names the workspace.
+        let target = match served.label.as_deref() {
+            Some(label) => crate::subdomains::campaign_url(label, &mechanic, &path),
+            None => crate::campaign_paths::public_path(&mechanic, &path),
+        };
         let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
         return Ok(redirect(&format!("{target}{query}")));
     }
