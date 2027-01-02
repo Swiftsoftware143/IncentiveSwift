@@ -89,3 +89,4 @@ pub mod treasury_engine_handler;
 pub mod treasury_handler;
 
 pub mod consent_handler;
+pub mod team_handler;

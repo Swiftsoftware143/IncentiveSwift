@@ -34,6 +34,14 @@ pub struct AppClaims {
     /// before the switcher shipped, or on an API-key/impersonation session.
     #[serde(default)]
     pub wsid: Option<String>,
+    /// Team seat claims (2027-01-02): present ONLY on a session minted for an invited team member.
+    /// `mbr` is the member's own `accounts` id — the tenant in `sub` is the workspace owner.
+    #[serde(default)]
+    pub mbr: Option<String>,
+    #[serde(default)]
+    pub mrole: Option<String>,
+    #[serde(default)]
+    pub mlim: Option<serde_json::Value>,
 }
 
 /// Decode and verify a App JWT.

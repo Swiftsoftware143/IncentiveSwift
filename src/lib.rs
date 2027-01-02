@@ -152,6 +152,7 @@ pub mod sms_wallet;
 mod smtp;
 pub mod state;
 pub mod subdomains;
+pub mod team_ctx;
 mod template_render;
 pub mod template_types;
 pub mod theme;

@@ -187,6 +187,8 @@ EXISTING_TENANT = [
     # Added 2026-12-23 (kanban t_2953aded): the SMS do-not-text list carries tenant_id itself
     # (attribution = the account whose campaign received the STOP, else the platform tenant).
     "sms_suppressions",
+    # is101: team seats — tenant_id is the OWNER account (the workspace), written by the invite.
+    "team_members",
     "workspaces",
 ]
 

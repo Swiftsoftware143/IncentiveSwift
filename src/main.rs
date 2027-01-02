@@ -49,7 +49,6 @@ pub const SCHEMA: &integration_schema::AppSchema = &integration_schema::AppSchem
         },
     ],
 };
-/// The ONE mint of a self-serve signup unit (kanban t_3724204f) — see `account_mint`.
 pub mod account_claim;
 pub mod account_mint;
 /// Generic action -> reward engine (kanban t_570d3193).
@@ -155,6 +154,8 @@ pub mod sms_wallet;
 mod smtp;
 mod state;
 pub mod subdomains;
+/// The ONE mint of a self-serve signup unit (kanban t_3724204f) — see `account_mint`.
+mod team_ctx;
 mod template_render;
 pub mod template_types;
 mod theme;
@@ -2248,6 +2249,23 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
             "/api/v1/admin/system-email",
             post(handlers::email_settings_handler::send_system_email),
         )
+        // TEAM SEATS (David, 2027-01-02): the workspace owner invites people with a role and
+        // per-member limits. Owner-only by the handler's own check (a member token is role
+        // `team_member`); the tier's `team_seats` limit_value is the seat count.
+        .route("/api/v1/team", get(handlers::team_handler::list_team))
+        .route(
+            "/api/v1/team/invite",
+            post(handlers::team_handler::invite_member),
+        )
+        .route(
+            "/api/v1/team/:id",
+            put(handlers::team_handler::update_member)
+                .delete(handlers::team_handler::remove_member),
+        )
+        .route(
+            "/api/v1/team/:id/resend",
+            post(handlers::team_handler::resend_member),
+        )
         // Tag-provisioning console (kanban t_3724204f): the master switch and the entry-tier
         // picker. `/api/v1/admin/*` is covered by `security::auth::admin_guard` (platform
         // operator only), so a tenant owner is refused here exactly like every other admin route.
@@ -2680,6 +2698,13 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
         // router serves NO static files — no `ServeDir`/`ServeFile`/`.fallback(...)` anywhere in
         // `src/`, so the fallback IS the plain 404 and hides nothing; the served statics live in
         // nginx (`/opt/swift/nginx/www*`), never in this process.
+        // TEAM SEAT GUARD (David, 2027-01-02): a member's token carries mbr/mrole/mlim — the role
+        // is enforced here (viewer = read only; editor = no owner-only surfaces) and the limits
+        // are carried in a task-local into the handlers that spend them.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security::team_guard::team_guard,
+        ))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             security::route_policy::default_deny,

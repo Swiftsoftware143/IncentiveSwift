@@ -406,6 +406,8 @@ pub async fn create_campaign(
     // the UPDATE path is deliberately NOT gated: an account at its cap can still edit what it has.
     features::enforce_feature_limit(&state.db, &user.account_id, "max_campaigns", "Campaigns")
         .await?;
+    // A team member's own campaign cap (the owner sets it per seat).
+    crate::team_ctx::enforce_member_campaign_limit(&state.db).await?;
 
     // A creation request may gate the new campaign in the same INSERT (kanban t_6c8d8e40). This
     // field used to be accepted and silently dropped — the same "write that cannot happen" the PUT

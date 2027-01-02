@@ -548,6 +548,11 @@ pub enum ChargeOutcome {
 pub enum ChargeError {
     /// The wallet is empty — the caller answers [`NO_CREDITS_SENTENCE`].
     NoCredits,
+    /// This team seat has spent its own monthly credit allowance (`limits.monthly_credits`), which
+    /// the workspace owner set on the seat. The workspace wallet may still hold credits.
+    MemberLimit {
+        limit: i64,
+    },
     Db(String),
 }
 
@@ -564,6 +569,28 @@ pub async fn charge_text(
         .map_err(ChargeError::Db)?;
     if grant < 0 {
         return Ok(ChargeOutcome::Unlimited);
+    }
+
+    // TEAM SEAT LIMIT (David, 2027-01-02): a member's own monthly credit allowance —
+    // `limits.monthly_credits` counts the credits THIS seat spent since the month began.
+    let member_id: Option<Uuid> = crate::team_ctx::current_member().map(|m| m.member_id);
+    if let Some(m) = crate::team_ctx::current_member() {
+        if let Some(limit) = crate::team_ctx::limit_of(&m.limits, "monthly_credits") {
+            if limit > 0 {
+                let spent: i64 = sqlx::query_scalar(
+                    "SELECT COALESCE(sum(-amount), 0)::bigint FROM credit_transactions
+                      WHERE member_id = $1 AND amount < 0
+                        AND created_at >= date_trunc('month', now())",
+                )
+                .bind(m.member_id)
+                .fetch_one(pool)
+                .await
+                .map_err(|e| ChargeError::Db(format!("member credit count failed: {e}")))?;
+                if spent + SMS_COST as i64 > limit {
+                    return Err(ChargeError::MemberLimit { limit });
+                }
+            }
+        }
     }
 
     let mut tx = pool
@@ -591,8 +618,8 @@ pub async fn charge_text(
 
     sqlx::query(
         "INSERT INTO credit_transactions
-            (account_id, amount, balance_after, action, reference_type, reference_id, description)
-         VALUES ($1, $2, $3, $4, 'sms', $5, $6)",
+            (account_id, amount, balance_after, action, reference_type, reference_id, description, member_id)
+         VALUES ($1, $2, $3, $4, 'sms', $5, $6, $7)",
     )
     .bind(account_id)
     .bind(-SMS_COST)
@@ -600,6 +627,7 @@ pub async fn charge_text(
     .bind(SEND_ACTION)
     .bind(to)
     .bind(format!("Text message to {to}"))
+    .bind(member_id)
     .execute(&mut *tx)
     .await
     .map_err(|e| ChargeError::Db(format!("charge ledger write failed: {e}")))?;
@@ -1236,6 +1264,12 @@ pub async fn send_text(
             Err(ChargeError::NoCredits) => {
                 tracing::info!(to = %to, "text refused: the credit wallet is empty");
                 return Err(NO_CREDITS_SENTENCE.to_string());
+            }
+            Err(ChargeError::MemberLimit { limit }) => {
+                tracing::info!(to = %to, limit, "text refused: this team seat reached its monthly credit allowance");
+                return Err(format!(
+                    "This team seat has reached its {limit}-credit monthly allowance — ask the workspace owner to raise it."
+                ));
             }
             Err(ChargeError::Db(e)) => return Err(format!("credit wallet error: {e}")),
         }

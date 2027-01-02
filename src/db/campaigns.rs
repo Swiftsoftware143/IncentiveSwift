@@ -372,8 +372,8 @@ pub async fn create_campaign(
     };
 
     sqlx::query(
-        r#"INSERT INTO campaigns (id, account_id, workspace_id, name, slug, path, type, status, config, tag_namespace, outcome_tags, delivery_method, delivery_config, loyalty_program_id, loyalty_points_per_play, auto_enroll_loyalty, surface_config, iqs_funnel_id)
-           VALUES ($1, $2, $18, $3, $4, $17, $5, $16, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)"#
+        r#"INSERT INTO campaigns (id, account_id, workspace_id, name, slug, path, type, status, config, tag_namespace, outcome_tags, delivery_method, delivery_config, loyalty_program_id, loyalty_points_per_play, auto_enroll_loyalty, surface_config, iqs_funnel_id, created_by)
+           VALUES ($1, $2, $18, $3, $4, $17, $5, $16, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $19)"#
     )
     .bind(id)
     .bind(input.account_id)
@@ -393,6 +393,8 @@ pub async fn create_campaign(
     .bind(status)
     .bind(&path)
     .bind(input.workspace_id)
+    // A team member's own campaign carries who made it (the `max_campaigns` seat limit counts these).
+    .bind(crate::team_ctx::member_created_by())
     .execute(pool)
     .await
     .map_err(|e| map_campaign_write_violation(e, Some(&path)))?;

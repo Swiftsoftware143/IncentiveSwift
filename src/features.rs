@@ -28,7 +28,7 @@ use uuid::Uuid;
 ///
 /// `Ok(None)` means the install has NO price-0 tier at all — there is then nothing to bound the
 /// workspace with, and the house "not configured is not a cap" convention still applies.
-async fn effective_tier_id(db: &PgPool, account_id: Uuid) -> Result<Option<Uuid>, AppError> {
+pub async fn effective_tier_id(db: &PgPool, account_id: Uuid) -> Result<Option<Uuid>, AppError> {
     let own: Option<Uuid> = sqlx::query_scalar("SELECT plan_tier_id FROM accounts WHERE id = $1")
         .bind(account_id)
         .fetch_optional(db)

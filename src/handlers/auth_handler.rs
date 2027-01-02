@@ -381,6 +381,28 @@ pub(crate) fn create_jwt(
     session_epoch: Option<i64>,
     wsid: Option<&str>,
 ) -> Result<String, AppError> {
+    create_jwt_with(
+        account_id,
+        email,
+        role,
+        secret,
+        session_epoch,
+        wsid,
+        serde_json::json!({}),
+    )
+}
+
+/// [`create_jwt`] plus extra claims merged into the payload — the team-seat session
+/// (`mbr`/`mrole`/`mlim`) is the caller (David, 2027-01-02). `extra` must be a JSON object.
+pub(crate) fn create_jwt_with(
+    account_id: &str,
+    email: &str,
+    role: &str,
+    secret: &str,
+    session_epoch: Option<i64>,
+    wsid: Option<&str>,
+    extra: serde_json::Value,
+) -> Result<String, AppError> {
     use base64::Engine;
     use hmac::{Hmac, Mac};
     use sha2::Sha256;
@@ -409,6 +431,11 @@ pub(crate) fn create_jwt(
     }
     if let Some(ws) = wsid {
         payload["wsid"] = json!(ws);
+    }
+    if let Some(obj) = extra.as_object() {
+        for (k, v) in obj {
+            payload[k] = v.clone();
+        }
     }
 
     let header_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -610,6 +637,59 @@ pub async fn login(
     // with a 1 fallback: a decode surprise must never turn a correct password into a 500 (measured
     // 2026-11-01 — an INT4 column read as i64 panicked here and killed the request).
     let session_epoch: i64 = row.try_get("session_epoch").unwrap_or(1);
+
+    // TEAM SEAT (David, 2027-01-02): a seated member signs in AS THE WORKSPACE — the token's
+    // tenant is the owner account (so every tenant-scoped query and RLS policy answers the
+    // workspace's own rows unchanged) and the member's own id, role and limits ride as extra
+    // claims. `security::team_guard` enforces the role; `team_ctx` carries the limits.
+    let seat = sqlx::query(
+        "SELECT m.id, m.tenant_id, m.role, m.limits, COALESCE(a.session_epoch, 1)::bigint AS owner_epoch
+           FROM team_members m
+           JOIN accounts a ON a.id = m.tenant_id
+          WHERE m.account_id = $1",
+    )
+    .bind(account_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten();
+
+    if let Some(seat) = seat {
+        let owner_id: uuid::Uuid = seat.try_get("tenant_id").unwrap_or(account_id);
+        let member_id: uuid::Uuid = seat.try_get("id").unwrap_or(account_id);
+        let team_role: String = seat
+            .try_get("role")
+            .unwrap_or_else(|_| "viewer".to_string());
+        let limits: serde_json::Value = seat.try_get("limits").unwrap_or(serde_json::Value::Null);
+        let owner_epoch: i64 = seat.try_get("owner_epoch").unwrap_or(1);
+        let token = create_jwt_with(
+            &owner_id.to_string(),
+            &email,
+            "team_member",
+            &state.config.jwt_secret,
+            Some(owner_epoch),
+            None,
+            json!({ "mbr": member_id.to_string(), "mrole": team_role, "mlim": limits }),
+        )?;
+        let _ = sqlx::query(
+            "UPDATE team_members SET status = 'active', updated_at = now() WHERE account_id = $1",
+        )
+        .bind(account_id)
+        .execute(&state.db)
+        .await;
+        return Ok(Json(json!({
+            "token": token,
+            "user": {
+                "id": owner_id,
+                "account_id": member_id,
+                "email": email,
+                "role": "team_member",
+                "team_role": team_role,
+                "limits": limits,
+            }
+        })));
+    }
+
     let token = create_jwt(
         &account_id.to_string(),
         &email,
