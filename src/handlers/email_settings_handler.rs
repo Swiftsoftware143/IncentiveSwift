@@ -532,6 +532,98 @@ pub async fn send_reset_for_log(
     }
 }
 
+/// The operator's own message: one plain-text email to one address, sent from the PLATFORM
+/// sender (the `admin_settings.email` provider), not from any tenant's mail server.
+///
+/// It goes through the SAME seam every system mail uses — `email::send_email_request_outcome` — so
+/// the shared-provider hourly cap, the do-not-mail list (`email_suppressions`), the fleet-harness
+/// address withhold and the delivery log (`email_send_log`) all apply to it exactly as they do to
+/// app mail. Nothing here is a second sender.
+///
+/// Body: `{"to": "...", "subject": "...", "body": "..."}` — `body` is PLAIN TEXT (the box is not
+/// an HTML editor; the markup is escaped before it becomes HTML).
+#[derive(Debug, Deserialize)]
+pub struct SendSystemEmailRequest {
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+}
+
+/// Plain text → escaped HTML: blank lines split paragraphs, single newlines become `<br>`.
+/// Angle brackets in the operator's text arrive as text, never as live markup.
+fn compose_html(body: &str) -> String {
+    let esc = |s: &str| crate::branding::escape_html(s).replace('\n', "<br>");
+    body.split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| format!("<p>{}</p>", esc(p)))
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+/// POST /api/v1/admin/system-email — admin only (`/api/v1/admin/*` is the operator gate).
+pub async fn send_system_email(
+    State(state): State<AppState>,
+    Json(req): Json<SendSystemEmailRequest>,
+) -> Result<Json<Value>, AppError> {
+    let to = req.to.trim().to_ascii_lowercase();
+    if to.is_empty()
+        || !to.contains('@')
+        || to.starts_with('@')
+        || to.ends_with('@')
+        || to.len() > 320
+    {
+        return Err(AppError::BadRequest(
+            "A recipient email address is required.".to_string(),
+        ));
+    }
+    let subject = req.subject.trim().to_string();
+    if subject.is_empty() {
+        return Err(AppError::BadRequest("A subject is required.".to_string()));
+    }
+    if subject.chars().count() > 300 {
+        return Err(AppError::BadRequest(
+            "The subject is too long — keep it under 300 characters.".to_string(),
+        ));
+    }
+    let body = req.body.trim().to_string();
+    if body.is_empty() {
+        return Err(AppError::BadRequest(
+            "A message body is required.".to_string(),
+        ));
+    }
+    if body.chars().count() > 20_000 {
+        return Err(AppError::BadRequest(
+            "The message is too long — keep it under 20,000 characters.".to_string(),
+        ));
+    }
+
+    // The audience: one address, so the plain-text body IS the text part.
+    let html = compose_html(&body);
+    tracing::info!(to = %to, subject = %subject, "admin system email requested");
+
+    match crate::email::send_email_request_outcome(&state.db, &to, &subject, &body, &html).await {
+        Ok(crate::email::SendOutcome::Queued) => Ok(Json(json!({
+            "sent": true,
+            "message": format!("Message queued to {to} from the platform sender."),
+        }))),
+        Ok(crate::email::SendOutcome::Withheld { code, reason }) => Ok(Json(json!({
+            "sent": false,
+            "withheld": true,
+            "reason": code,
+            "message": format!("Nothing was sent — {reason}."),
+        }))),
+        Err(e) => Ok(Json(json!({
+            "sent": false,
+            "reason": "send_failed",
+            "message": format!(
+                "The provider refused the message: {}",
+                e.chars().take(200).collect::<String>()
+            ),
+        }))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

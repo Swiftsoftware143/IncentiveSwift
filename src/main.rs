@@ -2241,6 +2241,13 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
             "/api/v1/admin/email-log/send-reset",
             post(handlers::email_settings_handler::send_reset_for_log),
         )
+        // An operator's own message to one address, from the PLATFORM sender — the same seam,
+        // cap, do-not-mail list and delivery log every system mail passes through (admin only:
+        // `/api/v1/admin/*` is the operator gate).
+        .route(
+            "/api/v1/admin/system-email",
+            post(handlers::email_settings_handler::send_system_email),
+        )
         // Tag-provisioning console (kanban t_3724204f): the master switch and the entry-tier
         // picker. `/api/v1/admin/*` is covered by `security::auth::admin_guard` (platform
         // operator only), so a tenant owner is refused here exactly like every other admin route.

@@ -835,6 +835,21 @@ const IntegrationCenter = () => {
       st.busy = false; renderApp();
     };
 
+    // System email (operator): one plain-text message to one address from the PLATFORM sender.
+    // It shares the cap, the do-not-mail list and the delivery log with every system mail.
+    const sendSys = async () => {
+      if (!(st.sysTo || '').trim() || !(st.sysSubject || '').trim() || !(st.sysBody || '').trim()) {
+        st.sysMsg = 'Fill in the recipient, the subject and the message.'; renderApp(); return;
+      }
+      st.sysBusy = true; st.sysMsg = null; renderApp();
+      try {
+        const r = await API.post('/admin/system-email', { to: st.sysTo.trim(), subject: st.sysSubject.trim(), body: st.sysBody });
+        st.sysMsg = (r && r.message) || (r && r.sent ? 'Sent.' : 'Not sent.');
+        if (r && r.sent) { st.sysTo = ''; st.sysSubject = ''; st.sysBody = ''; }
+      } catch (e) { st.sysMsg = 'Not sent: ' + ((e && e.message) || e); }
+      st.sysBusy = false; renderApp();
+    };
+
     const test = async () => {
       st.testing = true; st.testMsg = null; renderApp();
       try {
@@ -908,6 +923,19 @@ const IntegrationCenter = () => {
       </div>
       ${st.msg ? html`<div style="margin-bottom:12px;padding:10px 14px;border:1px solid #cbd5e1;background:#f8fafc;color:#1e293b;border-radius:8px;font-size:13px">${st.msg}</div>` : null}
       ${st.testMsg ? html`<div style="margin-bottom:12px;padding:10px 14px;border:1px solid #cbd5e1;background:#f8fafc;color:#1e293b;border-radius:8px;font-size:13px">${st.testMsg}</div>` : null}
+      ${k === 'email' ? html`<div class="card" style="margin-bottom:16px;display:flex;flex-direction:column;gap:8px" data-sys-email="1">
+        <div>
+          <div class="font-semibold">Send a system email</div>
+          <div class="text-xs text-gray-500">One plain-text message to one address, from the platform sender. The hourly send cap, the do-not-mail list and the delivery log all apply — nothing is sent through a customer's mail server.</div>
+        </div>
+        <input class="input" data-sys-to="1" placeholder="Recipient address" value=${st.sysTo || ''} onInput=${e => { st.sysTo = e.target.value; }} />
+        <input class="input" data-sys-subject="1" placeholder="Subject" value=${st.sysSubject || ''} onInput=${e => { st.sysSubject = e.target.value; }} />
+        <textarea class="input" data-sys-body="1" rows="5" placeholder="Message (plain text)" value=${st.sysBody || ''} onInput=${e => { st.sysBody = e.target.value; }}></textarea>
+        <div style="display:flex;gap:10px;align-items:center">
+          <button class="btn" data-sys-send="1" onClick=${sendSys} disabled=${st.sysBusy}>${st.sysBusy ? 'Sending…' : 'Send system email'}</button>
+        </div>
+        ${st.sysMsg ? html`<div style="padding:10px 14px;border:1px solid #cbd5e1;background:#f8fafc;color:#1e293b;border-radius:8px;font-size:13px" data-sys-msg="1">${st.sysMsg}</div>` : null}
+      </div>` : null}
       ${signup ? html`<p class="text-sm text-gray-500">Sign up at <a href=${signup} target="_blank" rel="noopener">${signup.replace(/^https?:\/\/(www\.)?/, '')}</a></p>` : null}
     </div>`;
   };
