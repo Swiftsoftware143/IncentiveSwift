@@ -175,12 +175,23 @@ pub async fn root_destination_for(
     .await?;
 
     let host = request_host.trim_end_matches('.');
-    // A platform label is the workspace's OLD subdomain (internal, after the workspace-host rewrite):
-    // its home is the username segment on the ONE workspace host. A verified custom domain keeps
-    // serving on itself.
-    let base_url = match crate::subdomains::platform_label(host) {
-        Some(label) => crate::subdomains::url_for(&label),
-        None => format!("https://{host}"),
+    // A VERIFIED CUSTOM DOMAIN keeps serving on itself: its home is <host>/<letter>/<path>, with no
+    // username segment. Otherwise a platform label is the workspace's internal subdomain (after the
+    // workspace-host rewrite): its home is the username segment on the ONE workspace host.
+    let is_custom = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM custom_domains WHERE lower(domain) = lower($1) \
+          AND verified_at IS NOT NULL AND is_active)",
+    )
+    .bind(host)
+    .fetch_one(pool)
+    .await?;
+    let base_url = if is_custom {
+        format!("https://{host}")
+    } else {
+        match crate::subdomains::platform_label(host) {
+            Some(label) => crate::subdomains::url_for(&label),
+            None => format!("https://{host}"),
+        }
     };
     Ok(match row {
         Some((mechanic, path, status)) if status == "active" && !host.is_empty() => {
