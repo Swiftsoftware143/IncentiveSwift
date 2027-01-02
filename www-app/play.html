@@ -83,6 +83,14 @@ button:disabled{opacity:.6;cursor:not-allowed}
 label.opt{display:flex;gap:8px;align-items:center;font-weight:400;color:var(--text);font-size:14px;border:1px solid #cbd5e1;border-radius:8px;padding:9px 12px;margin-bottom:8px;cursor:pointer}
 label.opt input{width:auto;margin:0}
 label.opt:hover{border-color:var(--brand)}
+/* Chat Funnel mechanic (kanban t_78f2b6e9): the player half of POST /api/v1/campaigns/<slug>/chat */
+.chatthread{max-height:320px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:10px;padding:12px;margin-bottom:12px;background:#f8fafc;display:flex;flex-direction:column;gap:8px}
+.bubble{max-width:86%;padding:9px 12px;border-radius:12px;font-size:14px;line-height:1.4;white-space:pre-wrap;word-wrap:break-word}
+.bubble.bot{background:#e2e8f0;color:#0f172a;align-self:flex-start;border-bottom-left-radius:4px}
+.bubble.you{background:var(--brand);color:#fff;align-self:flex-end;border-bottom-right-radius:4px}
+.chatrow{display:flex;gap:8px}
+.chatrow input{flex:1;margin-bottom:0}
+.chatrow button{width:auto;padding:10px 18px;font-size:15px}
 </style>
 </head>
 <body>
@@ -136,6 +144,19 @@ label.opt:hover{border-color:var(--brand)}
       </div>
       <button type="submit" id="btn">Enter</button>
     </form>
+
+    <!-- Chat Funnel player (kanban t_78f2b6e9). A Chat Funnel campaign used to show the generic
+         entry form and post to /api/v1/entries, so the conversation the operator wrote
+         (config.chat_flow) never ran. Each message goes to POST /api/v1/campaigns/<slug>/chat,
+         the same door the SMS funnel completes through. Hidden until the visitor starts. -->
+    <div id="chatBox" style="display:none">
+      <div class="chatthread" id="chatThread" aria-live="polite"></div>
+      <div class="chatrow" id="chatInputRow">
+        <input id="chatInput" type="text" autocomplete="off" placeholder="Type your answer…" aria-label="Your message">
+        <button type="button" id="chatSend">Send</button>
+      </div>
+      <div class="msg err" id="chatError"></div>
+    </div>
 
     <p class="hint">No account needed — just play.</p>
 
@@ -1469,6 +1490,118 @@ label.opt:hover{border-color:var(--brand)}
     })
     .catch(function () { show('Could not reach the campaign service. Please try again.', true); });
 
+  // ── Chat Funnel player (kanban t_78f2b6e9) ───────────────────────────────────────────────────
+  // POST /api/v1/campaigns/<slug>/chat has served the Chat Funnel mechanic since it shipped, but
+  // no served page ever called it: a Chat Funnel campaign showed the generic entry form and posted
+  // to /api/v1/entries, so the conversation the operator wrote (config.chat_flow) never ran and the
+  // builder's "Chat Funnel" pick had no screen. One server turn per message: `contact` identifies
+  // the visitor, `step` is the next prompt index the server hands back, `completed` ends it.
+  var chatState = null;
+  function chatBubble(who, text) {
+    var box = el('chatThread');
+    if (!box) { return; }
+    var d = document.createElement('div');
+    d.className = 'bubble ' + who;
+    d.textContent = String(text);
+    box.appendChild(d);
+    box.scrollTop = box.scrollHeight;
+  }
+  function chatSend(message) {
+    if (!chatState || chatState.busy || chatState.done) { return; }
+    var errEl = el('chatError');
+    var sendBtn = el('chatSend');
+    var input = el('chatInput');
+    if (errEl) { errEl.style.display = 'none'; }
+    if (message) {
+      chatBubble('you', message);
+      if (input) { input.value = ''; }
+    }
+    chatState.busy = true;
+    if (sendBtn) { sendBtn.disabled = true; }
+    submitPost(api + '/campaigns/' + encodeURIComponent(chatState.slug) + '/chat', {
+      contact: chatState.contact,
+      message: message || '',
+      step: chatState.step,
+      utm_source: tracked.utm_source,
+      utm_medium: tracked.utm_medium,
+      utm_campaign: tracked.utm_campaign,
+      referrer_url: tracked.referrer_url,
+      page_url: tracked.page_url
+    }).then(function (out) {
+      chatState.busy = false;
+      if (sendBtn) { sendBtn.disabled = false; }
+      if (!out.ok) {
+        if (errEl) {
+          errEl.textContent = visitorMessage(out.status, out.data);
+          errEl.style.display = 'block';
+        }
+        return;
+      }
+      var d = out.data || {};
+      if (d.reply) { chatBubble('bot', d.reply); }
+      if (typeof d.step === 'number') { chatState.step = d.step; }
+      if (d.completed) {
+        chatState.done = true;
+        if (el('chatInputRow')) { el('chatInputRow').style.display = 'none'; }
+        try {
+          if (chatState.contact && chatState.contact.email) {
+            localStorage.setItem('iw_played_email', chatState.contact.email);
+          }
+        } catch (e) { /* private mode */ }
+        loadLeaderboard();
+      } else if (input) {
+        input.focus();
+      }
+    }).catch(function () {
+      chatState.busy = false;
+      if (sendBtn) { sendBtn.disabled = false; }
+      if (errEl) {
+        errEl.textContent = 'Could not send that. Check your connection and try again.';
+        errEl.style.display = 'block';
+      }
+    });
+  }
+  function startChat() {
+    var email = el('email').value.trim();
+    if (!email) {
+      el('error').textContent = 'Enter your email so we can reply to you.';
+      el('error').style.display = 'block';
+      return;
+    }
+    el('error').style.display = 'none';
+    chatState = {
+      slug: campaign.slug,
+      step: 0,
+      busy: false,
+      done: false,
+      contact: {
+        first_name: el('firstName').value || null,
+        last_name: el('lastName').value || null,
+        email: email
+      }
+    };
+    el('playForm').style.display = 'none';
+    el('chatThread').innerHTML = '';
+    el('chatBox').style.display = 'block';
+    if (el('chatError')) { el('chatError').style.display = 'none'; }
+    chatSend('');
+  }
+  if (el('chatSend')) {
+    el('chatSend').addEventListener('click', function () {
+      var v = (el('chatInput').value || '').trim();
+      if (v) { chatSend(v); }
+    });
+  }
+  if (el('chatInput')) {
+    el('chatInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        var v = (el('chatInput').value || '').trim();
+        if (v) { chatSend(v); }
+      }
+    });
+  }
+
   el('playForm').addEventListener('submit', function (e) {
     e.preventDefault();
     if (!campaign) { return; }
@@ -1481,6 +1614,10 @@ label.opt:hover{border-color:var(--brand)}
       el('error').style.display = 'block';
       return;
     }
+
+    // A Chat Funnel campaign is played in the chat panel below the form — never through the
+    // generic /entries door (kanban t_78f2b6e9).
+    if (campaign.type === 'chat') { startChat(); return; }
 
     var pollPick = '';
     if (campaign.type === 'poll') {

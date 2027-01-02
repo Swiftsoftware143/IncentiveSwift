@@ -58,12 +58,6 @@ pub struct ChangePasswordInput {
     pub new_password: String,
 }
 
-/// `POST /api/v1/auth/initial-password` body — the customer's OWN choice of first password.
-#[derive(Deserialize)]
-pub struct SetInitialPasswordInput {
-    pub password: String,
-}
-
 /// Forgot password request body.
 #[derive(Deserialize)]
 pub struct ForgotPasswordInput {
@@ -1295,84 +1289,6 @@ pub async fn logout_all(
         "message": "Every other device has been signed out. This one stays signed in.",
         "token": token,
     })))
-}
-
-/// `POST /api/v1/auth/initial-password` — the customer sets the first password they will ever know.
-///
-/// Signup mints a password and MAILS it, and that mail is the only way in. When the send does not go
-/// out (the provider refuses, or the address is one the sender withholds) the account is left with a
-/// password nobody has seen — and until now the signup page still promised the mail, so the customer
-/// held an account they could not enter and had no self-service way to fix it.
-/// `accounts.password_undelivered` marks exactly that state and nothing else; this door is the way
-/// out, and it is deliberately ONE-SHOT: the UPDATE writes the chosen password and clears the latch
-/// in the same statement, so a second call finds nothing to set and is refused.
-///
-/// No current password is asked for — the state this door exists for is precisely "the customer has
-/// never seen a password". What authenticates the caller is the token the signup response already
-/// carried for that minted account, and the latch keeps the offer available only while nothing has
-/// delivered or been used.
-pub async fn set_initial_password(
-    State(state): State<AppState>,
-    user: AuthenticatedUser,
-    Json(body): Json<SetInitialPasswordInput>,
-) -> Result<Json<Value>, AppError> {
-    if body.password.len() < 8 {
-        return Err(AppError::BadRequest(
-            "Password must be at least 8 characters".to_string(),
-        ));
-    }
-
-    let account_uuid = Uuid::parse_str(&user.account_id)
-        .map_err(|_| AppError::BadRequest("Invalid account id".to_string()))?;
-
-    let new_hash = hash_password(&body.password)?;
-
-    // One statement, one shot: the latch is a WHERE condition AND is cleared by the same write, so
-    // two racing calls cannot both succeed and a replay after the first finds no row.
-    // THIS DOOR RE-MINTS THE CALLER'S SESSION (2026-11-06). The UPDATE above moves
-    // `sessions_valid_from` and bumps `session_epoch`, so the signup token that authenticated this
-    // very call is dead the moment it commits: the customer who just chose the first password they
-    // will ever know was answered 200 and then threw out of the tab, straight onto the sign-in form
-    // to type it. Measured live 2026-11-06: initial-password 200 {"status":"password_set"}, then
-    // GET /auth/me with the same bearer 401 "This session is no longer valid". Mint from the SAME
-    // statement's `session_epoch` (the counter, not a floored timestamp, so a device that signed in
-    // during this same wall-clock second is still told apart) and hand the token back — the shape
-    // `change_password` and `logout_all` already use. Email and role are read from the row, never
-    // echoed from the claim, so a claim narrowed since cannot be re-blessed here.
-    let updated = sqlx::query(
-        r#"UPDATE accounts
-              SET password_hash = $1, password_undelivered = false,
-                  sessions_valid_from = NOW(),
-                  session_epoch = COALESCE(session_epoch, 1) + 1
-            WHERE id = $2 AND password_undelivered = true
-        RETURNING session_epoch::bigint, email, role"#,
-    )
-    .bind(&new_hash)
-    .bind(account_uuid)
-    .fetch_optional(&state.db)
-    .await?;
-
-    match updated {
-        Some(row) => {
-            let session_epoch: i64 = row.get("session_epoch");
-            let email: String = row.get("email");
-            let role: String = row.get("role");
-            let token = create_jwt(
-                &account_uuid.to_string(),
-                &email,
-                &role,
-                &state.config.jwt_secret,
-                Some(session_epoch),
-                None,
-            )?;
-            Ok(Json(json!({ "status": "password_set", "token": token })))
-        }
-        // NOT a 400: the request was well-formed and the caller is entitled to the account — there
-        // is simply nothing left to do, because a password they can already use is on the row.
-        None => Err(AppError::Conflict(
-            "This account already has a password you can use. Sign in with it, or use \"Forgot password?\" to reset it.".to_string(),
-        )),
-    }
 }
 
 /// `POST /api/v1/auth/avatar` — store the caller's own profile picture.
