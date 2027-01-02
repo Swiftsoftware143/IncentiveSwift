@@ -362,7 +362,20 @@ async fn run() -> anyhow::Result<()> {
 
     // Build router. The graph itself lives in `build_router` so the construct-only proof
     // (`check-routes`, rules/bootproof/incentiveswift.sh) builds the SAME graph with no database.
-    let app = build_router(state, mcp_door);
+    let app = build_router(state.clone(), mcp_door);
+    // THE WORKSPACE HOST (David, 2027-01-01) — wrapped OUTSIDE the router, because axum's
+    // `.layer()` runs after a path was already matched: a middleware there cannot change which
+    // route answers. This fallback router runs the middleware FIRST (it rewrites
+    // `/<username>/<rest>` to `<rest>` and carries the workspace in the internal Host header) and
+    // then hands the request to the real router, which matches the rewritten path.
+    let app = Router::new().fallback_service(
+        tower::ServiceBuilder::new()
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                crate::workspace_host::workspace_path,
+            ))
+            .service(app),
+    );
 
     // Start background email ticker (flushes scheduled follow-ups/reminders)
     // Start server
@@ -2693,15 +2706,6 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
         // (`default_deny`, `admin_guard`, the body deadline) and every handler runs with a DECIDED
         // database scope: tenant for a customer session, service for the public doors / the
         // operator console / the shared internal key, and NO scope (fail closed) for anything else.
-        // THE WORKSPACE HOST (David, 2027-01-01) — INSIDE the tenant-scope layer: the username
-        // lookup is a `workspaces` read, and RLS fails closed without a decided scope. `request_scope`
-        // below has already given this public page its service scope by the time this runs; the
-        // middleware then rewrites `/<username>/<rest>` to `<rest>` and carries the workspace in the
-        // internal Host header, so every handler further in is unchanged.
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            crate::workspace_host::workspace_path,
-        ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             crate::db::scope::request_scope,

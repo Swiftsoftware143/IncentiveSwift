@@ -70,13 +70,21 @@ pub async fn workspace_path(
         return next.run(req).await;
     }
 
-    match crate::subdomains::workspace_for_label(&state.db, &username).await {
+    // The lookup is a `workspaces` read and RLS fails closed without a decided scope. This runs
+    // BEFORE the router's own scope layer, so it carries its own service scope.
+    let found = crate::db::scope::service_scope(crate::subdomains::workspace_for_label(
+        &state.db, &username,
+    ))
+    .await;
+    match found {
         Ok(Some(_)) => {}
         Ok(None) => {
             // An OLD username of a workspace that has been renamed: one 301 to the current address
             // (the path after the username and the query string ride along).
-            if let Ok(Some(current)) =
-                crate::subdomains::username_for_old_label(&state.db, &username).await
+            if let Ok(Some(current)) = crate::db::scope::service_scope(
+                crate::subdomains::username_for_old_label(&state.db, &username),
+            )
+            .await
             {
                 let query = req
                     .uri()
