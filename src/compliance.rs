@@ -41,6 +41,11 @@ pub const TRANSACTIONAL: &str = "transactional";
 /// with no migration.
 pub const PLATFORM_TENANT: Uuid = Uuid::from_u128(1);
 
+/// The `source` a PROVIDER feed event carries (`compliance_events.rs`): Mailgun's bounce,
+/// complaint or unsubscribe. Those rows are never pushed to ConsentLayer — the service already
+/// receives those events on its own mail feed (`/webhooks/email/<token>`).
+pub const PROVIDER_EVENT_SOURCE: &str = "provider_event";
+
 /// Where the customer-facing pages live for this app.
 const APP_URL: &str = "https://app.incentiveswift.com";
 
@@ -136,18 +141,22 @@ pub async fn suppress(
     mail_class: &str,
     source: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    // `RETURNING` names the row this write landed on (the same row an ON CONFLICT replay hits):
+    // its id and `created_at` are the stable identity the consent-layer push keys on
+    // (`consent_push::email_pushes`) — never the clock, never the mutable `reason`/`source`.
+    let row: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
         "INSERT INTO email_suppressions (tenant_id, address, mail_class, reason, source)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (tenant_id, address, mail_class)
-         DO UPDATE SET reason = EXCLUDED.reason, source = EXCLUDED.source, updated_at = now()",
+         DO UPDATE SET reason = EXCLUDED.reason, source = EXCLUDED.source, updated_at = now()
+         RETURNING id, created_at",
     )
     .bind(tenant_id)
     .bind(normalise(address))
     .bind(mail_class)
     .bind(reason)
     .bind(source)
-    .execute(db)
+    .fetch_optional(db)
     .await?;
 
     if mail_class != TRANSACTIONAL {
@@ -165,6 +174,26 @@ pub async fn suppress(
         .bind(source)
         .execute(db)
         .await;
+    }
+
+    // SENDER-SIDE OPT-OUT PUSH (kanban t_393b820e). The row is COMMITTED (each statement above
+    // auto-commits), so the push is spawned — never awaited, never in the request path — and a
+    // push that fails can never fail the person's opt-out.
+    //
+    // Only the PLATFORM scope is pushed: that is the one row `email_provider::deliver` consults
+    // (`compliance::PLATFORM_TENANT`) — a tenant-scoped copy written by the unsubscribe link is a
+    // display row and would duplicate the event. A PROVIDER event is not pushed at all:
+    // ConsentLayer already receives Mailgun's bounce / complaint / unsubscribe on its own feed.
+    if tenant_id == PLATFORM_TENANT && source != PROVIDER_EVENT_SOURCE {
+        if let Some((id, created_at)) = row {
+            crate::consent_push::spawn_email(crate::consent_push::EmailRow {
+                id,
+                tenant_id,
+                address: normalise(address),
+                mail_class: mail_class.to_string(),
+                created_at,
+            });
+        }
     }
     Ok(())
 }

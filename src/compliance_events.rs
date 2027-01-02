@@ -178,7 +178,7 @@ pub async fn events_webhook(
             &address,
             reason,
             "all",
-            "provider_event",
+            crate::compliance::PROVIDER_EVENT_SOURCE,
         )
         .await
         {

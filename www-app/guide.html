@@ -1076,6 +1076,18 @@ html[data-theme="light"]{--bg-dark:#f6f7fb;--bg-card:#ffffff;--bg-elevated:#f2f4
         <li><strong>Nothing is sent by a test.</strong> Testing a contact never sends anything; it only records the answer.</li>
         <li><strong>Lifting a stop</strong> is an administrator's job, and only when the person asks to be contacted again or the stop was a mistake. Lifting a stop does not create permission — it only removes the block.</li>
         <li><strong>One set of answers everywhere.</strong> The same shared consent service answers for every SwiftSoftware app, so a stop someone gave in one place holds in all of them.</li>
+        <li><strong>Your own opt-outs are shared.</strong> An unsubscribe, a do-not-mail entry or a text STOP recorded here is passed to the shared consent service straight away, so the stop holds in every SwiftSoftware app. See the next section.</li>
+      </ul>
+
+      <!-- ── YOUR OWN OPT-OUTS REACH THE SHARED REGISTER (kanban t_393b820e) — plain language only:
+           no administrator detail, no API paths. -->
+      <h2 id="consent-own-optouts">📤 Your unsubscribes and text STOPs are shared automatically</h2>
+      <ul>
+        <li><strong>A stop someone gives you is remembered everywhere.</strong> When a person clicks the unsubscribe link in your email, when you add their address to your do-not-mail list, or when they reply STOP to a text, IncentiveSwift saves the stop for itself first and then shares it with the one consent service every SwiftSoftware app asks. One stop, no re-asking.</li>
+        <li><strong>Nothing feels different.</strong> The stop is saved the moment it happens and the sharing happens quietly afterwards. If the shared service cannot be reached, the person's opt-out still stands with you.</li>
+        <li><strong>A text STOP covers every kind of text.</strong> IncentiveSwift texts from one number for the whole platform, so one STOP stops all of its texts to that phone number.</li>
+        <li><strong>Bounces and spam complaints are not sent twice.</strong> The email provider already tells the consent service about a bounce, a complaint or a provider unsubscribe, so IncentiveSwift does not send them again.</li>
+        <li><strong>Undoing a stop.</strong> Releasing an entry on your do-not-mail list lets you email that address again. It does not lift the stop in the shared service &mdash; an administrator has to do that, so a person is never contacted by another app after asking to stop.</li>
       </ul>
 
       <h2 id="text-credits">💬 Texting &amp; text credits</h2>
