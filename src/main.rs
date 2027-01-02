@@ -1534,7 +1534,7 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
             "/api/v1/gallery-photo/:entry_id",
             get(crate::campaign_gallery_photo::serve_photo),
         )
-        .route("/gallery/:slug", get(crate::campaign_gallery::gallery_page))
+        .route("/gallery/:slug", get(crate::short_paths::short_campaign))
         .route(
             "/api/v1/campaigns/:slug/rules",
             get(crate::campaign_rules::get_rules).put(crate::campaign_rules::put_rules),
