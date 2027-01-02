@@ -73,6 +73,9 @@ pub fn is_provider_cap_refusal(err: &str) -> bool {
 pub fn is_cap_deferral(err: &str) -> bool {
     err.starts_with(CAP_EXHAUSTED_PREFIX)
         || err.starts_with(PAUSE_ACTIVE_PREFIX)
+        // the per-workspace / per-recipient throttle (email_throttle) parks the row the same way:
+        // nothing is wrong with it, the hour has to turn.
+        || err.starts_with(crate::email_throttle::THROTTLED_PREFIX)
         || is_provider_cap_refusal(err)
 }
 

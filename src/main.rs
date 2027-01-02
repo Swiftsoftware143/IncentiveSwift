@@ -16,6 +16,7 @@
 mod email;
 mod email_provider;
 mod email_queue;
+mod email_throttle;
 mod lifecycle_emails;
 mod login_throttle;
 mod mail_cap;

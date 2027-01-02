@@ -136,6 +136,7 @@ pub mod probe_harness;
 // Declared here as well as in `main.rs` for the same reason: the lib and the bin must carry the
 // same module tree.
 mod credential_watch;
+pub mod email_throttle;
 /// The workspace reward bank: define a reward and its delivery ONCE, reference it from campaigns
 /// (kanban t_bdb1eb18).
 pub mod rewards;

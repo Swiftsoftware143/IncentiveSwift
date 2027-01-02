@@ -134,7 +134,7 @@ const ApiKeysView = () => {
 
 const SettingsView = () => {
   const st = viewState('settings', { rows: [], mail: {}, stored: {}, error: null, saved: false, saving: false, testing: false, test: null, removing: false, removed: false, brand: {}, brandMsg: null, brandBusy: false, previewBusy: false, previewMsg: null, sig: { full_name: '', job_title: '', company: '', phone: '', line: '' }, sigBusy: false, sigMsg: null });
-  const MAIL_KEYS = ['smtp_host', 'smtp_port', 'smtp_username', 'smtp_password', 'smtp_from_email', 'smtp_from_name'];
+  const MAIL_KEYS = ['smtp_host', 'smtp_port', 'smtp_username', 'smtp_password', 'smtp_from_email', 'smtp_from_name', 'email_hourly_cap', 'email_recipient_hourly_cap'];
   const asText = (v) => (v === null || v === undefined) ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v));
   const load = async () => {
     try {
@@ -201,6 +201,11 @@ const SettingsView = () => {
     // Sent EXACTLY as rendered: the bullet mask means "keep the saved password", a new value is
     // sealed by the server before it is stored (the panel never sees the plaintext again).
     list.push({ key: 'smtp_password', value: pw });
+    // The send throttle (whole workspace / one address, both per hour) rides the same settings write.
+    ['email_hourly_cap', 'email_recipient_hourly_cap'].forEach(k => {
+      const v = asText(st.mail[k]).trim();
+      if (v !== '') list.push({ key: k, value: Number(v) });
+    });
     st.saving = true; st.error = null; renderApp();
     try {
       await API.put('/settings', { settings: list });
@@ -219,7 +224,7 @@ const SettingsView = () => {
   // mail service once a server has been saved — the save path requires a host, and a blank host is
   // refused, so without this an account that ever saved a server could never take it away.
   const removeMailServer = async () => {
-    if (!window.confirm("Remove this account's mail server? Campaign and loyalty email will go out through the platform mail service instead.")) return;
+    if (!window.confirm("Remove this account's mail server? Campaign email will be HELD until you connect a provider — it never goes out from the shared IncentiveSwift sender. Account mail (sign-in links) still arrives from IncentiveSwift.")) return;
     st.removing = true; st.error = null; st.removed = false; st.saved = false; renderApp();
     try {
       await API.del('/settings/email');
@@ -435,7 +440,10 @@ const SettingsView = () => {
         ${field('Password', 'smtp_password', 'password', '')}
         ${field('From address', 'smtp_from_email', 'email', 'noreply@example.com')}
         ${field('From name (optional)', 'smtp_from_name', 'text', 'Acme Rewards')}
+        ${field('Email sent per hour (whole workspace, 0 = default)', 'email_hourly_cap', 'number', '300')}
+        ${field('Emails per hour to one address (0 = default)', 'email_recipient_hourly_cap', 'number', '5')}
       </div>
+      <div class="text-xs text-gray-500 mt-2">Campaign email is throttled twice: how many messages the whole workspace may send in an hour, and how many one address may receive. A message over either cap is held and sent later — never resent twice. Leave a box empty for the default (300 an hour; 5 to one address).</div>
       <div class="flex items-center gap-2 mt-4 flex-wrap">
         <button class="btn" disabled=${st.saving} onClick=${save}>${st.saving ? 'Saving...' : 'Save'}</button>
         <button class="btn btn-outline" disabled=${st.testing} onClick=${testSend}>${st.testing ? 'Sending...' : 'Send test email'}</button>

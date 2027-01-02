@@ -189,6 +189,8 @@ EXISTING_TENANT = [
     "sms_suppressions",
     # is101: team seats — tenant_id is the OWNER account (the workspace), written by the invite.
     "team_members",
+    # is102: send throttle events (one row per accepted campaign send).
+    "email_throttle_events",
     "workspaces",
 ]
 

@@ -310,8 +310,16 @@ pub async fn send_email(
     // shared platform sender is for account/system mail (`email::send_email_request`) and must not
     // build a shared sending reputation out of other people's campaigns. No provider -> the send
     // is HELD (email_queue parks the row) and the console says so in words.
+    // SEND THROTTLE (David, 2027-01-02): a per-workspace and a per-recipient hourly cap — checked
+    // BEFORE the dial, so a capped loop spends nothing. A refusal carries the throttle prefix and
+    // the queue PARKS the row (attempts untouched).
+    crate::email_throttle::check(pool, account_id, to).await?;
     if let Some(config) = load_smtp_config(pool, account_id).await {
-        return deliver_via(pool, &config, to, subject, body_html).await;
+        let result = deliver_via(pool, &config, to, subject, body_html).await;
+        if result.is_ok() {
+            crate::email_throttle::record(pool, account_id, to).await;
+        }
+        return result;
     }
     Err(NO_SENDING_PROVIDER.to_string())
 }
