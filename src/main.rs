@@ -2693,16 +2693,18 @@ fn build_router(state: state::AppState, mcp_door: std::sync::Arc<mcp_door::Door>
         // (`default_deny`, `admin_guard`, the body deadline) and every handler runs with a DECIDED
         // database scope: tenant for a customer session, service for the public doors / the
         // operator console / the shared internal key, and NO scope (fail closed) for anything else.
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            crate::db::scope::request_scope,
-        ))
-        // THE WORKSPACE HOST (David, 2027-01-01) — outermost on purpose, so the `/<username>/...`
-        // prefix is read BEFORE any other layer sees the path. It rewrites the path and carries the
-        // workspace in the internal Host header, so every handler below is unchanged.
+        // THE WORKSPACE HOST (David, 2027-01-01) — INSIDE the tenant-scope layer: the username
+        // lookup is a `workspaces` read, and RLS fails closed without a decided scope. `request_scope`
+        // below has already given this public page its service scope by the time this runs; the
+        // middleware then rewrites `/<username>/<rest>` to `<rest>` and carries the workspace in the
+        // internal Host header, so every handler further in is unchanged.
         .layer(middleware::from_fn_with_state(
             state.clone(),
             crate::workspace_host::workspace_path,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::db::scope::request_scope,
         ))
         .with_state(state)
 }
