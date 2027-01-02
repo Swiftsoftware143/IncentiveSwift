@@ -418,13 +418,13 @@ const SettingsView = () => {
       </div>
     </div>
     ${st.error ? html`<div class="card p-3 text-sm text-red-700" style="background:#fef2f2">${st.error}</div>` : null}
-    ${st.removed && !st.error ? html`<div class="card p-3 text-sm text-green-800" style="background:#f0fdf4">Mail server removed — this account now uses the platform mail service.</div>` : null}
+    ${st.removed && !st.error ? html`<div class="card p-3 text-sm text-green-800" style="background:#f0fdf4">Mail server removed — campaign email is now held until you connect a sending provider. Account mail such as sign-in still arrives from IncentiveSwift.</div>` : null}
     ${st.saved && !st.error ? html`<div class="card p-3 text-sm text-green-800" style="background:#f0fdf4">Mail server settings saved.</div>` : null}
     <div class="card p-4 max-w-2xl">
       <div class="flex items-start justify-between gap-3 mb-3">
         <div>
           <h3 class="font-medium">Email — your mail server</h3>
-          <div class="text-sm text-gray-500">Your campaigns' email goes out through this server with your own credentials and your own from address. Leave it unconfigured — or press Remove mail server — to use the platform mail service.</div>
+          <div class="text-sm text-gray-500">Your campaigns' email goes out through this server with your own credentials and your own from address. Campaign email goes out ONLY through your own server. With none connected, campaign email is held (not sent) — it never goes out from the shared IncentiveSwift sender. Account mail such as sign-in and password links still arrives from IncentiveSwift.</div>
         </div>
         <span class=${'badge ' + (asText(st.mail.smtp_password) ? 'badge-green' : 'badge-yellow')}>${asText(st.mail.smtp_password) ? 'password saved' : 'no password'}</span>
       </div>

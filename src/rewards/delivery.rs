@@ -5,8 +5,9 @@
 //! (`delivery_kind`, integration, copy, claim-link path). A campaign never carries delivery code.
 //!
 //! Arms: `email` sends the rendered message through the app's own mail path
-//! (`delivery::sender::send_email` — tenant SMTP when configured, platform mailer otherwise; the
-//! fleet's harness/withheld policy still applies). `claim_link` POSTs the win to the reward's
+//! (`delivery::sender::send_email` — the workspace's OWN mail server only; with none connected the
+//! send is refused and held, never sent from the platform mailer; the fleet's harness/withheld
+//! policy still applies). `claim_link` POSTs the win to the reward's
 //! Integration Center target and reads the claim link out of the provider's JSON answer at the
 //! configured dot path, storing it on the job and showing it to the winner (and mailing it when
 //! there is an address). `webhook` POSTs the win to the target; no claim link is expected. `none`

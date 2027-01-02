@@ -440,6 +440,25 @@ async fn record_failure(
     // its `attempts` counter untouched — an account-wide cap must never dead-letter queued mail,
     // and the ticker must not keep dialling into it. Our own gate's refusal ("sender-paused:" /
     // "hourly-send-cap:") parks the row the same way.
+    // NO SENDING PROVIDER (David, 2026-01-02): campaign mail leaves through the workspace's own
+    // provider only. With none connected the row is HELD — attempts untouched, not dialled again —
+    // until the workspace saves one (settings_handler releases held rows back to pending).
+    if err.starts_with(crate::delivery::sender::NO_SENDING_PROVIDER_PREFIX) {
+        let _ =
+            sqlx::query("UPDATE pending_emails SET status = 'held', last_error = $2 WHERE id = $1")
+                .bind(id)
+                .bind(err)
+                .execute(&state.db)
+                .await;
+        tracing::warn!(
+            email_id = %id,
+            account_id = %account_id,
+            template_type = %template_type,
+            "queued campaign email HELD — the workspace has no sending provider connected: {err}"
+        );
+        return;
+    }
+
     if crate::mail_cap::is_cap_deferral(err) {
         if crate::mail_cap::is_provider_cap_refusal(err) {
             crate::mail_cap::pause(&state.db, crate::mail_cap::cooldown_seconds(err), err).await;

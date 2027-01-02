@@ -286,8 +286,9 @@ pub(crate) async fn send_with_deadline(
     }
 }
 
-/// Send an email through the account's OWN mail server, or — when it has none — through the
-/// PLATFORM mail service (kanban t_2e9117a5).
+/// Send an email through the account's OWN mail server — ONLY (David, 2026-01-02): with no
+/// provider of its own the send is refused with [`NO_SENDING_PROVIDER`] and the queue holds it.
+/// (Before this the arm fell back to the platform mail service, kanban t_2e9117a5.)
 ///
 /// The platform arm is [`crate::email::send_email_request`], the app's ONE system-mail path: the
 /// `admin_settings.email` row the admin Email settings panel edits and tests. Before this, the
@@ -304,11 +305,22 @@ pub async fn send_email(
     subject: &str,
     body_html: &str,
 ) -> Result<(), String> {
+    // CAMPAIGN MAIL NEVER RIDES THE PLATFORM SENDER (David, 2026-01-02). A workspace's campaign,
+    // lifecycle, winner and reward email leaves through the workspace's OWN provider only: the
+    // shared platform sender is for account/system mail (`email::send_email_request`) and must not
+    // build a shared sending reputation out of other people's campaigns. No provider -> the send
+    // is HELD (email_queue parks the row) and the console says so in words.
     if let Some(config) = load_smtp_config(pool, account_id).await {
         return deliver_via(pool, &config, to, subject, body_html).await;
     }
-    crate::email::send_email_request(pool, to, subject, body_html, body_html).await
+    Err(NO_SENDING_PROVIDER.to_string())
 }
+
+/// The refusal every campaign-side send gives when the workspace has no sending provider of its
+/// own. `email_queue::record_failure` recognises the prefix and PARKS the row (`status = 'held'`)
+/// instead of burning its retry budget — the row is not the problem.
+pub const NO_SENDING_PROVIDER_PREFIX: &str = "no-sending-provider: ";
+pub const NO_SENDING_PROVIDER: &str = "no-sending-provider: this workspace has no email provider      connected — connect your own sending provider in Settings → Email. Nothing was sent from the      shared platform sender.";
 
 /// The answer a tenant test-send gives when the account has no mail server of its own. It names
 /// where to fix it, and deliberately says NOTHING about the platform provider: the platform

@@ -357,6 +357,7 @@ pub async fn update_settings(
     let account_id = Uuid::parse_str(&auth.account_id)
         .map_err(|_| AppError::BadRequest("Invalid account ID".to_string()))?;
 
+    let smtp_saved = req.settings.iter().any(|e| e.key.starts_with("smtp_"));
     for entry in req.settings {
         let mut value = entry.value;
 
@@ -533,6 +534,18 @@ pub async fn update_settings(
         .execute(&state.db)
         .await
         .map_err(write_err)?;
+    }
+
+    if smtp_saved {
+        // The workspace has just connected its own sending provider: campaign mail that was HELD
+        // for want of one goes back on the queue (campaign mail never rides the platform sender).
+        let _ = sqlx::query(
+            "UPDATE pending_emails SET status = 'pending', send_at = NOW(), last_error = NULL \
+              WHERE account_id = $1 AND status = 'held'",
+        )
+        .bind(account_id)
+        .execute(&state.db)
+        .await;
     }
 
     Ok(Json(json!({ "message": "Settings updated" })))
