@@ -46,44 +46,6 @@ pub async fn workspace_path(
 ) -> Response {
     let host = crate::subdomains::request_host(req.headers());
 
-    // ── an OLD subdomain link moves to its new address in one hop ───────────────────────────────
-    if let Some(label) = crate::subdomains::platform_label(&host) {
-        if !crate::subdomains::is_workspace_host(&host) {
-            let is_current = crate::subdomains::workspace_for_label(&state.db, &label)
-                .await
-                .ok()
-                .flatten()
-                .is_some();
-            if !is_current {
-                if let Ok(Some(current)) =
-                    crate::subdomains::username_for_old_label(&state.db, &label).await
-                {
-                    let path = req.uri().path().trim_end_matches('/').to_string();
-                    let path = if path.is_empty() {
-                        "/".to_string()
-                    } else {
-                        path
-                    };
-                    let query = req
-                        .uri()
-                        .query()
-                        .map(|q| format!("?{q}"))
-                        .unwrap_or_default();
-                    let target = format!(
-                        "https://{}/{}{}{}",
-                        crate::subdomains::workspace_host(),
-                        current,
-                        path,
-                        query
-                    );
-                    return (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, target)])
-                        .into_response();
-                }
-            }
-            return next.run(req).await;
-        }
-    }
-
     if !crate::subdomains::is_workspace_host(&host) {
         return next.run(req).await;
     }
@@ -111,6 +73,26 @@ pub async fn workspace_path(
     match crate::subdomains::workspace_for_label(&state.db, &username).await {
         Ok(Some(_)) => {}
         Ok(None) => {
+            // An OLD username of a workspace that has been renamed: one 301 to the current address
+            // (the path after the username and the query string ride along).
+            if let Ok(Some(current)) =
+                crate::subdomains::username_for_old_label(&state.db, &username).await
+            {
+                let query = req
+                    .uri()
+                    .query()
+                    .map(|q| format!("?{q}"))
+                    .unwrap_or_default();
+                let target = format!(
+                    "https://{}/{}/{}{}",
+                    crate::subdomains::workspace_host(),
+                    current,
+                    rest.trim_end_matches('/'),
+                    query
+                );
+                return (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, target)])
+                    .into_response();
+            }
             // A username nobody holds on this host: the branded 404, naming nobody.
             return (
                 StatusCode::NOT_FOUND,

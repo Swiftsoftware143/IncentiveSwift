@@ -172,18 +172,19 @@ pub fn is_workspace_host(host: &str) -> bool {
     crate::db::domains::normalise_request_host(host) == workspace_host()
 }
 
-/// The live URL of a workspace.
+/// The live URL of a workspace: the ONE workspace host plus the username as the first path
+/// segment (David, 2027-01-01) — `https://go.incentiveswift.com/<username>`.
 pub fn url_for(label: &str) -> String {
-    format!("https://{}.{}", label, base_domain())
+    format!("https://{}/{}", workspace_host(), label.trim_matches('/'))
 }
 
 /// The canonical public URL of one campaign: the workspace address plus its path. This is what the
 /// console prints, what a share copies, and what the platform URL redirects to.
 pub fn campaign_url(label: &str, mechanic: &str, path: &str) -> String {
     format!(
-        "https://{}.{}{}",
-        label,
-        base_domain(),
+        "https://{}/{}{}",
+        workspace_host(),
+        label.trim_matches('/'),
         crate::campaign_paths::public_path(mechanic, path)
     )
 }

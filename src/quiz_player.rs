@@ -33,12 +33,7 @@ pub async fn quiz_page(
     // The platform's own hosts never serve a customer quiz: point at the workspace address.
     if crate::subdomains::is_platform_host(&host) {
         if let Some((label, _)) = canonical_for(&state, &slug).await? {
-            let target = format!(
-                "https://{}.{}/q/{}",
-                label,
-                crate::subdomains::base_domain(),
-                slug
-            );
+            let target = crate::subdomains::campaign_url(&label, "quiz", &slug);
             return Ok(
                 (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, target)]).into_response(),
             );
@@ -102,12 +97,7 @@ pub async fn quiz_page(
     // The canonical address a customer shares is THEIR WORKSPACE's address, never the shared app
     // host (David, 2026-12-11).
     let canonical = match served.label.as_deref() {
-        Some(label) => format!(
-            "https://{}.{}/q/{}",
-            label,
-            crate::subdomains::base_domain(),
-            path
-        ),
+        Some(label) => crate::subdomains::campaign_url(label, "quiz", &path),
         None => format!("https://{}/q/{}", host.trim_end_matches('.'), path),
     };
     let html = include_str!("../www-app/quiz-player.html")

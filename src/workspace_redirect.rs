@@ -175,9 +175,16 @@ pub async fn root_destination_for(
     .await?;
 
     let host = request_host.trim_end_matches('.');
+    // A platform label is the workspace's OLD subdomain (internal, after the workspace-host rewrite):
+    // its home is the username segment on the ONE workspace host. A verified custom domain keeps
+    // serving on itself.
+    let base_url = match crate::subdomains::platform_label(host) {
+        Some(label) => crate::subdomains::url_for(&label),
+        None => format!("https://{host}"),
+    };
     Ok(match row {
         Some((mechanic, path, status)) if status == "active" && !host.is_empty() => {
-            format!("https://{host}{}", public_path(&mechanic, &path))
+            format!("{}{}", base_url, public_path(&mechanic, &path))
         }
         _ => MARKETING_URL.to_string(),
     })

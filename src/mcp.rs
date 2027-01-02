@@ -1467,7 +1467,7 @@ fn registry(state: AppState, rt: crate::delivery::coreswift_external::SyncRuntim
                     // marketing page, which is what an empty host resolves to.
                     let host = label
                         .as_deref()
-                        .map(|l| format!("{l}.{}", crate::subdomains::base_domain()))
+                        .map(crate::subdomains::url_for)
                         .unwrap_or_default();
                     let effective = crate::workspace_redirect::root_destination_for(
                         &pool, workspace, &host,

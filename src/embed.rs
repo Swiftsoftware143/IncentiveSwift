@@ -98,9 +98,9 @@ fn verify_visit(token: &str) -> Option<(uuid::Uuid, uuid::Uuid)> {
 
 pub fn embed_url(label: &str, slug: &str, token: &str) -> String {
     format!(
-        "https://{}.{}/embed/{}?t={}",
-        label,
-        crate::subdomains::base_domain(),
+        "https://{}/{}/embed/{}?t={}",
+        crate::subdomains::workspace_host(),
+        label.trim_matches('/'),
         slug,
         token
     )

@@ -817,7 +817,11 @@ pub async fn list_kiosk_campaigns(
             };
             let surface_url = label.as_deref().map(|l| {
                 crate::subdomains::surface_address(
-                    &format!("{}.{}", l, crate::subdomains::base_domain()),
+                    &format!(
+                        "{}/{}",
+                        crate::subdomains::workspace_host(),
+                        l.trim_matches('/')
+                    ),
                     &path_eff,
                 )
             });
@@ -1013,9 +1017,9 @@ pub async fn kiosk_page(
     if crate::subdomains::is_platform_host(&host) {
         if let Some((label, path)) = canonical_path_for(&state, &slug).await? {
             return Ok(redirect(&format!(
-                "https://{}.{}/s/{}",
+                "https://{}/{}/s/{}",
+                crate::subdomains::workspace_host(),
                 label,
-                crate::subdomains::base_domain(),
                 path.trim_matches('/')
             )));
         }
@@ -1043,9 +1047,9 @@ pub async fn surface_page(
     if crate::subdomains::is_platform_host(&host) {
         if let Some((label, path)) = canonical_path_for(&state, &slug).await? {
             return Ok(redirect(&format!(
-                "https://{}.{}/surface/{}",
+                "https://{}/{}/surface/{}",
+                crate::subdomains::workspace_host(),
                 label,
-                crate::subdomains::base_domain(),
                 path.trim_matches('/')
             )));
         }
