@@ -148,6 +148,7 @@ pub async fn check_milestones(
             "award_coupon" => fire_award_coupon(&state.db, campaign_id, contact_id, m).await,
             "bonus_entry" => fire_bonus_entry(&state.db, campaign_id, contact_id, m).await,
             "fire_webhook" => fire_webhook_action(&state.db, campaign_id, contact_id, m).await,
+            "send_email" => fire_email_action(&state.db, campaign_id, contact_id, m).await,
             _ => Ok(None),
         };
 
@@ -325,6 +326,106 @@ async fn fire_bonus_entry(
     }
 
     Ok(Some(json!({"bonus_entries": spin_count})))
+}
+
+/// Email the contact who reached the milestone (David, 2027-01-02).
+///
+/// Subject and body come from `action_config` (`subject`, `body`); `{{first_name}}`, `{{name}}`,
+/// `{{campaign}}`, `{{milestone}}` and `{{points}}` are replaced from the row. The body is PLAIN
+/// TEXT — it is escaped and split into paragraphs, so whatever the operator typed arrives as text.
+/// Sent through `delivery::sender::send_email`: the workspace's OWN provider only (no platform
+/// sender fallback — a workspace with none gets the refusal recorded on the achieved row).
+async fn fire_email_action(
+    pool: &sqlx::PgPool,
+    campaign_id: &Uuid,
+    contact_id: &Uuid,
+    milestone: &CampaignMilestone,
+) -> Result<Option<Value>, AppError> {
+    let cfg = &milestone.action_config;
+    let subject_tpl = cfg
+        .get("subject")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let body_tpl = cfg
+        .get("body")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if subject_tpl.is_empty() && body_tpl.is_empty() {
+        return Ok(None);
+    }
+
+    let Some(account_id) =
+        sqlx::query_scalar::<_, Uuid>("SELECT account_id FROM campaigns WHERE id = $1")
+            .bind(campaign_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(AppError::Database)?
+    else {
+        return Ok(None);
+    };
+    let campaign_name: String =
+        sqlx::query_scalar("SELECT coalesce(name, '') FROM campaigns WHERE id = $1")
+            .bind(campaign_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(AppError::Database)?
+            .unwrap_or_default();
+
+    let who: Option<(Option<String>, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT email, first_name, last_name FROM contacts WHERE id = $1")
+            .bind(contact_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(AppError::Database)?;
+    let Some((email, first, last)) = who else {
+        return Ok(Some(json!({ "skipped": "no contact row" })));
+    };
+    let Some(email) = email
+        .map(|e| e.trim().to_string())
+        .filter(|e| e.contains('@'))
+    else {
+        return Ok(Some(json!({ "skipped": "contact has no email address" })));
+    };
+
+    let first = first.unwrap_or_default().trim().to_string();
+    let last = last.unwrap_or_default().trim().to_string();
+    let full = format!("{first} {last}").trim().to_string();
+    let vars = json!({
+        "first_name": first,
+        "last_name": last,
+        "name": if full.is_empty() { "there".to_string() } else { full },
+        "campaign": campaign_name,
+        "milestone": milestone.name,
+        "points": milestone.points_required,
+    });
+    let subject = crate::delivery::sender::render_template(&subject_tpl, &vars);
+    let body = crate::delivery::sender::render_template(&body_tpl, &vars);
+    let subject = if subject.trim().is_empty() {
+        format!("{} — you reached {}", campaign_name, milestone.name)
+    } else {
+        subject
+    };
+    let html = body
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            format!(
+                "<p>{}</p>",
+                crate::branding::escape_html(p).replace('\n', "<br>")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("");
+
+    match crate::delivery::sender::send_email(pool, account_id, &email, &subject, &html).await {
+        Ok(()) => Ok(Some(json!({ "emailed": email, "subject": subject }))),
+        Err(e) => Ok(Some(json!({ "emailed": email, "error": e }))),
+    }
 }
 
 /// Fire a webhook (fire-and-forget)
