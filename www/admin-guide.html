@@ -1406,6 +1406,41 @@ sentence instead of being saved, so a typo cannot silently swallow every alert.<
   </div>
 </section>
 
+<!-- ── YOUR OWN OPT-OUTS REACH THE SHARED REGISTER (kanban t_393b820e) ────────────────────────────
+     Operator-facing copy only: no API paths, no credential names, no migration numbers. The push is
+     the sender-side half of the consent layer: a stop recorded HERE is shared with the consent
+     service, so the same stop holds in every SwiftSoftware app. -->
+<section id="consent-own-optouts">
+  <h2 class="sec-title"><span class="sec-num">28</span> 📤 Your own opt-outs reach the shared register</h2>
+  <div class="card">
+    <h3>The stops this app records are shared automatically</h3>
+    <p>When someone asks <strong>IncentiveSwift</strong> to stop &mdash; they click the unsubscribe link in one of its emails, you add their address to the do-not-mail list, or they reply <strong>STOP</strong> to a text &mdash; the stop is saved here first, exactly as before. A moment later it is also shared with the one consent service every SwiftSoftware app asks, so the same stop holds everywhere.</p>
+    <p>It happens in the background. The opt-out is already saved when the sharing starts, and if the consent service cannot be reached the stop still stands here and the failure is written to the log. Nobody's opt-out is refused or delayed because of it.</p>
+  </div>
+  <div class="card">
+    <h3>What is shared, and what is not</h3>
+    <table>
+      <thead><tr><th>What happened here</th><th>What the shared register is told</th></tr></thead>
+      <tbody>
+        <tr><td>Someone clicks the unsubscribe link in an email</td><td>An email stop for the newsletter and the contest mail. Clicking the link on an email that stops everything (or a bounce) tells it to stop every kind of email this app sends, <em>account mail included</em> &mdash; receipts and password resets follow the same rule the app's own do-not-mail list already used.</td></tr>
+        <tr><td>An address is added to the do-not-mail list on the Mail Compliance screen</td><td>An email stop for what that entry covers: <strong>Notification</strong> stops the newsletter and the contest mail; <strong>All mail</strong> stops every kind of email.</td></tr>
+        <tr><td>Someone replies STOP to a text message</td><td>A stop on that phone number for <strong>every</strong> kind of text this app sends. This app texts from one number for the whole platform, so one STOP covers all of them.</td></tr>
+        <tr><td>A bounce or a spam complaint comes back from the email provider</td><td><strong>Nothing is sent from here.</strong> The consent service already hears about bounces, complaints and the provider's own unsubscribes straight from the email provider, and a stop is never sent twice.</td></tr>
+        <tr><td>An entry on the do-not-mail list is released</td><td><strong>Nothing is sent.</strong> Releasing an entry lets this app mail the address again. Lifting a stop in the shared register is an administrator's job inside the consent service, and refusing to lift is deliberate: a stop that only one app knows was undone is how someone gets contacted after asking to stop.</td></tr>
+      </tbody>
+    </table>
+    <div class="callout warn"><strong>One stop, two records.</strong> The stop you see on the Mail Compliance screen is this app's own list, and it is the one this app obeys. The shared register is the fleet-wide record. Correcting one does not silently correct the other &mdash; if a stop was recorded by mistake, release it here <em>and</em> have an administrator deal with the shared one.</div>
+  </div>
+  <div class="card">
+    <h3>What you will see when something is wrong</h3>
+    <ul>
+      <li><strong>The opt-out still works.</strong> A failed share never turns a person's opt-out into an error. The local stop is saved, the person sees their confirmation, and the failure is logged as a warning naming the local record.</li>
+      <li><strong>A refused share is a fault, not a person's problem.</strong> If the consent service rejects a share (it says the request itself is wrong), the log carries an error naming the local record. Raise it with the platform team &mdash; the local stop stands until it is fixed.</li>
+      <li><strong>Repeating an opt-out does not double-count.</strong> Saving the same entry again (the same address, the same list) shares nothing new: the register recognises the repeat and keeps one stop. A person who opted out, was lifted, and opted out again is recorded as a fresh stop.</li>
+    </ul>
+  </div>
+</section>
+
 <!-- ── SCREEN REFERENCE (kanban t_d45a9d46) ─────────────────────────────────────────────────────
      One anchored section per console screen. The anchor is the screen id the console's hash router
      uses, so the inline guide panel's "Read the full guide →" lands on the screen the operator is

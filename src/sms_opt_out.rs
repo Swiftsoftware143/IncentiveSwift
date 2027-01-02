@@ -200,7 +200,11 @@ pub async fn opt_out(
     if normalized.is_empty() {
         return Ok(());
     }
-    sqlx::query(
+    // `RETURNING` names the row this write landed on (the same row a second STOP hits): its id
+    // and `created_at` are the stable identity the consent-layer push keys on
+    // (`consent_push::sms_push`) — a START (lift) DELETEs the row, so a re-STOP is a new row and
+    // therefore a new key.
+    let row: Option<(Uuid, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
         "INSERT INTO sms_suppressions (tenant_id, account_id, phone, reason, keyword, source)
          VALUES ($1, $2, $3, 'stop', $4, $5)
          ON CONFLICT (phone) DO UPDATE
@@ -209,15 +213,28 @@ pub async fn opt_out(
                 source = EXCLUDED.source,
                 account_id = COALESCE(EXCLUDED.account_id, sms_suppressions.account_id),
                 tenant_id = COALESCE(EXCLUDED.tenant_id, sms_suppressions.tenant_id),
-                updated_at = now()",
+                updated_at = now()
+         RETURNING id, created_at",
     )
     .bind(tenant)
     .bind(account_id)
     .bind(&normalized)
     .bind(keyword)
     .bind(source)
-    .execute(db)
+    .fetch_optional(db)
     .await?;
+
+    // SENDER-SIDE OPT-OUT PUSH (kanban t_393b820e): ONE list for the whole sender, so one
+    // purpose-less `sms` suppression is pushed in the background — after the row is committed,
+    // never awaited, a failed push never fails the STOP.
+    if let Some((id, created_at)) = row {
+        crate::consent_push::spawn_sms(crate::consent_push::SmsRow {
+            id,
+            tenant_id: tenant,
+            phone: normalized,
+            created_at,
+        });
+    }
     Ok(())
 }
 
